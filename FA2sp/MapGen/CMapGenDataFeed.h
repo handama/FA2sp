@@ -1,6 +1,7 @@
 #pragma once
 
 #include <FA2PP.h>
+#include <CTileTypeClass.h>
 
 #include "../../MapGenerator/MapGenerator/MapGen.h"
 
@@ -27,6 +28,26 @@ public:
     // Convert CMapDataExt::TileData into the generator's per-tile-cell table.
     // `out[i]` corresponds to absolute tile index i.
     static bool BuildTileCellAttrs(std::vector<std::vector<TileCellAttr> >& out);
+
+    static TileCellAttr ConvertTileBlock(const CTileBlockClass& block, int width, int height)
+    {
+        TileCellAttr attr{};
+        attr.hasFrame = block.ImageData != nullptr;
+        attr.terrainType = static_cast<unsigned char>(block.TerrainType);
+        attr.rampType = block.RampType;
+        attr.heightOffset = block.Height;
+        attr.cellsInX = width;
+        attr.cellsInY = height;
+        attr.extra4 = block.XMinusExX;
+        attr.extra24 = block.YMinusExY;
+        attr.radarRedLeft = block.RadarColorLeft.R;
+        attr.radarGreenLeft = block.RadarColorLeft.G;
+        attr.radarBlueLeft = block.RadarColorLeft.B;
+        attr.radarRedRight = block.RadarColorRight.R;
+        attr.radarGreenRight = block.RadarColorRight.G;
+        attr.radarBlueRight = block.RadarColorRight.B;
+        return attr;
+    }
 
     // One-shot: build the table and switch the generator into host-data mode.
     static bool Apply(RandomMapGenerator& rmg);

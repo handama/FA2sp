@@ -497,6 +497,9 @@
     <ClCompile Include="MapGenerator\MapGenerator\MapGenTech.cpp">
       <Filter>MapGenerator</Filter>
     </ClCompile>
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenTerrainShape.cpp">
+      <Filter>MapGenerator</Filter>
+    </ClCompile>
     <ClCompile Include="MapGenerator\MapGenerator\MapGenTiberium.cpp">
       <Filter>MapGenerator</Filter>
     </ClCompile>

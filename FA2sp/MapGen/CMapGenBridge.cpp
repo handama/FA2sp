@@ -202,6 +202,17 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
     cfg.mapRngSeed = req.mapSeed;
     cfg.waterAmount = cfg.global.waterAmount;
 
+    // [Phase1] slider overrides, applied after RollGlobalOptions so the global
+    // RNG stream stays byte-identical to vanilla (that roll already happened).
+    // Water only applies to Inland / Mountainous - the ocean land types keep
+    // their vanilla shape. Cliff density feeds the port-only plateau stage.
+    cfg.global.cliffDensity = std::clamp(req.cliffDensity, 0, 100);
+    if (cfg.landType == RmLandType::Inland || cfg.landType == RmLandType::Mountainous)
+    {
+        cfg.waterAmount = std::clamp(req.waterAmount, 0, 100);
+        cfg.global.waterAmount = cfg.waterAmount;
+    }
+
     Logger::Debug("[MapGen] globalSeed=%08X mapSeed=%08X land=%d water=%d ext=%dx%d\n",
                   globalSeed, cfg.mapRngSeed, static_cast<int>(cfg.landType),
                   cfg.waterAmount, mapWidth, mapHeight);

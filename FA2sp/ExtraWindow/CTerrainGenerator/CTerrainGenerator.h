@@ -324,6 +324,12 @@ public:
         MgLabelVegetation = 7034,
         MgOreValue = 7035,
         MgVegetationValue = 7036,
+        MgWaterSlider = 7037,
+        MgCliffSlider = 7038,
+        MgLabelWater = 7039,
+        MgLabelCliff = 7040,
+        MgWaterValue = 7041,
+        MgCliffValue = 7042,
     };
 
     static void Create(CFinalSunDlg* pWnd);

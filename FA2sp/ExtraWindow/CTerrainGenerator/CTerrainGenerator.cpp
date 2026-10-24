@@ -282,6 +282,8 @@ void CTerrainGenerator::Initialize(HWND& hWnd)
     Translate(7029, "CTerrainGenerator.MgRandomSeed", hTab6Dlg);
     Translate(7033, "CTerrainGenerator.MgOreDensity", hTab6Dlg);
     Translate(7034, "CTerrainGenerator.MgVegetation", hTab6Dlg);
+    Translate(7039, "CTerrainGenerator.MgWater", hTab6Dlg);
+    Translate(7040, "CTerrainGenerator.MgCliffDensity", hTab6Dlg);
     Translate(7008, "CTerrainGenerator.MgWholeMap", hTab6Dlg);
     Translate(7015, "CTerrainGenerator.MgWithOre", hTab6Dlg);
     Translate(7016, "CTerrainGenerator.MgWithTrees", hTab6Dlg);
@@ -303,7 +305,8 @@ void CTerrainGenerator::Initialize(HWND& hWnd)
         AddItem(hLand, "CTerrainGenerator.MgLandMountainous", "Mountainous");
         SendMessage(hLand, CB_SETCURSEL, 1, 0);
 
-        const int sliders[] = { Controls::MgOreSlider, Controls::MgVegetationSlider };
+        const int sliders[] = { Controls::MgOreSlider, Controls::MgVegetationSlider,
+                                Controls::MgWaterSlider, Controls::MgCliffSlider };
         for (int id : sliders)
         {
             HWND hSlider = GetDlgItem(hTab6Dlg, id);
@@ -2426,6 +2429,20 @@ namespace
         EnableWindow(GetDlgItem(hPage, CTerrainGenerator::Controls::MgMapSeed), enable);
         EnableWindow(GetDlgItem(hPage, CTerrainGenerator::Controls::MgMapSeedRoll), enable);
     }
+
+    // The water slider only drives the river / lake quota of Inland and
+    // Mountainous maps; the ocean land types keep their vanilla shape, so the
+    // control is greyed out for them.
+    void UpdateWaterControls(HWND hPage)
+    {
+        const int landType = ComboSelection(
+            hPage, CTerrainGenerator::Controls::MgLandType, 1);
+        const BOOL enable = (landType == 3 || landType == 4) ? TRUE : FALSE;
+
+        EnableWindow(GetDlgItem(hPage, CTerrainGenerator::Controls::MgWaterSlider), enable);
+        EnableWindow(GetDlgItem(hPage, CTerrainGenerator::Controls::MgWaterValue), enable);
+        EnableWindow(GetDlgItem(hPage, CTerrainGenerator::Controls::MgLabelWater), enable);
+    }
 }
 
 void CTerrainGenerator::LoadMapGenSettings()
@@ -2448,6 +2465,10 @@ void CTerrainGenerator::LoadMapGenSettings()
                    ini->GetInteger("MapGen", "OreAmount", 50));
     SetSliderValue(hTab6Dlg, Controls::MgVegetationSlider, Controls::MgVegetationValue,
                    ini->GetInteger("MapGen", "Vegetation", 60));
+    SetSliderValue(hTab6Dlg, Controls::MgWaterSlider, Controls::MgWaterValue,
+                   ini->GetInteger("MapGen", "WaterAmount", 50));
+    SetSliderValue(hTab6Dlg, Controls::MgCliffSlider, Controls::MgCliffValue,
+                   ini->GetInteger("MapGen", "CliffDensity", 50));
 
     CheckDlgButton(hTab6Dlg, Controls::MgRandomSeed,
                    ini->GetBool("MapGen", "RandomSeed", true) ? BST_CHECKED : BST_UNCHECKED);
@@ -2461,6 +2482,7 @@ void CTerrainGenerator::LoadMapGenSettings()
                    ini->GetBool("MapGen", "WithTech", true) ? BST_CHECKED : BST_UNCHECKED);
 
     UpdateSeedControls(hTab6Dlg);
+    UpdateWaterControls(hTab6Dlg);
 }
 
 void CTerrainGenerator::SaveMapGenSettings()
@@ -2483,6 +2505,8 @@ void CTerrainGenerator::SaveMapGenSettings()
     WriteInt("MapSeed", static_cast<int>(GetDlgItemInt(hTab6Dlg, Controls::MgMapSeed, nullptr, FALSE)));
     WriteInt("OreAmount", GetSliderValue(hTab6Dlg, Controls::MgOreSlider));
     WriteInt("Vegetation", GetSliderValue(hTab6Dlg, Controls::MgVegetationSlider));
+    WriteInt("WaterAmount", GetSliderValue(hTab6Dlg, Controls::MgWaterSlider));
+    WriteInt("CliffDensity", GetSliderValue(hTab6Dlg, Controls::MgCliffSlider));
 
     ini->WriteBool("MapGen", "RandomSeed", IsDlgButtonChecked(hTab6Dlg, Controls::MgRandomSeed) == BST_CHECKED);
     ini->WriteBool("MapGen", "WholeMap", IsDlgButtonChecked(hTab6Dlg, Controls::MgWholeMap) == BST_CHECKED);
@@ -2522,6 +2546,8 @@ void CTerrainGenerator::OnClickGenerateMap()
     req.withTech = IsDlgButtonChecked(hTab6Dlg, Controls::MgWithTech) == BST_CHECKED;
     req.oreAmount = GetSliderValue(hTab6Dlg, Controls::MgOreSlider);
     req.vegetation = GetSliderValue(hTab6Dlg, Controls::MgVegetationSlider);
+    req.waterAmount = GetSliderValue(hTab6Dlg, Controls::MgWaterSlider);
+    req.cliffDensity = GetSliderValue(hTab6Dlg, Controls::MgCliffSlider);
 
     if (!req.wholeMap && (RangeFirstCell.X < 0 || RangeSecondCell.X < 0))
     {
@@ -2590,8 +2616,9 @@ BOOL CALLBACK CTerrainGenerator::DlgProcTab6(HWND hWnd, UINT Msg, WPARAM wParam,
     {
     case WM_INITDIALOG:
     {
-        // Range of both density sliders, done here so the resource stays plain.
-        const int sliders[] = { Controls::MgOreSlider, Controls::MgVegetationSlider };
+        // Range of the density sliders, done here so the resource stays plain.
+        const int sliders[] = { Controls::MgOreSlider, Controls::MgVegetationSlider,
+                                Controls::MgWaterSlider, Controls::MgCliffSlider };
         for (int id : sliders)
         {
             HWND hSlider = GetDlgItem(hWnd, id);
@@ -2610,6 +2637,12 @@ BOOL CALLBACK CTerrainGenerator::DlgProcTab6(HWND hWnd, UINT Msg, WPARAM wParam,
         else if (hSlider == GetDlgItem(hWnd, Controls::MgVegetationSlider))
             SetSliderValue(hWnd, Controls::MgVegetationSlider, Controls::MgVegetationValue,
                            GetSliderValue(hWnd, Controls::MgVegetationSlider));
+        else if (hSlider == GetDlgItem(hWnd, Controls::MgWaterSlider))
+            SetSliderValue(hWnd, Controls::MgWaterSlider, Controls::MgWaterValue,
+                           GetSliderValue(hWnd, Controls::MgWaterSlider));
+        else if (hSlider == GetDlgItem(hWnd, Controls::MgCliffSlider))
+            SetSliderValue(hWnd, Controls::MgCliffSlider, Controls::MgCliffValue,
+                           GetSliderValue(hWnd, Controls::MgCliffSlider));
         break;
     }
 
@@ -2618,6 +2651,11 @@ BOOL CALLBACK CTerrainGenerator::DlgProcTab6(HWND hWnd, UINT Msg, WPARAM wParam,
         const int ID = LOWORD(wParam);
         const int CODE = HIWORD(wParam);
 
+        if (CODE == CBN_SELCHANGE && ID == Controls::MgLandType)
+        {
+            UpdateWaterControls(hWnd);
+            return TRUE;
+        }
         if (CODE == BN_CLICKED && ID == Controls::MgRandomSeed)
         {
             UpdateSeedControls(hWnd);

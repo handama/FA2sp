@@ -305,18 +305,13 @@ public:
 
         // ---- Map generator page (resource 350) ----
         MgLandType = 7000,
-        MgGlobalSeed = 7004,
-        MgGlobalSeedRoll = 7005,
-        MgMapSeed = 7006,
-        MgMapSeedRoll = 7007,
+        MgSeed = 7004,
+        MgSeedRoll = 7005,
         MgWholeMap = 7008,
-        MgWithOre = 7015,
-        MgWithTrees = 7016,
         MgWithTech = 7017,
         MgDescription = 7019,
         MgLabelLandType = 7020,
-        MgLabelGlobalSeed = 7024,
-        MgLabelMapSeed = 7025,
+        MgLabelSeed = 7024,
         MgRandomSeed = 7029,
         MgOreSlider = 7030,
         MgVegetationSlider = 7031,
@@ -330,6 +325,15 @@ public:
         MgLabelCliff = 7040,
         MgWaterValue = 7041,
         MgCliffValue = 7042,
+        MgConnectivitySlider = 7043,
+        MgLabelConnectivity = 7044,
+        MgConnectivityValue = 7045,
+        MgSlopeSlider = 7046,
+        MgLabelSlope = 7047,
+        MgSlopeValue = 7048,
+        MgRoadSlider = 7049,
+        MgLabelRoad = 7050,
+        MgRoadValue = 7051,
     };
 
     static void Create(CFinalSunDlg* pWnd);

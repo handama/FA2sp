@@ -1,15 +1,55 @@
 #pragma once
 
 #include <FA2PP.h>
+#include <CINI.h>
+#include <cstdlib>
+#include <vector>
 
 #include "../../MapGenerator/MapGenerator/MapGen.h"
+
+struct MapGenSeedPair
+{
+    uint32_t globalSeed;
+    uint32_t mapSeed;
+};
+
+constexpr MapGenSeedPair DeriveMapGenSeeds(uint32_t seed)
+{
+    const auto mix = [](uint32_t value) constexpr {
+        value ^= value >> 16;
+        value *= 0x85EBCA6Bu;
+        value ^= value >> 13;
+        value *= 0xC2B2AE35u;
+        return value ^ (value >> 16);
+    };
+    return {mix(seed ^ 0x243F6A88u), mix(seed ^ 0xB7E15162u)};
+}
+
+// Terrain keys encode editor coordinates, independently of CTerrainData's
+// historical Y/X field order. Clear the saved source before rebuilding caches.
+inline void ClearMapGenTerrain(CINI& ini, int x1, int y1, int x2, int y2, bool wholeMap)
+{
+    if (wholeMap) { ini.DeleteSection("Terrain"); return; }
+    auto* section = ini.GetSection("Terrain");
+    if (!section) return;
+    std::vector<ppmfc::CString> keys;
+    for (const auto& [key, value] : section->GetEntities())
+    {
+        char* end = nullptr;
+        const long encoded = std::strtol(key.GetString(), &end, 10);
+        if (end == key.GetString() || *end || encoded < 0) continue;
+        const int x = encoded / 1000, y = encoded % 1000;
+        if (x >= x1 && x <= x2 && y >= y1 && y <= y2) keys.push_back(key);
+    }
+    for (const auto& key : keys) ini.DeleteKey("Terrain", key);
+}
 
 // Parameters collected by the "Map Generator" tab of the terrain generator.
 struct MapGenRequest
 {
     RmLandType  landType = RmLandType::Continent;
 
-    // Two independent seeds, each with its own roll button in the dialog.
+    // Internal seeds derived from the UI seed; callers may also supply a legacy pair.
     //   globalSeed  drives RollGlobalOptions: water amount, vegetation, ore
     //               layout, region sizing and the other map-wide knobs.
     //   mapSeed     drives the map's own Randomizer, i.e. the terrain body -
@@ -19,8 +59,6 @@ struct MapGenRequest
     unsigned    mapSeed = 0;
 
     bool        wholeMap = false;     // ignore the selection, regenerate everything
-    bool        withOre = true;
-    bool        withTrees = true;
     bool        withTech = true;
 
     int         oreAmount = 50;       // 0..100 slider
@@ -36,6 +74,9 @@ struct MapGenRequest
     //                   value also scales the massif count with map area.
     int         waterAmount = 50;     // 0..100 slider
     int         cliffDensity = 50;    // 0..100 slider
+    int         connectivity = 100;   // 0 = none; >=50 preserve main-region access
+    int         slopeDensity = 50;
+    int         roadDensity = 70;    // previous trail density
 };
 
 // Why Run() refused or failed - the caller turns this into a translated string.

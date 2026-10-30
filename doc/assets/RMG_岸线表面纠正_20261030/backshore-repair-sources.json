@@ -1,0 +1,18 @@
+{
+  "renderer": "MapGenerator/Release/SeaContactDebug/RenderBackRestore.py",
+  "state": "E:\\YURI\\源码\\FA2spHDM\\MapGenerator\\Release\\WaterCliffQA\\coastal-backshore-216004203-final-repaired.state",
+  "state_sha256": "7a90f173bc2cf4a8c5cc5f09f5a9f82f0666f2aad6d75e4fab7026cff78ac874",
+  "missing_assets": 0,
+  "images": [
+    {
+      "source": "E:\\YURI\\源码\\FA2spHDM\\MapGenerator\\Release\\SeaContactDebug\\Review\\back-restored-103-59-native.png",
+      "saved": "E:\\YURI\\源码\\FA2spHDM\\doc\\assets\\RMG_岸线表面纠正_20261030\\back-restored-103-59-native.png",
+      "sha256": "07fdb7e19dfcdbc3df5d8b4ca957a1fc010608cf23597b820734bc7f87c9ed27"
+    },
+    {
+      "source": "E:\\YURI\\源码\\FA2spHDM\\MapGenerator\\Release\\SeaContactDebug\\Review\\back-restored-110-70-flat.png",
+      "saved": "E:\\YURI\\源码\\FA2spHDM\\doc\\assets\\RMG_岸线表面纠正_20261030\\back-restored-110-70-flat.png",
+      "sha256": "23cf67ad55e41aaf46d900b587f3f298ce59b5e7c3c58ca24e513164a055a4a4"
+    }
+  ]
+}

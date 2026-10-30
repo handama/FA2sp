@@ -99,6 +99,7 @@ namespace
 MapGenError CMapGenBridge::Run(const MapGenRequest& req,
                                int ax1, int ay1, int ax2, int ay2)
 {
+    const auto runStarted = GetTickCount64();
     if (CMapData::Instance->MapNotLoaded)
         return MapGenError::NoMap;
 
@@ -197,8 +198,8 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
     cfg.randomSeed = static_cast<unsigned>(cfg.global.seed04C);
 
     // The map's own Randomizer. Vanilla pins this to the constant 0 (0x58b770),
-    // which is why the island skeleton never moved; wiring the second seed box
-    // here is what makes the shape follow the seed the user picked.
+    // which is why the island skeleton never moved; the derived terrain seed
+    // makes the shape follow the seed the user picked.
     cfg.mapRngSeed = req.mapSeed;
     cfg.waterAmount = cfg.global.waterAmount;
 
@@ -207,6 +208,8 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
     // Water only applies to Inland / Mountainous - the ocean land types keep
     // their vanilla shape. Cliff density feeds the port-only plateau stage.
     cfg.global.cliffDensity = std::clamp(req.cliffDensity, 0, 100);
+    cfg.connectivity = std::clamp(req.connectivity, 0, 100);
+    cfg.SetEditorControls(req.slopeDensity, req.vegetation, req.withTech, req.roadDensity);
     if (cfg.landType == RmLandType::Inland || cfg.landType == RmLandType::Mountainous)
     {
         cfg.waterAmount = std::clamp(req.waterAmount, 0, 100);
@@ -217,8 +220,10 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
                   globalSeed, cfg.mapRngSeed, static_cast<int>(cfg.landType),
                   cfg.waterAmount, mapWidth, mapHeight);
 
+    const auto initializeStarted = GetTickCount64();
     if (!rmg.GenerateMapBody(cfg))
         return MapGenError::GenFailed;
+    const auto generationStarted = GetTickCount64();
 
     Logger::Debug("[MapGen] theater tiles: water=%d shore=%d green=%d\n",
                   rmg.GetWaterTileIndexDebug(),
@@ -245,13 +250,13 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
     rmg.AddTechBuildings();
     rmg.AddTiberium();
     rmg.RecalculateCellAttributes();
-    rmg.RecalculateCellAttributes();
     rmg.CreateHills();
     rmg.CreateLATs();
     rmg.RecalculateCellAttributes();
     rmg.PruneTerrainTrees();
     rmg.Cleanup();
     rmg.Done();
+    const auto applicationStarted = GetTickCount64();
 
     // ---- write it into the document --------------------------------------
     if (req.wholeMap)
@@ -287,17 +292,16 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
         return x >= ax1 && x <= ax2 && y >= ay1 && y <= ay2;
     };
 
-    for (int i = static_cast<int>(map.TerrainDatas.size()) - 1; i >= 0; --i)
-    {
-        const CTerrainData& item = map.TerrainDatas[i];
-        if (InRect(item.X, item.Y))
-            map.DeleteTerrainData(i);
-    }
+    ClearMapGenTerrain(map.INI, ax1, ay1, ax2, ay2, req.wholeMap);
+    // Rebuild both the host array and FA2sp's multiple-terrain cache now,
+    // before any new objects are inserted. Deleting by cell index can leave
+    // another object at that cell in the persistent section.
+    map.UpdateFieldTerrainData(false);
 
     for (int i = static_cast<int>(map.SmudgeDatas.size()) - 1; i >= 0; --i)
     {
         const CSmudgeData& item = map.SmudgeDatas[i];
-        if (InRect(item.X, item.Y))
+        if (InRect(item.Y, item.X))
             map.DeleteSmudgeData(i);
     }
 
@@ -409,7 +413,7 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
             dst->Height = static_cast<unsigned char>(std::clamp(src->Level, 0, 14));
             dst->IceGrowth = 0;
 
-            if (req.withOre && src->OverlayTypeIndex > 0)
+            if (src->OverlayTypeIndex > 0)
             {
                 const unsigned ovr = static_cast<unsigned>(src->OverlayTypeIndex);
                 const unsigned char ovrd = static_cast<unsigned char>(src->OverlayData);
@@ -425,8 +429,11 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
 
                     dst->Overlay = static_cast<unsigned char>(std::min<unsigned>(ovr, 0xFF));
                     dst->OverlayData = ovrd;
-                    map.AddTiberium(static_cast<unsigned char>(std::min<unsigned>(ovr, 0xFF)), ovrd);
-                    oreCells.push_back(pos);
+                    if (CMapDataExt::IsOre(static_cast<unsigned short>(ovr)))
+                    {
+                        map.AddTiberium(static_cast<unsigned char>(std::min<unsigned>(ovr, 0xFF)), ovrd);
+                        oreCells.push_back(pos);
+                    }
                 }
             }
 
@@ -444,7 +451,6 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
         map.SmoothTiberium(pos);
 
     // ---- objects ----------------------------------------------------------
-    if (req.withTrees)
     {
         for (const MapTerrainObject& tree : rmg.GetTerrainObjects())
         {
@@ -544,7 +550,6 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
                       sampleSrcTile, sampleSrcSub, sampleDstTile, sampleDstSub);
     }
 
-    if (req.withTech)
     {
         // Whatever the generator called the owner, the map has the final say:
         // an owner it does not list in [Houses] produces a structure FA2 cannot
@@ -554,6 +559,8 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
         for (const MapStructure& bld : rmg.GetStructures())
         {
             if (bld.typeName == nullptr)
+                continue;
+            if (!bld.ShouldExport(req.withTech))
                 continue;
 
             int ax = 0, ay = 0;
@@ -572,12 +579,18 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
     // be rebuilt; structures / units / infantry / aircraft go through their own
     // rebuilds (the same set FA2sp's own paste and undo paths use). The minimap
     // is redrawn by the caller once all of them are done.
+    const auto refreshStarted = GetTickCount64();
     map.UpdateFieldTerrainData(false);
     CMapDataExt::UpdateFieldStructureData_Optimized();
     map.UpdateFieldUnitData(false);
     map.UpdateFieldInfantryData(false);
     map.UpdateFieldAircraftData(false);
 
+    const auto finished = GetTickCount64();
+    Logger::Debug("[MapGen] timing-ms resources=%.0f initialize=%.0f generate=%.0f apply=%.0f fields=%.0f total=%.0f\n",
+        static_cast<double>(initializeStarted - runStarted), static_cast<double>(generationStarted - initializeStarted),
+        static_cast<double>(applicationStarted - generationStarted), static_cast<double>(refreshStarted - applicationStarted),
+        static_cast<double>(finished - refreshStarted), static_cast<double>(finished - runStarted));
     Logger::Debug("[MapGen] wrote %d cells\n", written);
     return MapGenError::None;
 }

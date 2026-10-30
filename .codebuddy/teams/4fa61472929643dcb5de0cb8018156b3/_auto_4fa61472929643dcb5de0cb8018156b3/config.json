@@ -1,0 +1,27 @@
+{
+  "name": "_auto_4fa61472929643dcb5de0cb8018156b3",
+  "mainConversationId": "4fa61472929643dcb5de0cb8018156b3",
+  "workspacePath": "e:\\YURI\\源码\\FA2spHDM",
+  "createdAt": "2026-10-24T17:53:30.469Z",
+  "options": {
+    "workspacePath": "e:\\YURI\\源码\\FA2spHDM",
+    "isAutoTeam": true
+  },
+  "isAutoTeam": true,
+  "members": [
+    {
+      "memberId": "corner@_auto_4fa61472929643dcb5de0cb8018156b3",
+      "name": "corner",
+      "role": "分析C22降级为C13路径",
+      "sessionId": "ee8eab9e9fa24b4182b9b026215f6081",
+      "status": "running"
+    },
+    {
+      "memberId": "perf@_auto_4fa61472929643dcb5de0cb8018156b3",
+      "name": "perf",
+      "role": "定位地形生成性能热点",
+      "sessionId": "a9cb1b14291f406787a221f7222feed4",
+      "status": "running"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "theater": "TEMPERATE",
+  "framework": "fa2extra_temperatmd overlay and NewMarbleMadness",
+  "coastal_surface_errors": [
+    7,
+    0
+  ],
+  "remaining_original_independent_bridge_negative_controls": 2,
+  "low_bridge_overlays_not_painted_by_renderer": true,
+  "sources": [
+    {
+      "path": "MapGenerator\\Tests\\Fixtures\\WaterCliffs\\216004203-final.state",
+      "sha256": "fff4647d70b6e514683730db803814dfa567b0e404d671f1d2381a0dd6c3d879"
+    },
+    {
+      "path": "MapGenerator\\Release\\SeaContactDebug\\marker-repaired.state",
+      "sha256": "85619205ae2c017d34acc77ff1ae91dc5fe85d3799c392ffd94af6e6963c21b8"
+    },
+    {
+      "path": "doc\\assets\\RMG_\u5cb8\u7ebf\u8868\u9762\u7ea0\u6b63_20261030\\frozen-coast-before-after.png",
+      "sha256": "6ae8eb4ce3c4044775b01d4bdc53837106bfccb5da757deb072783201138c3d6"
+    }
+  ]
+}

@@ -387,6 +387,7 @@
     <ClCompile Include="MapGenerator\MapGenerator\MapGenCleanup.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenDone.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenHills.cpp" />
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenOrganicHills.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenLAT.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenLake.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenMaking.cpp" />
@@ -397,7 +398,12 @@
     <ClCompile Include="MapGenerator\MapGenerator\MapGenStartpoint.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenTech.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenTerrainShape.cpp" />
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenConnectionAudit.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenTiberium.cpp" />
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenRoads.cpp" />
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenWoodBridges.cpp" />
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenWaterCliffs.cpp" />
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenCoastalCliffs.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="FA2sp\Algorithms\base64.h" />

@@ -1,0 +1,13 @@
+{
+  "water_cliff": {
+    "archive": "water-cliff-low-foot-shore.png",
+    "source": "C:/Users/hfx20/AppData/Local/Temp/codex-clipboard-51144277-a766-48a2-aed6-7766e740c9e9.png",
+    "sha256": "25ED1643EA20864717F578A098AF7F88E2DB978B534DA36768B2DB24DBD3F34F"
+  },
+  "reported_date": "2026-10-30",
+  "land_cliff": {
+    "archive": "land-cliff-shore-green-gap.png",
+    "source": "C:/Users/hfx20/AppData/Local/Temp/codex-clipboard-e94f683a-9e70-4d08-a42d-4f0e15a634ea.png",
+    "sha256": "D4530B43231B95B2D37E40658196388BE29E7831D2B2136498D39A6A348BB019"
+  }
+}

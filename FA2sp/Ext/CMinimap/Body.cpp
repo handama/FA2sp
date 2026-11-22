@@ -8,6 +8,28 @@ int CMinimapExt::InitWidth = 100;
 double CMinimapExt::CurrentScale = 1.0;
 static bool first = true;
 
+namespace
+{
+    void __fastcall MinimapPostNcDestroy(CMinimap* minimap, void*)
+    {
+        const auto* dialog = CFinalSunDlg::Instance();
+        if (dialog && minimap == &dialog->MyViewFrame.Minimap)
+        {
+            // CMyViewFrame owns the embedded minimap and destroys it as a member.
+            return;
+        }
+
+        using PostNcDestroyFn = void(__thiscall*)(CMinimap*);
+        const auto viewPostNcDestroy = reinterpret_cast<PostNcDestroyFn>(0x558F1D);
+        viewPostNcDestroy(minimap);
+    }
+}
+
+void CMinimapExt::ProgramStartupInit()
+{
+    RunTime::ResetMemoryContentAt(0x594EF4, &MinimapPostNcDestroy);
+}
+
 LRESULT CALLBACK CMinimapExt::MinimapWndProc(
     HWND hWnd,
     UINT uMsg,

@@ -1,6 +1,5 @@
 #include "Body.h"
 
-#include "../../Algorithms/lzo.h"
 #include "../../Miscs/SaveMap.h"
 
 #include <CFinalSunApp.h>
@@ -2646,307 +2645,41 @@ std::unique_ptr<TerrainRecord> CMapDataExt::MakeTerrainRecord(int left, int top,
 	return std::move(data);
 }
 
-namespace
+void TerrainRecord::record(int left, int top, int right, int bottom, bool exactGround)
 {
-	// A cell is only skipped when every field captured by a TerrainRecord equals
-	// its empty value. TileIndex 0 and 0xFFFF are equivalent empties here.
-	inline bool IsDefaultTerrainCell(const CellData* cell, WORD newOverlay)
-	{
-		return cell->Height == 0
-			&& cell->TileIndexHiPart == 0
-			&& cell->TileSubIndex == 0
-			&& cell->IceGrowth == 0
-			&& (cell->TileIndex == 0 || cell->TileIndex == 0xFFFF)
-			&& newOverlay == 0xFFFF
-			&& cell->OverlayData == 0
-			&& cell->Flag.AltIndex == 0;
-	}
-
-	inline int PopCountByte(BYTE value)
-	{
-		int count = 0;
-		while (value)
-		{
-			count += value & 1;
-			value >>= 1;
-		}
-		return count;
-	}
-}
-
-void TerrainRecord::record(int left, int top, int right, int bottom)
-{
-	auto pThis = CMapDataExt::GetExtension();
-
-	if (left < 0) left = 0;
-	if (top < 0) top = 0;
-	if (right > pThis->MapWidthPlusHeight) right = pThis->MapWidthPlusHeight;
-	if (bottom > pThis->MapWidthPlusHeight) bottom = pThis->MapWidthPlusHeight;
-
-	if (right == 0) right = pThis->MapWidthPlusHeight;
-	if (bottom == 0) bottom = pThis->MapWidthPlusHeight;
-
-	const int width = right - left;
-	const int height = bottom - top;
-
-	this->left = left;
-	this->top = top;
-	this->right = right;
-	this->bottom = bottom;
-
-	this->data.clear();
-	this->compressed = false;
-
-	if (width <= 0 || height <= 0)
-		return;
-
-	const int size = width * height;
-	const int bitmapBytes = (size + 7) / 8;
-
-	// Pass 1: mark the non-default cells that have to be stored.
-	std::vector<BYTE> bitmap(bitmapBytes, 0);
-	int defaultCount = 0;
-	int outOfMapCount = 0;
-	for (int i = 0; i < width; i++)
-	{
-		for (int e = 0; e < height; e++)
-		{
-			const int x = left + i;
-			const int y = top + e;
-			// Cells outside the map are neither recorded nor restored.
-			if (!pThis->IsCoordInMap(x, y))
-			{
-				++outOfMapCount;
-				continue;
-			}
-
-			const int pos_w = i + e * width;
-			const int pos_r = x + y * pThis->MapWidthPlusHeight;
-			const auto cell = pThis->GetCellAt(pos_r);
-			const auto& cellExt = pThis->CellDataExts[pos_r];
-			if (IsDefaultTerrainCell(cell, cellExt.NewOverlay))
-				++defaultCount;
-			else
-				bitmap[pos_w >> 3] |= static_cast<BYTE>(1u << (pos_w & 7));
-		}
-	}
-
-	const int storedCount = size - defaultCount - outOfMapCount;
-
-	// Pass 2: gather the stored cells into structure-of-arrays planes.
-	std::vector<BYTE> packed(static_cast<size_t>(bitmapBytes) + static_cast<size_t>(storedCount) * 11);
-	if (bitmapBytes > 0)
-		memcpy(packed.data(), bitmap.data(), static_cast<size_t>(bitmapBytes));
-
-	BYTE* pHeight = packed.data() + bitmapBytes;
-	BYTE* pMapData = pHeight + storedCount;                                  // WORD
-	BYTE* pSubTile = pMapData + static_cast<size_t>(storedCount) * 2;
-	BYTE* pMapData2 = pSubTile + storedCount;
-	BYTE* pGround = pMapData2 + storedCount;                                 // WORD
-	BYTE* pOverlay = pGround + static_cast<size_t>(storedCount) * 2;         // WORD
-	BYTE* pOverlayData = pOverlay + static_cast<size_t>(storedCount) * 2;
-	BYTE* pRND = pOverlayData + storedCount;
-
-	int k = 0;
-	for (int i = 0; i < width; i++)
-	{
-		for (int e = 0; e < height; e++)
-		{
-			const int pos_w = i + e * width;
-			if (!(bitmap[pos_w >> 3] & (1u << (pos_w & 7))))
-				continue;
-
-			const int pos_r = left + i + (top + e) * pThis->MapWidthPlusHeight;
-			const auto cell = pThis->GetCellAt(pos_r);
-			const auto& cellExt = pThis->CellDataExts[pos_r];
-
-			const WORD mapData = cell->TileIndexHiPart;
-			const WORD ground = cell->TileIndex;
-			const WORD overlay = cellExt.NewOverlay;
-
-			pHeight[k] = cell->Height;
-			memcpy(pMapData + static_cast<size_t>(k) * 2, &mapData, 2);
-			pSubTile[k] = cell->TileSubIndex;
-			pMapData2[k] = cell->IceGrowth;
-			memcpy(pGround + static_cast<size_t>(k) * 2, &ground, 2);
-			memcpy(pOverlay + static_cast<size_t>(k) * 2, &overlay, 2);
-			pOverlayData[k] = cell->OverlayData;
-			pRND[k] = static_cast<BYTE>(cell->Flag.AltIndex);
-			++k;
-		}
-	}
-
-	// Keep the raw packing when compression would not shrink it.
-	const int packedSize = static_cast<int>(packed.size());
-	std::string compressedData = lzo::compress(packed.data(), packedSize);
-	if (static_cast<int>(compressedData.size()) < packedSize)
-	{
-		this->data.assign(compressedData.begin(), compressedData.end());
-		this->compressed = true;
-	}
-	else
-	{
-		this->data = std::move(packed);
-		this->compressed = false;
-	}
+    const TerrainRecordView view{CMapData::Instance(), CMapDataExt::CellDataExts,
+        CMapDataExt::NewOverlay, CMapDataExt::NewOverlayData, CMapDataExt::X_PLUS_Y_LIMIT};
+    record(view, left, top, right, bottom, exactGround);
 }
 
 void TerrainRecord::recover()
 {
-	auto pThis = CMapDataExt::GetExtension();
-
-	const int left = this->left;
-	const int top = this->top;
-	const int width = this->right - left;
-	const int height = this->bottom - top;
-
-	if (width <= 0 || height <= 0)
-		return;
-
-	const int size = width * height;
-	const int bitmapBytes = (size + 7) / 8;
-
-	// Reuse a thread-local buffer to avoid a large allocation on every undo/redo.
-	static thread_local std::vector<BYTE> decompressBuffer;
-	const BYTE* blob = nullptr;
-	int blobSize = 0;
-
-	if (this->compressed)
-	{
-		const int maxSize = bitmapBytes + size * 11;
-		decompressBuffer.resize(maxSize);
-		const int written = lzo::decompressTo(decompressBuffer.data(), maxSize,
-			this->data.data(), static_cast<int>(this->data.size()));
-		if (written < 0)
-		{
-			Logger::Error("[History] TerrainRecord::recover failed to decompress %d bytes\n",
-				static_cast<int>(this->data.size()));
-			return;
-		}
-		blob = decompressBuffer.data();
-		blobSize = written;
-	}
-	else
-	{
-		blob = this->data.data();
-		blobSize = static_cast<int>(this->data.size());
-	}
-
-	if (blobSize < bitmapBytes)
-	{
-		Logger::Error("[History] TerrainRecord::recover corrupted record (%d < %d)\n",
-			blobSize, bitmapBytes);
-		return;
-	}
-
-	const BYTE* bitmap = blob;
-	int storedCount = 0;
-	for (int b = 0; b < bitmapBytes; ++b)
-		storedCount += PopCountByte(bitmap[b]);
-
-	const int expectedSize = bitmapBytes + storedCount * 11;
-	if (blobSize != expectedSize)
-	{
-		Logger::Error("[History] TerrainRecord::recover size mismatch (%d != %d)\n",
-			blobSize, expectedSize);
-		return;
-	}
-
-	const BYTE* pHeight = blob + bitmapBytes;
-	const BYTE* pMapData = pHeight + storedCount;                            // WORD
-	const BYTE* pSubTile = pMapData + static_cast<size_t>(storedCount) * 2;
-	const BYTE* pMapData2 = pSubTile + storedCount;
-	const BYTE* pGround = pMapData2 + storedCount;                           // WORD
-	const BYTE* pOverlay = pGround + static_cast<size_t>(storedCount) * 2;   // WORD
-	const BYTE* pOverlayData = pOverlay + static_cast<size_t>(storedCount) * 2;
-	const BYTE* pRND = pOverlayData + storedCount;
-
-	int k = 0;
-	for (int i = 0; i < width; i++)
-	{
-		for (int e = 0; e < height; e++)
-		{
-			const int x = left + i;
-			const int y = top + e;
-			// Cells outside the map were never recorded, so leave them untouched.
-			if (!pThis->IsCoordInMap(x, y))
-				continue;
-
-			const int pos_r = i + e * width;
-			const int pos_w = x + y * pThis->MapWidthPlusHeight;
-			auto cell = pThis->GetCellAt(pos_w);
-			auto& cellExt = pThis->CellDataExts[pos_w];
-
-			BYTE cellHeight, cellSubTile, cellMapData2, cellOverlayData, cellRnd;
-			WORD cellMapData, cellGround, cellOverlay;
-
-			if (bitmap[pos_r >> 3] & (1u << (pos_r & 7)))
-			{
-				cellHeight = pHeight[k];
-				memcpy(&cellMapData, pMapData + static_cast<size_t>(k) * 2, 2);
-				cellSubTile = pSubTile[k];
-				cellMapData2 = pMapData2[k];
-				memcpy(&cellGround, pGround + static_cast<size_t>(k) * 2, 2);
-				memcpy(&cellOverlay, pOverlay + static_cast<size_t>(k) * 2, 2);
-				cellOverlayData = pOverlayData[k];
-				cellRnd = pRND[k];
-				++k;
-			}
-			else
-			{
-				cellHeight = 0;
-				cellMapData = 0;
-				cellSubTile = 0;
-				cellMapData2 = 0;
-				cellGround = 0xFFFF;
-				cellOverlay = 0xFFFF;
-				cellOverlayData = 0;
-				cellRnd = 0;
-			}
-
-			const bool overlayChanged = cellExt.NewOverlay != cellOverlay || cell->OverlayData != cellOverlayData;
-			const bool terrainChanged =
-				cell->Height != cellHeight
-				|| cell->TileIndexHiPart != cellMapData
-				|| cell->TileSubIndex != cellSubTile
-				|| cell->IceGrowth != cellMapData2
-				|| cell->TileIndex != cellGround
-				|| static_cast<BYTE>(cell->Flag.AltIndex) != cellRnd;
-
-			cell->Height = cellHeight;
-			cell->TileIndexHiPart = cellMapData;
-			cell->TileSubIndex = cellSubTile;
-			cell->IceGrowth = cellMapData2;
-			cell->TileIndex = cellGround;
-
-			if (overlayChanged)
-			{
-				pThis->DeleteTiberium(std::min(cellExt.NewOverlay, (word)0xFF), cell->OverlayData);
-				cellExt.NewOverlay = cellOverlay;
-				cell->Overlay = std::min(cellOverlay, (word)0xFF);
-				cell->OverlayData = cellOverlayData;
-				CMapDataExt::NewOverlay[e + i * CMapDataExt::X_PLUS_Y_LIMIT] = cellOverlay;
-				CMapDataExt::NewOverlayData[e + i * CMapDataExt::X_PLUS_Y_LIMIT] = cellOverlayData;
-				pThis->AddTiberium(std::min(cellExt.NewOverlay, (word)0xFF), cell->OverlayData);
-			}
-
-			cell->Flag.AltIndex = cellRnd;
-
-			if (terrainChanged || overlayChanged)
-				pThis->UpdateMapPreviewAt(left + i, top + e);
-		}
-	}
+    const TerrainRecordView view{CMapData::Instance(), CMapDataExt::CellDataExts,
+        CMapDataExt::NewOverlay, CMapDataExt::NewOverlayData, CMapDataExt::X_PLUS_Y_LIMIT};
+    recover(view);
 }
 
-void ObjectRecord::record(int recordType)
+void ObjectRecord::record(int recordType, bool exactObjects)
 {
-	if (!ExtConfigs::UndoRedo_RecordObjects)
-		return;
-	recordFlags = recordType;
-	auto& ini = CMapData::Instance->INI;
-	auto recordIniValue = [&ini](const char* lpName, std::vector<FString>& list)
-		{
-			if (auto pSection = ini.GetSection(lpName))
+    if (!exactObjects && !ExtConfigs::UndoRedo_RecordObjects)
+        return;
+    exactObjectSections = exactObjects;
+    objectSections = {};
+    terrainSlots.clear();
+    recordFlags = recordType;
+    auto& ini = CMapData::Instance->INI;
+    // Transactional edits preserve the actual INI rows, including empty sections and keys.
+    const auto recordExact = [&](const char* name) {
+        if (!exactObjectSections)
+            return false;
+        objectSections.Record(ini, name);
+        return true;
+    };
+    auto recordIniValue = [&ini, &recordExact](const char* lpName, std::vector<FString>& list)
+        {
+            if (recordExact(lpName))
+                return;
+            if (auto pSection = ini.GetSection(lpName))
 			{
 				for (const auto& [key, value] : pSection->GetEntities())
 				{
@@ -2996,28 +2729,58 @@ void ObjectRecord::record(int recordType)
 	if (recordType & RecordType::Terrain)
 	{
 		recordedFlages |= RecordType::Terrain;
-		FString key;
-		for (const auto& terrain : CMapData::Instance->TerrainDatas)
-		{
-			if (!terrain.Flag)
-			{
-				key.Format("%04d", terrain.Y * 1000 + terrain.X);
-				TerrainList[key] = terrain.TypeID;
-			}	
-		}
+        if (recordExact("Terrain"))
+        {
+            auto& map = CMapData::Instance();
+            terrainSlots.reserve(map.TerrainDatas.size());
+            for (const auto& terrain : map.TerrainDatas)
+            {
+                TerrainSlot slot{terrain};
+                const int x = terrain.Y;
+                const int y = terrain.X;
+                if (!terrain.Flag && x >= 0 && y >= 0
+                    && x < map.MapWidthPlusHeight && y < map.MapWidthPlusHeight)
+                {
+                    const int pos = map.GetCoordIndex(x, y);
+                    if (pos < map.CellDataCount)
+                    {
+                        const auto& cell = *map.GetCellAt(pos);
+                        slot.cellIndex = pos;
+                        slot.terrainIndex = cell.Terrain;
+                        slot.terrainType = cell.TerrainType;
+                    }
+                }
+                terrainSlots.push_back(std::move(slot));
+            }
+        }
+        else
+        {
+            FString key;
+            for (const auto& terrain : CMapData::Instance->TerrainDatas)
+            {
+                if (!terrain.Flag)
+                {
+                    key.Format("%04d", terrain.Y * 1000 + terrain.X);
+                    TerrainList[key] = terrain.TypeID;
+                }
+            }
+        }
 	}
 	if (recordType & RecordType::Smudge)
 	{
 		recordedFlages |= RecordType::Smudge;
-		FString value;
-		for (const auto& smudge : CMapData::Instance->SmudgeDatas)
-		{
-			if (!smudge.Flag)
-			{
-				value.Format("%s,%d,%d,0", smudge.TypeID, smudge.X, smudge.Y);
-				SmudgeList.push_back(value);
-			}
-		}
+        if (!recordExact("Smudge"))
+        {
+            FString value;
+            for (const auto& smudge : CMapData::Instance->SmudgeDatas)
+            {
+                if (!smudge.Flag)
+                {
+                    value.Format("%s,%d,%d,0", smudge.TypeID, smudge.X, smudge.Y);
+                    SmudgeList.push_back(value);
+                }
+            }
+        }
 	}
 	if (recordType & RecordType::Tunnel)
 	{
@@ -3237,14 +3000,19 @@ void ObjectRecord::appendRecord(int recordType)
 
 void ObjectRecord::recover()
 {
-	if (!ExtConfigs::UndoRedo_RecordObjects)
-		return;
+    if (!exactObjectSections && !ExtConfigs::UndoRedo_RecordObjects)
+        return;
 
-	auto& map = CMapData::Instance;
-	auto& ini = map->INI;
-	auto recoverIniValue = [&ini](const char* lpName, std::vector<FString>& list)
-		{
-			ini.DeleteSection(lpName);
+    auto& map = CMapData::Instance;
+    auto& ini = map->INI;
+    const auto restoreExact = [&](const char* name) {
+        return objectSections.RestoreSection(ini, name);
+    };
+    auto recoverIniValue = [&ini, &restoreExact](const char* lpName, std::vector<FString>& list)
+        {
+            if (restoreExact(lpName))
+                return;
+            ini.DeleteSection(lpName);
 			if (list.empty())
 				return;
 			auto pSection = ini.AddSection(lpName);
@@ -3300,19 +3068,36 @@ void ObjectRecord::recover()
 	}
 	if (recordFlags & RecordType::Terrain)
 	{
-		if (TerrainList.empty())
-		{		
-			for (int i = 0; i < map->TerrainDatas.size(); ++i)
-			{
-				map->DeleteTerrainData(i);
-			}
-		}
-		recoverIniMap("Terrain", TerrainList);
-		map->UpdateFieldTerrainData(false);
+        if (restoreExact("Terrain"))
+        {
+            // Unsaved placements can differ from the document. Preserve their
+            // slots and the cell references independently of the INI rows.
+            for (int index = 0; index < map->TerrainDatas.size(); ++index)
+                map->DeleteTerrainData(index);
+            map->TerrainDatas.clear();
+            for (const auto& slot : terrainSlots)
+            {
+                map->TerrainDatas.push_back(slot.object);
+                if (slot.cellIndex >= 0 && slot.cellIndex < map->CellDataCount)
+                {
+                    auto& cell = *map->GetCellAt(slot.cellIndex);
+                    cell.Terrain = slot.terrainIndex;
+                    cell.TerrainType = slot.terrainType;
+                }
+            }
+        }
+        else
+        {
+            if (TerrainList.empty())
+                for (int index = 0; index < map->TerrainDatas.size(); ++index)
+                    map->DeleteTerrainData(index);
+            recoverIniMap("Terrain", TerrainList);
+            map->UpdateFieldTerrainData(false);
+        }
 	}
 	if (recordFlags & RecordType::Smudge)
 	{
-		if (SmudgeList.empty())
+		if (!exactObjectSections && SmudgeList.empty())
 		{
 			for (int i = 0; i < map->SmudgeDatas.size(); ++i)
 			{
@@ -3455,13 +3240,14 @@ void ObjectRecord::recover()
 		map->UpdateFieldBasenodeData(false);
 	}
 
+    objectSections.RestoreOrder(ini);
 	CFinalSunDlg::Instance->MyViewFrame.Minimap.RedrawWindow(NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
 }
 
-void MixedRecord::record(int left, int top, int right, int bottom, int recordType)
+void MixedRecord::record(int left, int top, int right, int bottom, int recordType, bool exactObjects)
 {
-	this->terrain.record(left, top, right, bottom);
-	this->object.record(recordType);
+    this->terrain.record(left, top, right, bottom, exactObjects);
+    this->object.record(recordType, exactObjects);
 }
 
 void MixedRecord::recover()
@@ -3502,7 +3288,15 @@ ObjectRecord* CMapDataExt::MakeObjectRecord(int recordType, bool recordOnce)
 
 void CMapDataExt::MakeMixedRecord(int left, int top, int right, int bottom, int recordType)
 {
-	auto pThis = GetExtension();
+    auto record = std::make_unique<MixedRecord>();
+    record->record(left, top, right, bottom, recordType);
+    UndoRedoDatas.reserve(UndoRedoDatas.size() + 1);
+    CommitMixedRecord(std::move(record));
+}
+
+void CMapDataExt::CommitMixedRecord(std::unique_ptr<MixedRecord> record)
+{
+    auto pThis = GetExtension();
 	// always erase following
 	pThis->UndoRedoDatas.resize(pThis->UndoRedoDataIndex + 1);
 
@@ -3512,7 +3306,7 @@ void CMapDataExt::MakeMixedRecord(int left, int top, int right, int bottom, int 
 	}
 
 	pThis->UndoRedoDataIndex = pThis->UndoRedoDatas.size();
-	pThis->UndoRedoDatas.add(left, top, right, bottom, recordType);
+	pThis->UndoRedoDatas.add(std::move(record));
 }
 
 void CMapDataExt::MakePreviewRecord(int left, int top, int right, int bottom)

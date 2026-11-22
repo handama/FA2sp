@@ -319,3 +319,63 @@ std::vector<ppmfc::CString> CINIOrderTracker::GetKeyNames(CINI* ini, const ppmfc
     }
     return keys;
 }
+
+void INISectionSnapshot::Record(CINI& ini, const ppmfc::CString& name)
+{
+    if (sections_.empty())
+        if (const auto* order = CINIOrderTracker::GetSectionOrder(&ini))
+            sectionOrder_.assign(order->begin(), order->end());
+
+    auto& saved = sections_[name];
+    saved = {};
+    if (auto* section = ini.GetSection(name))
+    {
+        saved.existed = true;
+        for (const auto& [key, value] : section->GetEntities())
+            saved.entries.push_back({key, value});
+    }
+    if (const auto* order = CINIOrderTracker::GetKeyOrder(&ini, name))
+        saved.keyOrder.assign(order->begin(), order->end());
+}
+
+bool INISectionSnapshot::RestoreSection(CINI& ini, const ppmfc::CString& name) const
+{
+    const auto saved = sections_.find(name);
+    if (saved == sections_.end())
+        return false;
+
+    ini.DeleteSection(name);
+    if (saved->second.existed)
+    {
+        auto* section = ini.AddSection(name);
+        for (const auto& entry : saved->second.entries)
+            ini.WriteString(section, entry.Key, entry.Value);
+    }
+    return true;
+}
+
+void INISectionSnapshot::RestoreOrder(CINI& ini) const
+{
+    if (sections_.empty())
+        return;
+
+    auto& order = g_iniOrderMap[&ini];
+    SequencedKeyList restored;
+    for (const auto& name : sectionOrder_)
+        restored.Add(name);
+    for (const auto& name : order.SectionOrder)
+        if (!sections_.contains(name))
+            restored.Add(name);
+    order.SectionOrder = std::move(restored);
+
+    for (const auto& [name, saved] : sections_)
+    {
+        order.KeyOrder.erase(name);
+        if (!saved.keyOrder.empty())
+        {
+            auto& keys = order.KeyOrder[name];
+            for (const auto& key : saved.keyOrder)
+                keys.Add(key);
+        }
+    }
+}

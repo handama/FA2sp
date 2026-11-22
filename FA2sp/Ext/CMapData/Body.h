@@ -9,6 +9,8 @@
 #include "../../ExtraWindow/CNewTrigger/CNewTrigger.h"
 #include "../../Miscs/Palettes.h"
 #include "../../Helpers/FString.h"
+#include "../../Helpers/CINIOrderTracker.h"
+#include <span>
 
 #define CUSTOM_TILE_START 100000
 
@@ -602,6 +604,15 @@ public:
     virtual ~HistoryRecord() = default;
 };
 
+struct TerrainRecordView
+{
+    CMapData& map;
+    std::span<CellDataExt> cells;
+    std::span<WORD> overlays;
+    std::span<BYTE> overlayFrames;
+    int overlayStride;
+};
+
 class TerrainRecord : public HistoryRecord {
 public:
     int left = 0;
@@ -613,8 +624,10 @@ public:
     std::vector<BYTE> data;
     bool compressed = false;
 
-    void record(int left, int top, int right, int bottom);
+    void record(int left, int top, int right, int bottom, bool exactGround = false);
+    void record(const TerrainRecordView& view, int left, int top, int right, int bottom, bool exactGround);
     void recover();
+    void recover(const TerrainRecordView& view);
 };
 
 struct MeasurementRecord
@@ -649,6 +662,8 @@ public:
     };
     int recordFlags = 0;
     int recordedFlages = 0;
+    bool exactObjectSections = false;
+    INISectionSnapshot objectSections;
     std::vector<FString> BuildingList;
     std::vector<FString> UnitList;
     std::vector<FString> AircraftList;
@@ -671,11 +686,21 @@ public:
 		short height;
 	} bound;
 
-	void record(int recordType);
+	void record(int recordType, bool exactObjects = false);
     void appendRecord(int recordType);
     void recover();
 
     static ObjectRecord* ObjectRecord_HoldingPtr;
+
+private:
+    struct TerrainSlot
+    {
+        CTerrainData object;
+        int cellIndex = -1;
+        short terrainIndex = -1;
+        int terrainType = -1;
+    };
+    std::vector<TerrainSlot> terrainSlots;
 };
 
 class MixedRecord : public HistoryRecord {
@@ -683,7 +708,7 @@ public:
     TerrainRecord terrain;
     ObjectRecord object;
 
-    void record(int left, int top, int right, int bottom, int recordType);
+    void record(int left, int top, int right, int bottom, int recordType, bool exactObjects = false);
     void recover();
 };
 
@@ -721,9 +746,9 @@ public:
         records.insert(records.begin() + index, std::move(data));
     }
 
-    void insert(size_t index, int left, int top, int right, int bottom, int recordType) {
+    void insert(size_t index, int left, int top, int right, int bottom, int recordType, bool exactObjects = false) {
         auto data = std::make_unique<MixedRecord>();
-        data->record(left, top, right, bottom, recordType);
+        data->record(left, top, right, bottom, recordType, exactObjects);
         if (index > records.size()) {
             index = records.size();
         }
@@ -738,6 +763,10 @@ public:
 
     void resize(size_t newSize) {
         records.resize(newSize);
+    }
+
+    void reserve(size_t capacity) {
+        records.reserve(capacity);
     }
 
     void clear() {
@@ -980,6 +1009,7 @@ public:
     std::unique_ptr<TerrainRecord> MakeTerrainRecord(int left, int top, int right, int bottom);
     static ObjectRecord* MakeObjectRecord(int recordType, bool recordOnce = false);
     static void MakeMixedRecord(int left, int top, int right, int bottom, int recordType);
+    static void CommitMixedRecord(std::unique_ptr<MixedRecord> record);
     static void MakePreviewRecord(int left, int top, int right, int bottom);
     static void RestorePreviewRecord();
 

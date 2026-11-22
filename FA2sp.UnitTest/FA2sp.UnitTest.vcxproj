@@ -117,6 +117,11 @@
     <ClCompile Include="CINIOrderTrackerTest.cpp" />
     <ClCompile Include="SHPVehicleFacingTest.cpp" />
     <ClCompile Include="MapGenDataFeedTest.cpp" />
+    <ClCompile Include="MapGenPatchTest.cpp" />
+    <ClCompile Include="..\FA2sp\Algorithms\lzo.cpp" />
+    <ClCompile Include="..\FA2sp\Algorithms\lzo1x_c.cpp" />
+    <ClCompile Include="..\FA2sp\Algorithms\lzo1x_d.cpp" />
+    <ClCompile Include="..\FA2sp\Ext\CMapData\TerrainHistory.cpp" />
     <ClCompile Include="..\FA2sp\Helpers\CINIOrderTracker.cpp" />
     <ClCompile Include="..\FA2sp\Miscs\Hooks.INI.cpp" />
     <ClCompile Include="..\FA2sp\Helpers\FString.cpp" />

@@ -3,6 +3,7 @@
 #include <FA2PP.h>
 #include <CINI.h>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 #include "../../MapGenerator/MapGenerator/MapGen.h"
@@ -23,25 +24,6 @@ constexpr MapGenSeedPair DeriveMapGenSeeds(uint32_t seed)
         return value ^ (value >> 16);
     };
     return {mix(seed ^ 0x243F6A88u), mix(seed ^ 0xB7E15162u)};
-}
-
-// Terrain keys encode editor coordinates, independently of CTerrainData's
-// historical Y/X field order. Clear the saved source before rebuilding caches.
-inline void ClearMapGenTerrain(CINI& ini, int x1, int y1, int x2, int y2, bool wholeMap)
-{
-    if (wholeMap) { ini.DeleteSection("Terrain"); return; }
-    auto* section = ini.GetSection("Terrain");
-    if (!section) return;
-    std::vector<ppmfc::CString> keys;
-    for (const auto& [key, value] : section->GetEntities())
-    {
-        char* end = nullptr;
-        const long encoded = std::strtol(key.GetString(), &end, 10);
-        if (end == key.GetString() || *end || encoded < 0) continue;
-        const int x = encoded / 1000, y = encoded % 1000;
-        if (x >= x1 && x <= x2 && y >= y1 && y <= y2) keys.push_back(key);
-    }
-    for (const auto& key : keys) ini.DeleteKey("Terrain", key);
 }
 
 // Parameters collected by the "Map Generator" tab of the terrain generator.
@@ -87,8 +69,10 @@ enum class MapGenError
     Theater,        // theater is not Temperate / Snow
     NoTileData,     // CMapDataExt::TileData is empty
     RegionTooSmall, // selection below kMinRegionSide
-    RegionTooLarge, // selection would overflow the generator's 512 stride
-    GenFailed,      // GenerateMapBody refused the configuration
+    RegionTooLarge, // generation extent exceeds the editor map limit
+    GenFailed,      // initialization or final terrain audit rejected the request
+    PatchRejected,  // the proposed write conflicts with the editor map
+    PatchFailed,    // applying a validated patch failed and was rolled back
 };
 
 // Runs the random map generator and writes the result straight into CMapData.
@@ -96,15 +80,15 @@ enum class MapGenError
 // The generator reproduces the retail RMG, so it always produces a complete
 // diamond map of its own. To paint a sub-region we size that diamond so the
 // selection fits strictly inside it, then copy only the selected cells across.
-// The two coordinate systems are transposed (see kGenXYTransposed below), which
-// is isolated in GenCellAt / GenToFa2.
+// The patch adapter translates between generator and editor coordinates.
 class CMapGenBridge
 {
 public:
     // Generate and write into the FA2 rectangle [ax1..ax2] x [ay1..ay2].
     // `wholeMap` in the request makes the rectangle irrelevant.
     static MapGenError Run(const MapGenRequest& req,
-                           int ax1, int ay1, int ax2, int ay2);
+                           int ax1, int ay1, int ax2, int ay2,
+                           std::string* failureDetail = nullptr);
 
     // Smallest selection the generator can work with, in cells.
     static constexpr int kMinRegionSide = 40;

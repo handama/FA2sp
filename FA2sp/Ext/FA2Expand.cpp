@@ -58,6 +58,7 @@ void __stdcall FA2Expand::ExeRun()
     // CPropertyBuildingExt::ProgramStartupInit();
     // CPropertyInfantryExt::ProgramStartupInit();
     // CPropertyUnitExt::ProgramStartupInit();
+    CMinimapExt::ProgramStartupInit();
     CTileSetBrowserFrameExt::ProgramStartupInit();
     CSingleplayerSettingsExt::ProgramStartupInit();
     //CTagsExt::ProgramStartupInit();

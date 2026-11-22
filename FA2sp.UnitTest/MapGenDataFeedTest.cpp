@@ -1,6 +1,6 @@
 #include "TestCommon.h"
 #include <MapGen/CMapGenDataFeed.h>
-#include <MapGen/CMapGenBridge.h>
+#include <MapGen/CMapGenPatch.h>
 
 TEST(MapGenControlsTest, DensityMappingAndDefaults)
 {
@@ -73,20 +73,24 @@ TEST(MapGenDataFeedTest, ImagePointerAndGeometryMatchEditorPlacement)
 
 TEST(MapGenTerrainClearTest, AsymmetricSelectionAndRepeatedGeneration)
 {
-    CINI ini;
+    CINIExt ini;
     ini.WriteString("Terrain", "104086", "TREE01,TIBTRE01");
     ini.WriteString("Terrain", "105087", "TIBTRE02");
     ini.WriteString("Terrain", "86104", "TREE02");
     ini.WriteString("Terrain", "103086", "TREE03");
-    ClearMapGenTerrain(ini, 104, 85, 106, 88, false);
+    const auto remove = FindMapGenTerrainKeys(ini, 104, 85, 106, 88);
+    EXPECT_EQ(remove.size(), 2u);
+    EXPECT_TRUE(ini.KeyExists("Terrain", "104086"));
+    EXPECT_TRUE(ini.KeyExists("Terrain", "105087"));
+    RemoveMapGenTerrain(ini, remove, false);
     EXPECT_FALSE(ini.KeyExists("Terrain", "104086"));
     EXPECT_FALSE(ini.KeyExists("Terrain", "105087"));
     EXPECT_TRUE(ini.KeyExists("Terrain", "86104"));
     EXPECT_TRUE(ini.KeyExists("Terrain", "103086"));
     ini.WriteString("Terrain", "104086", "TIBTRE03");
-    ClearMapGenTerrain(ini, 104, 85, 106, 88, false);
+    RemoveMapGenTerrain(ini, FindMapGenTerrainKeys(ini, 104, 85, 106, 88), false);
     EXPECT_FALSE(ini.KeyExists("Terrain", "104086"));
     EXPECT_TRUE(ini.KeyExists("Terrain", "86104"));
-    ClearMapGenTerrain(ini, 1, 1, 1, 1, true);
+    RemoveMapGenTerrain(ini, {}, true);
     EXPECT_EQ(ini.GetSection("Terrain"), nullptr);
 }

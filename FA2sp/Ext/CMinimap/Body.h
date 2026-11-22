@@ -8,6 +8,7 @@ class NOVTABLE CMinimapExt : public CMinimap
 public:
 	typedef BOOL(*FuncT_PTM)(MSG* pMsg);
 
+	static void ProgramStartupInit();
 	static LRESULT CALLBACK MinimapWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 	static WNDPROC g_pfnOriginalMinimapProc;
 	static double ASPECT_RATIO;

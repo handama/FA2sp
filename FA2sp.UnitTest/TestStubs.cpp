@@ -23,6 +23,7 @@ bool ExtConfigs::SaveMap_AdaptiveSorting = true;
 bool ExtConfigs::UTF8Support_InferEncoding = true;
 
 // CMapDataExt stubs
+CellDataExt::CellDataExt() = default;
 bool CMapDataExt::IsLoadingMapFile = false;
 bool CMapDataExt::IsUTF8File = false;
 std::unordered_map<int, FString> CMapDataExt::TileSetOriginSetNames[6];

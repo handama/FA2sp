@@ -94,6 +94,16 @@ namespace
             return written;
         }
 
+        bool GetOverlayTypeNames(std::vector<std::string>& out) const override
+        {
+            const auto names = Variables::RulesMap.ParseIndicies("OverlayTypes", true);
+            out.clear();
+            out.reserve(names.size());
+            for (const auto& name : names)
+                out.emplace_back(name.GetString());
+            return true;
+        }
+
     private:
         static CINI* Pick(const char* file)
         {

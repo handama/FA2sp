@@ -84,6 +84,9 @@
     <ClInclude Include="FA2sp\MapGen\CMapGenBridge.h">
       <Filter>MapGenerator</Filter>
     </ClInclude>
+    <ClInclude Include="FA2sp\MapGen\CMapGenPatch.h">
+      <Filter>MapGenerator</Filter>
+    </ClInclude>
     <ClInclude Include="FA2sp\Helpers\Templates.hpp">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -461,10 +464,16 @@
     <ClCompile Include="FA2sp\MapGen\CMapGenBridge.cpp">
       <Filter>MapGenerator</Filter>
     </ClCompile>
+    <ClCompile Include="FA2sp\MapGen\CMapGenPatch.cpp">
+      <Filter>MapGenerator</Filter>
+    </ClCompile>
     <ClCompile Include="MapGenerator\MapGenerator\MapGenCleanup.cpp">
       <Filter>MapGenerator</Filter>
     </ClCompile>
     <ClCompile Include="MapGenerator\MapGenerator\MapGenDone.cpp">
+      <Filter>MapGenerator</Filter>
+    </ClCompile>
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenPipeline.cpp">
       <Filter>MapGenerator</Filter>
     </ClCompile>
     <ClCompile Include="MapGenerator\MapGenerator\MapGenHills.cpp">
@@ -594,6 +603,9 @@
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="FA2sp\Ext\CMapData\Body.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="FA2sp\Ext\CMapData\TerrainHistory.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="FA2sp\Ext\CMapData\Hooks.cpp">

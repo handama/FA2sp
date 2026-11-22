@@ -300,6 +300,7 @@
     <ClCompile Include="FA2sp\Ext\CLoading\Hooks.InitPalettes.cpp" />
     <ClCompile Include="FA2sp\Ext\CLoading\Hooks.LoadObjects.cpp" />
     <ClCompile Include="FA2sp\Ext\CMapData\Body.cpp" />
+    <ClCompile Include="FA2sp\Ext\CMapData\TerrainHistory.cpp" />
     <ClCompile Include="FA2sp\Ext\CMapData\Body.RandomGround.cpp" />
     <ClCompile Include="FA2sp\Ext\CMapData\Body.Pathfinding.cpp" />
     <ClCompile Include="FA2sp\Ext\CMapData\Body.ResizeMap.cpp" />
@@ -383,9 +384,11 @@
     <ClCompile Include="FA2sp\ExtraWindow\CTileManager\CTileManager.cpp" />
     <ClCompile Include="FA2sp\MapGen\CMapGenDataFeed.cpp" />
     <ClCompile Include="FA2sp\MapGen\CMapGenBridge.cpp" />
+    <ClCompile Include="FA2sp\MapGen\CMapGenPatch.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGen.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenCleanup.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenDone.cpp" />
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenPipeline.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenHills.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenOrganicHills.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenLAT.cpp" />
@@ -528,6 +531,7 @@
     <ClInclude Include="MapGenerator\MapGenerator\MapGenAtanTable.h" />
     <ClInclude Include="FA2sp\MapGen\CMapGenDataFeed.h" />
     <ClInclude Include="FA2sp\MapGen\CMapGenBridge.h" />
+    <ClInclude Include="FA2sp\MapGen\CMapGenPatch.h" />
     <ClInclude Include="FA2sp\Algorithms\sha1x86.h" />
     <ClInclude Include="FA2sp\Source\CIsoView.h" />
     <ClInclude Include="FA2sp\CncVxlRenderText.h" />

@@ -40,7 +40,8 @@ DEFINE_HOOK(4BBEC0, CMapData_DoUndo, 5)
 	}
 	else if (auto* mr = dynamic_cast<MixedRecord*>(data)) {
 		pThis->UndoRedoDatas.insert(pThis->UndoRedoDataIndex + 2, 
-			mr->terrain.left, mr->terrain.top, mr->terrain.right, mr->terrain.bottom, mr->object.recordFlags);
+			mr->terrain.left, mr->terrain.top, mr->terrain.right, mr->terrain.bottom,
+			mr->object.recordFlags, mr->object.exactObjectSections);
 		mr->recover();
 	}
 

@@ -41,3 +41,22 @@ public:
     static std::vector<KeyValueItem> GetEntries(CINI* ini, const ppmfc::CString& sectionName, INISection* section = nullptr, bool adaptiveSorting = true);
     static std::vector<ppmfc::CString> GetKeyNames(CINI* ini, const ppmfc::CString& sectionName, INISection* section = nullptr, bool adaptiveSorting = true);
 };
+
+class INISectionSnapshot
+{
+public:
+    void Record(CINI& ini, const ppmfc::CString& name);
+    bool RestoreSection(CINI& ini, const ppmfc::CString& name) const;
+    void RestoreOrder(CINI& ini) const;
+
+private:
+    struct Section
+    {
+        bool existed = false;
+        std::vector<KeyValueItem> entries;
+        std::vector<ppmfc::CString> keyOrder;
+    };
+
+    std::unordered_map<ppmfc::CString, Section> sections_;
+    std::vector<ppmfc::CString> sectionOrder_;
+};

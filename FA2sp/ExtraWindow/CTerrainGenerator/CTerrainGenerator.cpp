@@ -2570,8 +2570,9 @@ void CTerrainGenerator::OnClickGenerateMap()
     EnableWindow(GetDlgItem(m_hwnd, Controls::Apply), FALSE);
 
     const auto generationStarted = GetTickCount64();
+    std::string failureDetail;
     const MapGenError result = CMapGenBridge::Run(
-        req, RangeFirstCell.X, RangeFirstCell.Y, RangeSecondCell.X, RangeSecondCell.Y);
+        req, RangeFirstCell.X, RangeFirstCell.Y, RangeSecondCell.X, RangeSecondCell.Y, &failureDetail);
 
     EnableWindow(GetDlgItem(m_hwnd, Controls::Apply), TRUE);
     ::SetCursor(hOldCursor);
@@ -2602,10 +2603,24 @@ void CTerrainGenerator::OnClickGenerateMap()
             key = "CTerrainGenerator.MgErrTooLarge";
             fallback = "The selected range is too large (w + h must stay below 2048).";
             break;
+        case MapGenError::PatchRejected:
+            key = "CTerrainGenerator.MgErrPatchRejected";
+            fallback = "The generated terrain does not fit the map at the selected boundary.";
+            break;
+        case MapGenError::PatchFailed:
+            key = "CTerrainGenerator.MgErrPatchFailed";
+            fallback = "The map write failed and was rolled back.";
+            break;
         default:
             break;
         }
-        ::MessageBox(m_hwnd, Translations::TranslateOrDefault(key, fallback),
+        FString message = Translations::TranslateOrDefault(key, fallback);
+        if (!failureDetail.empty())
+        {
+            message += "\n";
+            message += failureDetail.c_str();
+        }
+        ::MessageBox(m_hwnd, message,
                      Translations::TranslateOrDefault("CTerrainGenerator.Title", "Terrain Generator"),
                      MB_ICONWARNING);
         return;

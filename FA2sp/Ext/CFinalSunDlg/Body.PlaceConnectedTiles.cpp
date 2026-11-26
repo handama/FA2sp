@@ -291,7 +291,10 @@ namespace AutoConnect
 static void AutoConnect_WriteCell(std::map<int, CellData>& tmpCellDatas, CellData* cellDatas,
     int dwpos, int tileIndex, int tileSubIndex, int newHeight, bool isFix = false)
 {
-    int altCount = CMapDataExt::TileData[tileIndex].AltTypeCount;
+    const auto pickAlt = [tileIndex]() {
+        return CMapDataExt::IsBridgeTerrainTile(tileIndex) ? 0
+            : STDHelpers::RandomSelectInt(0, CMapDataExt::TileData[tileIndex].AltTypeCount + 1);
+    };
     if (newHeight > 14) newHeight = 14;
     if (newHeight < 0) newHeight = 0;
 
@@ -301,7 +304,7 @@ static void AutoConnect_WriteCell(std::map<int, CellData>& tmpCellDatas, CellDat
             ? cellDatas[dwpos] : *CMapDataExt::TryGetCellAt(dwpos); 
         v.TileIndex = tileIndex;
         v.TileSubIndex = tileSubIndex;
-        v.Flag.AltIndex = STDHelpers::RandomSelectInt(0, altCount + 1);
+        v.Flag.AltIndex = pickAlt();
         v.Height = newHeight;
         if (isFix)
             AutoConnect::g_pCurrentSegment->FixCells[dwpos] = v;
@@ -316,7 +319,7 @@ static void AutoConnect_WriteCell(std::map<int, CellData>& tmpCellDatas, CellDat
     tmpCellDatas[dwpos] = cellDatas[dwpos];
     cellDatas[dwpos].TileIndex = tileIndex;
     cellDatas[dwpos].TileSubIndex = tileSubIndex;
-    cellDatas[dwpos].Flag.AltIndex = STDHelpers::RandomSelectInt(0, altCount + 1);
+    cellDatas[dwpos].Flag.AltIndex = pickAlt();
     cellDatas[dwpos].Height = newHeight;
 
     if (AutoConnect::g_pCurrentManualBatch)

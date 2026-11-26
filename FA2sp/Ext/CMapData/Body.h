@@ -611,6 +611,7 @@ struct TerrainRecordView
     std::span<WORD> overlays;
     std::span<BYTE> overlayFrames;
     int overlayStride;
+    bool (*forceBaseTile)(int) = nullptr;
 };
 
 class TerrainRecord : public HistoryRecord {
@@ -905,6 +906,7 @@ public:
     static BuildingPowers GetStructurePower(ppmfc::CString value);
     static void GetBuildingDataByIniID(int bldID, CBuildingData& data);
     static int GetSafeTileIndex(int idx);
+    static bool IsBridgeTerrainTile(int tile);
     static int GetSafeSubTileIndex(int tile, int idx);
 	static void AddCellTagExt(const char* lpTag, int dwPos);
 

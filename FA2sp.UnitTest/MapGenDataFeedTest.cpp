@@ -30,6 +30,38 @@ TEST(MapGenControlsTest, BridgeHutsExportWithoutTechnologyBuildings)
     EXPECT_TRUE(tech.ShouldExport(true));
 }
 
+TEST(MapGenControlsTest, StartingDistributionUsesPlayerCount)
+{
+    using MapGenControls::StartDistribution;
+    const int spread[] = {0,0,70,70,35,60,25,60,25};
+    const int teams[] = {0,0,0,0,35,0,25,0,25};
+    for (int players = 0; players <= MapGenControls::MaximumPlayers; ++players) {
+        int spreadCount = 0, teamCount = 0, pairCount = 0;
+        for (unsigned roll = 0; roll < 100; ++roll) {
+            const auto layout = MapGenControls::StartingDistribution(players,roll);
+            spreadCount += layout == StartDistribution::Spread;
+            teamCount += layout == StartDistribution::Teams;
+            pairCount += layout == StartDistribution::Pairs;
+        }
+        EXPECT_EQ(spreadCount,spread[players]) << players;
+        EXPECT_EQ(teamCount,teams[players]) << players;
+        EXPECT_EQ(pairCount,players == 6 || players == 8 ? 25 : 0) << players;
+    }
+    EXPECT_EQ(MapGenControls::StartingTeamCount(StartDistribution::Teams,6),2);
+    EXPECT_EQ(MapGenControls::StartingTeamCount(StartDistribution::Pairs,6),3);
+    EXPECT_EQ(MapGenControls::StartingTeamCount(StartDistribution::Pairs,8),4);
+    EXPECT_DOUBLE_EQ(MapGenControls::SpreadDistance(2),.5);
+    EXPECT_DOUBLE_EQ(MapGenControls::SpreadDistance(3),.4);
+}
+
+TEST(MapGenControlsTest, WaterfallsRequireCliffDensityTwenty)
+{
+    EXPECT_FALSE(MapGenControls::AllowsWaterfalls(0));
+    EXPECT_FALSE(MapGenControls::AllowsWaterfalls(19));
+    EXPECT_TRUE(MapGenControls::AllowsWaterfalls(20));
+    EXPECT_TRUE(MapGenControls::AllowsWaterfalls(100));
+}
+
 TEST(MapGenSeedTest, StableUnsignedSeedVectors)
 {
     struct Vector { uint32_t seed, global, map; };

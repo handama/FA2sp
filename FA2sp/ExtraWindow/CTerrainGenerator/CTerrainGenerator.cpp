@@ -287,6 +287,9 @@ void CTerrainGenerator::Initialize(HWND& hWnd)
     Translate(7044, "CTerrainGenerator.MgConnectivity", hTab6Dlg);
     Translate(7047, "CTerrainGenerator.MgSlopeDensity", hTab6Dlg);
     Translate(7050, "CTerrainGenerator.MgRoadDensity", hTab6Dlg);
+    Translate(Controls::MgLabelHighway, "CTerrainGenerator.MgHighwayDensity", hTab6Dlg);
+    Translate(Controls::MgLabelPlayers, "CTerrainGenerator.MgPlayers", hTab6Dlg);
+    Translate(Controls::MgLabelStartingArea, "CTerrainGenerator.MgStartingArea", hTab6Dlg);
     Translate(7017, "CTerrainGenerator.MgWithTech", hTab6Dlg);
     Translate(7019, "CTerrainGenerator.MgDescription", hTab6Dlg);
 
@@ -307,7 +310,8 @@ void CTerrainGenerator::Initialize(HWND& hWnd)
 
         const int sliders[] = { Controls::MgOreSlider, Controls::MgVegetationSlider,
                                 Controls::MgWaterSlider, Controls::MgCliffSlider,
-                                Controls::MgConnectivitySlider, Controls::MgSlopeSlider, Controls::MgRoadSlider };
+                                Controls::MgConnectivitySlider, Controls::MgSlopeSlider, Controls::MgRoadSlider,
+                                Controls::MgHighwaySlider };
         for (int id : sliders)
         {
             HWND hSlider = GetDlgItem(hTab6Dlg, id);
@@ -2427,18 +2431,12 @@ namespace
         EnableWindow(GetDlgItem(hPage, CTerrainGenerator::Controls::MgSeedRoll), enable);
     }
 
-    // The water slider only drives the river / lake quota of Inland and
-    // Mountainous maps; the ocean land types keep their vanilla shape, so the
-    // control is greyed out for them.
-    void UpdateWaterControls(HWND hPage)
+    void UpdateStartingAreaControls(HWND hPage)
     {
-        const int landType = ComboSelection(
-            hPage, CTerrainGenerator::Controls::MgLandType, 1);
-        const BOOL enable = (landType == 3 || landType == 4) ? TRUE : FALSE;
-
-        EnableWindow(GetDlgItem(hPage, CTerrainGenerator::Controls::MgWaterSlider), enable);
-        EnableWindow(GetDlgItem(hPage, CTerrainGenerator::Controls::MgWaterValue), enable);
-        EnableWindow(GetDlgItem(hPage, CTerrainGenerator::Controls::MgLabelWater), enable);
+        using Controls = CTerrainGenerator::Controls;
+        const BOOL enabled = ComboSelection(hPage, Controls::MgPlayers, 2) != 0;
+        EnableWindow(GetDlgItem(hPage, Controls::MgStartingArea), enabled);
+        EnableWindow(GetDlgItem(hPage, Controls::MgLabelStartingArea), enabled);
     }
 }
 
@@ -2452,6 +2450,10 @@ void CTerrainGenerator::LoadMapGenSettings()
 
     SetComboSelection(hTab6Dlg, Controls::MgLandType,
                       ini->GetInteger("MapGen", "LandType", 1));
+    SetComboSelection(hTab6Dlg, Controls::MgPlayers,
+                      std::clamp(ini->GetInteger("MapGen", "Players", 2), 0, MapGenControls::MaximumPlayers));
+    SetDlgItemInt(hTab6Dlg, Controls::MgStartingArea, std::max(MapGenControls::MinimumStartingArea,
+        ini->GetInteger("MapGen", "StartingArea", MapGenControls::DefaultStartingArea)), FALSE);
 
     const auto seedText = ini->GetString("MapGen", "Seed", "");
     if (seedText.GetLength() != 0)
@@ -2474,6 +2476,8 @@ void CTerrainGenerator::LoadMapGenSettings()
                    ini->GetInteger("MapGen", "SlopeDensity", 50));
     SetSliderValue(hTab6Dlg, Controls::MgRoadSlider, Controls::MgRoadValue,
                    ini->GetInteger("MapGen", "RoadDensity", 70));
+    SetSliderValue(hTab6Dlg, Controls::MgHighwaySlider, Controls::MgHighwayValue,
+                   ini->GetInteger("MapGen", "HighwayDensity", 0));
 
     CheckDlgButton(hTab6Dlg, Controls::MgRandomSeed,
                    ini->GetBool("MapGen", "RandomSeed", true) ? BST_CHECKED : BST_UNCHECKED);
@@ -2483,7 +2487,7 @@ void CTerrainGenerator::LoadMapGenSettings()
                    ini->GetBool("MapGen", "WithTech", true) ? BST_CHECKED : BST_UNCHECKED);
 
     UpdateSeedControls(hTab6Dlg);
-    UpdateWaterControls(hTab6Dlg);
+    UpdateStartingAreaControls(hTab6Dlg);
 }
 
 void CTerrainGenerator::SaveMapGenSettings()
@@ -2502,6 +2506,8 @@ void CTerrainGenerator::SaveMapGenSettings()
     };
 
     WriteInt("LandType", ComboSelection(hTab6Dlg, Controls::MgLandType, 1));
+    WriteInt("Players", ComboSelection(hTab6Dlg, Controls::MgPlayers, 2));
+    WriteInt("StartingArea", GetDlgItemInt(hTab6Dlg, Controls::MgStartingArea, nullptr, FALSE));
     FString seedText;
     seedText.Format("%u", GetDlgItemInt(hTab6Dlg, Controls::MgSeed, nullptr, FALSE));
     ini->WriteString("MapGen", "Seed", seedText);
@@ -2512,6 +2518,7 @@ void CTerrainGenerator::SaveMapGenSettings()
     WriteInt("Connectivity", GetSliderValue(hTab6Dlg, Controls::MgConnectivitySlider));
     WriteInt("SlopeDensity", GetSliderValue(hTab6Dlg, Controls::MgSlopeSlider));
     WriteInt("RoadDensity", GetSliderValue(hTab6Dlg, Controls::MgRoadSlider));
+    WriteInt("HighwayDensity", GetSliderValue(hTab6Dlg, Controls::MgHighwaySlider));
 
     ini->WriteBool("MapGen", "RandomSeed", IsDlgButtonChecked(hTab6Dlg, Controls::MgRandomSeed) == BST_CHECKED);
     ini->WriteBool("MapGen", "WholeMap", IsDlgButtonChecked(hTab6Dlg, Controls::MgWholeMap) == BST_CHECKED);
@@ -2538,12 +2545,23 @@ void CTerrainGenerator::OnClickGenerateMap()
             Translations::TranslateOrDefault("CTerrainGenerator.Title", "Terrain Generator"), MB_ICONWARNING);
         return;
     }
+    const int players = ComboSelection(hTab6Dlg, Controls::MgPlayers, 2);
+    const UINT area = GetDlgItemInt(hTab6Dlg, Controls::MgStartingArea, &valid, FALSE);
+    if (players > 0 && (!valid || area < MapGenControls::MinimumStartingArea || area > INT_MAX)) {
+        ::MessageBox(m_hwnd, Translations::TranslateOrDefault("CTerrainGenerator.MgInvalidStartingArea",
+            "Enter a starting area of at least 36 cells."),
+            Translations::TranslateOrDefault("CTerrainGenerator.Title", "Terrain Generator"), MB_ICONWARNING);
+        return;
+    }
     SaveMapGenSettings();
     const auto seeds = DeriveMapGenSeeds(seed);
     MapGenRequest req;
     req.landType = static_cast<RmLandType>(ComboSelection(hTab6Dlg, Controls::MgLandType, 1));
     req.globalSeed = seeds.globalSeed;
     req.mapSeed = seeds.mapSeed;
+    req.playerCount = players;
+    if (valid && area >= MapGenControls::MinimumStartingArea && area <= INT_MAX)
+        req.startingArea = static_cast<int>(area);
     Logger::Debug("[MapGen/UI] seed=%u derivation=1 globalSeed=%u mapSeed=%u\n", seed, req.globalSeed, req.mapSeed);
     req.wholeMap = IsDlgButtonChecked(hTab6Dlg, Controls::MgWholeMap) == BST_CHECKED;
     req.withTech = IsDlgButtonChecked(hTab6Dlg, Controls::MgWithTech) == BST_CHECKED;
@@ -2554,6 +2572,7 @@ void CTerrainGenerator::OnClickGenerateMap()
     req.connectivity = GetSliderValue(hTab6Dlg, Controls::MgConnectivitySlider);
     req.slopeDensity = GetSliderValue(hTab6Dlg, Controls::MgSlopeSlider);
     req.roadDensity = GetSliderValue(hTab6Dlg, Controls::MgRoadSlider);
+    req.highwayDensity = GetSliderValue(hTab6Dlg, Controls::MgHighwaySlider);
 
     if (!req.wholeMap && (RangeFirstCell.X < 0 || RangeSecondCell.X < 0))
     {
@@ -2642,10 +2661,16 @@ BOOL CALLBACK CTerrainGenerator::DlgProcTab6(HWND hWnd, UINT Msg, WPARAM wParam,
     {
     case WM_INITDIALOG:
     {
+        const HWND players = GetDlgItem(hWnd, Controls::MgPlayers);
+        for (int count = 0; count <= MapGenControls::MaximumPlayers; ++count) {
+            const auto title = std::to_string(count);
+            SendMessage(players, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(title.c_str()));
+        }
         // Range of the density sliders, done here so the resource stays plain.
         const int sliders[] = { Controls::MgOreSlider, Controls::MgVegetationSlider,
                                 Controls::MgWaterSlider, Controls::MgCliffSlider,
-                                Controls::MgConnectivitySlider, Controls::MgSlopeSlider, Controls::MgRoadSlider };
+                                Controls::MgConnectivitySlider, Controls::MgSlopeSlider, Controls::MgRoadSlider,
+                                Controls::MgHighwaySlider };
         for (int id : sliders)
         {
             HWND hSlider = GetDlgItem(hWnd, id);
@@ -2679,6 +2704,9 @@ BOOL CALLBACK CTerrainGenerator::DlgProcTab6(HWND hWnd, UINT Msg, WPARAM wParam,
         else if (hSlider == GetDlgItem(hWnd, Controls::MgRoadSlider))
             SetSliderValue(hWnd, Controls::MgRoadSlider, Controls::MgRoadValue,
                            GetSliderValue(hWnd, Controls::MgRoadSlider));
+        else if (hSlider == GetDlgItem(hWnd, Controls::MgHighwaySlider))
+            SetSliderValue(hWnd, Controls::MgHighwaySlider, Controls::MgHighwayValue,
+                           GetSliderValue(hWnd, Controls::MgHighwaySlider));
         break;
     }
 
@@ -2687,9 +2715,9 @@ BOOL CALLBACK CTerrainGenerator::DlgProcTab6(HWND hWnd, UINT Msg, WPARAM wParam,
         const int ID = LOWORD(wParam);
         const int CODE = HIWORD(wParam);
 
-        if (CODE == CBN_SELCHANGE && ID == Controls::MgLandType)
+        if (CODE == CBN_SELCHANGE && ID == Controls::MgPlayers)
         {
-            UpdateWaterControls(hWnd);
+            UpdateStartingAreaControls(hWnd);
             return TRUE;
         }
         if (CODE == BN_CLICKED && ID == Controls::MgRandomSeed)

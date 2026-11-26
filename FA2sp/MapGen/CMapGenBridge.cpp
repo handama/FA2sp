@@ -80,16 +80,18 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
     if (!CMapGenDataFeed::Apply(rmg))
         return MapGenError::NoTileData;
 
-    // The ore slider drives both knobs the generator has: the tiberium total
-    // (AddTiberium spreads MinTiberium + 0.2*oreDensity*(Max-Min)) and the
-    // 0..3 control that also decides whether gems spawn. Pinning min == max
-    // turns the slider into a direct ore budget; the 55 is halved because a
-    // full slider at the old scale was far too much ore to play on.
+    // Pin the legacy budget to the ore slider. AddTiberium then prices the
+    // smoothed ore and gem fields using the loaded economy rules.
     const int orePercent = std::clamp(req.oreAmount, 0, 100);
 
     RMGSettings settings = rmg.GetSettings();
     settings.MinTiberium = orePercent * 55 / 2;
     settings.MaxTiberium = orePercent * 55 / 2;
+    auto* mapData = CMapDataExt::GetExtension();
+    const int oreValue = mapData->GetOreValue(102,1);
+    const int gemValue = mapData->GetOreValue(27,1);
+    if (oreValue > 0) settings.OreValuePerUnit = oreValue;
+    if (gemValue > 0) settings.GemValuePerUnit = gemValue;
     settings.VegetationMinimums.assign(5, std::clamp(req.vegetation, 0, 100));
     settings.VegetationMaximums.assign(5, std::clamp(req.vegetation, 0, 100));
     rmg.SetSettings(settings);   // must precede RollGlobalOptions()
@@ -99,9 +101,10 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
     cfg.theater = theater;
     cfg.timeOfDay = 1;
     cfg.sizeSlider = 1;          // unused: overrideMapWidth/Height replace CalcMapSize
-    cfg.playerCount = 2;         // unused by the terrain pipeline
+    cfg.playerCount = req.playerCount;
+    cfg.startingArea = req.startingArea;
     cfg.oreDensity = std::clamp(orePercent * 3 / 100, 0, 3);
-    cfg.multiplayer = true;      // only the .map writer reads this
+    cfg.multiplayer = CMapData::Instance->IsMultiOnly();
     cfg.overrideMapWidth = mapWidth;
     cfg.overrideMapHeight = mapHeight;
 
@@ -118,18 +121,15 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
     cfg.mapRngSeed = req.mapSeed;
     cfg.waterAmount = cfg.global.waterAmount;
 
-    // [Phase1] slider overrides, applied after RollGlobalOptions so the global
-    // RNG stream stays byte-identical to vanilla (that roll already happened).
-    // Water only applies to Inland / Mountainous - the ocean land types keep
-    // their vanilla shape. Cliff density feeds the port-only plateau stage.
+    // Apply the user's controls after rolling the generator defaults.
     cfg.global.cliffDensity = std::clamp(req.cliffDensity, 0, 100);
     cfg.connectivity = std::clamp(req.connectivity, 0, 100);
     cfg.SetEditorControls(req.slopeDensity, req.vegetation, req.withTech, req.roadDensity);
-    if (cfg.landType == RmLandType::Inland || cfg.landType == RmLandType::Mountainous)
-    {
-        cfg.waterAmount = std::clamp(req.waterAmount, 0, 100);
-        cfg.global.waterAmount = cfg.waterAmount;
-    }
+    cfg.highwayDensity = MapGenControls::Percent(req.highwayDensity);
+    if (!req.wholeMap)
+        cfg.editorSelection = {ay1-dx, ax1-dy, ay2-dx, ax2-dy};
+    cfg.waterAmount = MapGenControls::Percent(req.waterAmount);
+    cfg.global.waterAmount = cfg.waterAmount;
 
     Logger::Debug("[MapGen] globalSeed=%08X mapSeed=%08X land=%d water=%d ext=%dx%d\n",
                   globalSeed, cfg.mapRngSeed, static_cast<int>(cfg.landType),
@@ -174,7 +174,6 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
         ax2 = ay2 = side;
     }
 
-    // The generator uses starting points internally. The editor keeps its waypoints.
     const auto applied = ApplyGeneratedMap(rmg, req, {ax1, ay1, ax2, ay2, dx, dy}, failureDetail);
     const auto finished = GetTickCount64();
     Logger::Debug("[MapGen] timing-ms resources=%.0f initialize=%.0f generate=%.0f apply=%.0f total=%.0f\n",

@@ -334,6 +334,13 @@ public:
         MgRoadSlider = 7049,
         MgLabelRoad = 7050,
         MgRoadValue = 7051,
+        MgHighwaySlider = 7052,
+        MgLabelHighway = 7053,
+        MgHighwayValue = 7054,
+        MgPlayers = 7055,
+        MgStartingArea = 7056,
+        MgLabelPlayers = 7057,
+        MgLabelStartingArea = 7058,
     };
 
     static void Create(CFinalSunDlg* pWnd);

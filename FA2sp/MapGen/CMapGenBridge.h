@@ -42,23 +42,20 @@ struct MapGenRequest
 
     bool        wholeMap = false;     // ignore the selection, regenerate everything
     bool        withTech = true;
+    int         playerCount = 2;
+    int         startingArea = MapGenControls::DefaultStartingArea;
 
     int         oreAmount = 50;       // 0..100 slider
     int         vegetation = 60;      // 0..100 slider
 
-    // [Phase1] two new 0..100 sliders on the Map Generator page.
-    //   waterAmount   - water quota knob, only honoured for Inland /
-    //                   Mountainous (other land types keep their vanilla
-    //                   ocean shape; the dialog greys the slider out).
-    //                   0 = no water at all, high = up to 4 rivers + 4 lakes.
-    //   cliffDensity  - cliff density: 0 = no cliffs whatsoever (flat +
-    //                   hills only), 50 = the 90x90 baseline count, and the
-    //                   value also scales the massif count with map area.
+    // Water sets the river and lake budget on inland maps and the initial
+    // sea coverage and river width on island maps. Cliff density applies to both.
     int         waterAmount = 50;     // 0..100 slider
     int         cliffDensity = 50;    // 0..100 slider
     int         connectivity = 100;   // 0 = none; >=50 preserve main-region access
     int         slopeDensity = 50;
     int         roadDensity = 70;    // previous trail density
+    int         highwayDensity = 0;
 };
 
 // Why Run() refused or failed - the caller turns this into a translated string.

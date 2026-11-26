@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "../../../MapGenerator/MapGenerator/MapGenOre.h"
 #include "../../Miscs/Hooks.INI.h"
 #include "../../FA2sp.h"
 
@@ -1326,17 +1327,13 @@ DEFINE_HOOK(4C4480, CIsoView_SmoothTiberium, 5)
 {
 	GET_STACK(int, dwPos, 0x4);
 
-	static int _adj[9] = {0, 1, 3, 4, 6, 7, 8, 10, 11};
 	auto Map = CMapDataExt::GetExtension();
 	auto pIsoView = (CIsoViewExt *)CIsoView::GetInstance();
 
 	auto &ovrl = Map->CellDataExts[dwPos].NewOverlay;
 	auto &ovrld = Map->CellDatas[dwPos].OverlayData;
 
-	if (!(ovrl >= RIPARIUS_BEGIN && ovrl <= RIPARIUS_END) &&
-		!(ovrl >= CRUENTUS_BEGIN && ovrl <= CRUENTUS_END) &&
-		!(ovrl >= VINIFERA_BEGIN && ovrl <= VINIFERA_END) &&
-		!(ovrl >= ABOREUS_BEGIN && ovrl <= ABOREUS_END))
+	if (MapGenOre::OverlayKind(ovrl) == MapGenOre::Kind::None)
 		return 0x4C45E9;
 
 	Map->DeleteTiberium(std::min(ovrl, (word)0xFF), ovrld);
@@ -1360,30 +1357,16 @@ DEFINE_HOOK(4C4480, CIsoView_SmoothTiberium, 5)
 			int pos = Map->GetCoordIndex(xx, yy);
 			auto &ovrl = Map->CellDataExts[pos].NewOverlay;
 
-			if (ovrl >= RIPARIUS_BEGIN && ovrl <= RIPARIUS_END)
-			{
-				count++;
-			}
-			if (ovrl >= CRUENTUS_BEGIN && ovrl <= CRUENTUS_END)
-			{
-				count++;
-			}
-			if (ovrl >= VINIFERA_BEGIN && ovrl <= VINIFERA_END)
-			{
-				count++;
-			}
-			if (ovrl >= ABOREUS_BEGIN && ovrl <= ABOREUS_END)
-			{
-				count++;
-			}
+			count += MapGenOre::OverlayKind(ovrl) != MapGenOre::Kind::None;
 		}
 	}
 	if (count > 0)
 	{
-		Map->CellDatas[dwPos].OverlayData = _adj[count - 1];
-		Map->NewOverlayData[y + x * CMapDataExt::X_PLUS_Y_LIMIT] = _adj[count - 1];
+		const auto data = static_cast<BYTE>(MapGenOre::SmoothData(count));
+		Map->CellDatas[dwPos].OverlayData = data;
+		Map->NewOverlayData[y + x * CMapDataExt::X_PLUS_Y_LIMIT] = data;
 
-		Map->AddTiberium(std::min(ovrl, (word)0xFF), _adj[count - 1]);
+		Map->AddTiberium(std::min(ovrl, (word)0xFF), data);
 	}
 	else
 	{

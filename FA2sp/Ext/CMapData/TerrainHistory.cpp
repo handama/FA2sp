@@ -266,6 +266,9 @@ void TerrainRecord::recover(const TerrainRecordView& view)
 				cellRnd = 0;
 			}
 
+			if (view.forceBaseTile && view.forceBaseTile(cellGround))
+				cellRnd = 0;
+
 			const bool overlayChanged = cellExt.NewOverlay != cellOverlay || cell->OverlayData != cellOverlayData;
 			const bool terrainChanged =
 				cell->Height != cellHeight

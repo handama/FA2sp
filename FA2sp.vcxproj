@@ -399,11 +399,13 @@
     <ClCompile Include="MapGenerator\MapGenerator\MapGenRegion.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenRiver.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenStartpoint.cpp" />
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenIslandLayout.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenTech.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenTerrainShape.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenConnectionAudit.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenTiberium.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenRoads.cpp" />
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenHighways.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenWoodBridges.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenWaterCliffs.cpp" />
     <ClCompile Include="MapGenerator\MapGenerator\MapGenCoastalCliffs.cpp" />

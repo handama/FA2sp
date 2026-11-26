@@ -1028,6 +1028,15 @@ int CMapDataExt::GetSafeTileIndex(int idx)
 	return idx;
 }
 
+bool CMapDataExt::IsBridgeTerrainTile(int tile)
+{
+    if (!TileData || tile < 0 || tile >= TileDataCount) return false;
+    const int set = TileData[tile].TileSet;
+    // Both bridge families use the original image for structural frames,
+    // including the piers. Match the editor's manual placement policy.
+    return set >= 0 && (set == BridgeSet || set == WoodBridgeSet);
+}
+
 int CMapDataExt::GetSafeSubTileIndex(int tile, int idx)
 {
 	int tileIndex = GetSafeTileIndex(tile);
@@ -2655,7 +2664,8 @@ void TerrainRecord::record(int left, int top, int right, int bottom, bool exactG
 void TerrainRecord::recover()
 {
     const TerrainRecordView view{CMapData::Instance(), CMapDataExt::CellDataExts,
-        CMapDataExt::NewOverlay, CMapDataExt::NewOverlayData, CMapDataExt::X_PLUS_Y_LIMIT};
+        CMapDataExt::NewOverlay, CMapDataExt::NewOverlayData, CMapDataExt::X_PLUS_Y_LIMIT,
+        &CMapDataExt::IsBridgeTerrainTile};
     recover(view);
 }
 
@@ -5904,6 +5914,13 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 		// Re-allocate instead of resize: opening / creating / resizing a map is a rare operation,
 		// and keeping the capacity of the biggest map that was ever opened wastes hundreds of MB.
 		CMapDataExt::CellDataExts = std::vector<CellDataExt>(CMapData::Instance->CellDataCount);
+		// The map pack stores the base tile and subcell. Drop variants that
+		// the editor assigns while loading the terrain around a bridge pier.
+		for (int i = 0; i < CMapData::Instance->CellDataCount; ++i) {
+			auto& cell = CMapData::Instance->CellDatas[i];
+			if (cell.Flag.AltIndex && IsBridgeTerrainTile(cell.TileIndex))
+				cell.Flag.AltIndex = 0;
+		}
 		// Cold data is keyed by the CellDataExts index, so it must not survive a re-allocation.
 		CMapDataExt::ClearColds();
 		UndoRedoDatas.clear();

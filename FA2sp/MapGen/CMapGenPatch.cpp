@@ -280,7 +280,6 @@ namespace
                 cell.surface.level += offset;
                 after.cells.at({cell.y, cell.x}).level = cell.surface.level;
             }
-            Logger::Debug("[MapGen] selection datum shift=%+d\n", offset);
         }
         if (!CheckPatchFootprints(map, patch, true, reason))
             return false;
@@ -496,8 +495,6 @@ MapGenError ApplyGeneratedMap(const RandomMapGenerator& generator, const MapGenR
     };
     MapPatch patch{target};
     std::string reason;
-    Logger::Debug("[MapGen] preflight whole=%d bounds=(%d,%d)-(%d,%d)\n",
-                  request.wholeMap ? 1 : 0, target.left, target.top, target.right, target.bottom);
     if (!PreparePatch(map, generator, request, patch, reason))
         return fail(MapGenError::PatchRejected, reason);
 
@@ -563,6 +560,5 @@ MapGenError ApplyGeneratedMap(const RandomMapGenerator& generator, const MapGenR
         return fail(MapGenError::PatchFailed, reason);
 
     CMapDataExt::CommitMixedRecord(std::move(record));
-    Logger::Debug("[MapGen] wrote %d cells\n", static_cast<int>(patch.cells.size()));
     return MapGenError::None;
 }

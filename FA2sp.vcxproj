@@ -166,7 +166,7 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>false</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;_CRT_SECURE_NO_WARNINGS;_X86_;NOMINMAX;SYR_VER=2;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;_CRT_SECURE_NO_WARNINGS;_X86_;NOMINMAX;SYR_VER=2;RMG_DIAGNOSTICS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <ExceptionHandling>false</ExceptionHandling>
       <BufferSecurityCheck>
@@ -529,6 +529,7 @@
     <ClInclude Include="FA2sp\Helpers\Translations.h" />
     <ClInclude Include="FA2sp\ExtraWindow\CTileManager\CTileManager.h" />
     <ClInclude Include="MapGenerator\MapGenerator\MapGen.h" />
+    <ClInclude Include="MapGenerator\MapGenerator\MapGenDiag.h" />
     <ClInclude Include="MapGenerator\MapGenerator\MapGenFastSqrt.h" />
     <ClInclude Include="MapGenerator\MapGenerator\MapGenAtanTable.h" />
     <ClInclude Include="FA2sp\MapGen\CMapGenDataFeed.h" />

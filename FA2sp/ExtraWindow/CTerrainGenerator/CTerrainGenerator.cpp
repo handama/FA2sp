@@ -2562,7 +2562,6 @@ void CTerrainGenerator::OnClickGenerateMap()
     req.playerCount = players;
     if (valid && area >= MapGenControls::MinimumStartingArea && area <= INT_MAX)
         req.startingArea = static_cast<int>(area);
-    Logger::Debug("[MapGen/UI] seed=%u derivation=1 globalSeed=%u mapSeed=%u\n", seed, req.globalSeed, req.mapSeed);
     req.wholeMap = IsDlgButtonChecked(hTab6Dlg, Controls::MgWholeMap) == BST_CHECKED;
     req.withTech = IsDlgButtonChecked(hTab6Dlg, Controls::MgWithTech) == BST_CHECKED;
     req.oreAmount = GetSliderValue(hTab6Dlg, Controls::MgOreSlider);
@@ -2588,7 +2587,6 @@ void CTerrainGenerator::OnClickGenerateMap()
     HCURSOR hOldCursor = ::SetCursor(::LoadCursor(nullptr, IDC_WAIT));
     EnableWindow(GetDlgItem(m_hwnd, Controls::Apply), FALSE);
 
-    const auto generationStarted = GetTickCount64();
     std::string failureDetail;
     const MapGenError result = CMapGenBridge::Run(
         req, RangeFirstCell.X, RangeFirstCell.Y, RangeSecondCell.X, RangeSecondCell.Y, &failureDetail);
@@ -2645,14 +2643,10 @@ void CTerrainGenerator::OnClickGenerateMap()
         return;
     }
 
-    const auto redrawStarted = GetTickCount64();
     ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0,
                    RDW_UPDATENOW | RDW_INVALIDATE);
     CFinalSunDlg::Instance->MyViewFrame.Minimap.RedrawWindow(
         nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
-    const auto finished = GetTickCount64();
-    Logger::Debug("[MapGen/UI] timing-ms redraw=%.0f total=%.0f\n",
-        static_cast<double>(finished - redrawStarted), static_cast<double>(finished - generationStarted));
 }
 
 BOOL CALLBACK CTerrainGenerator::DlgProcTab6(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)

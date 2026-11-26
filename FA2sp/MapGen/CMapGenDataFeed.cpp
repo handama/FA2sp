@@ -145,8 +145,6 @@ void CMapGenDataFeed::InstallIniSource()
     {
         RandomMapGenerator::s_iniSource = &source;
         installed = true;
-        Logger::Debug("[MapGen] INI source = FA2 CINI (rules sections %u)\n",
-                      static_cast<unsigned>(CINI::Rules->Dict.size()));
     }
 }
 
@@ -207,14 +205,6 @@ bool CMapGenDataFeed::Apply(RandomMapGenerator& rmg)
         Logger::Error("[MapGen] TileData is empty - load a map first.\n");
         return false;
     }
-
-    const size_t withFrame = static_cast<size_t>(std::count_if(
-        attrs.begin(), attrs.end(),
-        [](const std::vector<TileCellAttr>& v) { return !v.empty(); }));
-
-    Logger::Debug("[MapGen] tileCellAttrs: %u tile indices, %u carry a frame\n",
-                  static_cast<unsigned>(attrs.size()),
-                  static_cast<unsigned>(withFrame));
 
     rmg.SetTileCellAttrs(std::move(attrs));
     RandomMapGenerator::s_bUseHostData = true;

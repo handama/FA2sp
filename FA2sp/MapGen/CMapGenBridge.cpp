@@ -2,11 +2,25 @@
 #include "CMapGenPatch.h"
 
 #include <algorithm>
+#include <iterator>
 #include <string>
 
 #include "../Logger.h"
 #include "../Ext/CMapData/Body.h"
 #include "CMapGenDataFeed.h"
+
+namespace
+{
+    // RmLandType, in declaration order; the log prints the value and this name.
+    const char* LandTypeName(int land)
+    {
+        static const char* const names[] =
+        {
+            "archipelago", "continent", "team-continent", "inland", "mountain"
+        };
+        return land >= 0 && land < static_cast<int>(std::size(names)) ? names[land] : "?";
+    }
+}
 
 MapGenError CMapGenBridge::Run(const MapGenRequest& req,
                                int ax1, int ay1, int ax2, int ay2,
@@ -14,7 +28,6 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
 {
     if (failureDetail)
         failureDetail->clear();
-    const auto runStarted = GetTickCount64();
     if (CMapData::Instance->MapNotLoaded)
         return MapGenError::NoMap;
 
@@ -131,28 +144,20 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
     cfg.waterAmount = MapGenControls::Percent(req.waterAmount);
     cfg.global.waterAmount = cfg.waterAmount;
 
-    Logger::Debug("[MapGen] globalSeed=%08X mapSeed=%08X land=%d water=%d ext=%dx%d\n",
-                  globalSeed, cfg.mapRngSeed, static_cast<int>(cfg.landType),
-                  cfg.waterAmount, mapWidth, mapHeight);
+    // Every control of the editor dialog, verbatim, so a log line is enough to
+    // reproduce a map. Seeds stay decimal: they are the number the seed box
+    // shows and the value the derivation starts from.
+    Logger::Info("[MapGen] start land=%d(%s) theater=%d players=%d area=%d whole=%d tech=%d "
+                 "water=%d cliffs=%d connectivity=%d slopes=%d roads=%d highways=%d "
+                 "ore=%d vegetation=%d ext=%dx%d seeds global=%u map=%u\n",
+                 static_cast<int>(cfg.landType), LandTypeName(static_cast<int>(cfg.landType)),
+                 theater, req.playerCount, req.startingArea,
+                 req.wholeMap ? 1 : 0, req.withTech ? 1 : 0,
+                 req.waterAmount, req.cliffDensity, req.connectivity, req.slopeDensity,
+                 req.roadDensity, req.highwayDensity, req.oreAmount, req.vegetation,
+                 mapWidth, mapHeight, globalSeed, cfg.mapRngSeed);
 
-    const auto initializeStarted = GetTickCount64();
-    ULONGLONG generationStarted = 0;
-    MapGenerationOptions options;
-    options.context = &generationStarted;
-    options.observe = [](void* context, MapGenerationStage stage, const RandomMapGenerator& map)
-    {
-        Logger::Debug("[MapGen] generation stage=%s\n", MapGenerationStageName(stage));
-        if (stage == MapGenerationStage::Initialize)
-        {
-            auto& started = *static_cast<ULONGLONG*>(context);
-            if (!started) started = GetTickCount64();
-            Logger::Debug("[MapGen] theater tiles: water=%d shore=%d green=%d\n",
-                          map.GetWaterTileIndexDebug(), map.GetShorePiecesDebug(),
-                          map.GetGreenTileDebug());
-        }
-    };
-
-    const auto generation = rmg.GenerateMap(cfg, options);
+    const auto generation = rmg.GenerateMap(cfg);
     if (!generation.Succeeded())
     {
         const auto stage = MapGenerationStageName(generation.stage);
@@ -166,7 +171,6 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
         Logger::Info("[MapGen] recovered generation attempt=%d mapSeed=%08X\n",
                      generation.terrainAttempt, generation.mapSeed);
 
-    const auto applicationStarted = GetTickCount64();
     if (req.wholeMap)
     {
         const int side = CMapData::Instance->Size.Width + CMapData::Instance->Size.Height;
@@ -175,12 +179,14 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
     }
 
     const auto applied = ApplyGeneratedMap(rmg, req, {ax1, ay1, ax2, ay2, dx, dy}, failureDetail);
-    const auto finished = GetTickCount64();
-    Logger::Debug("[MapGen] timing-ms resources=%.0f initialize=%.0f generate=%.0f apply=%.0f total=%.0f\n",
-        static_cast<double>(initializeStarted - runStarted),
-        static_cast<double>(generationStarted - initializeStarted),
-        static_cast<double>(applicationStarted - generationStarted),
-        static_cast<double>(finished - applicationStarted),
-        static_cast<double>(finished - runStarted));
+    if (applied == MapGenError::None)
+    {
+        const TerrainAuditStats& stats = rmg.GetTerrainAuditStats();
+        Logger::Info("[MapGen] done ext=%dx%d cells=%d water=%d shore=%d cliff=%d ramp=%d "
+                     "hard=%d fallback=%d seam=%d\n",
+                     mapWidth, mapHeight, stats.cells, stats.waterCells, stats.shoreCells,
+                     stats.cliffCells, stats.rampCells, generation.audit.HardErrors(),
+                     stats.fallbackPieces, stats.seamFixes);
+    }
     return applied;
 }

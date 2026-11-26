@@ -56,3 +56,36 @@ Supplementary/*.txt
 Supplementary/UnitTest.xml
 dist/
 bin_output/
+
+# ---------------------------------------------------------------------------
+# Build side products not covered above (/Debug, /Release and *.obj already are)
+# ---------------------------------------------------------------------------
+/x64/
+/Win32/
+/ipch/
+/*.pdb
+/*.ilk
+/*.iobj
+/*.ipdb
+/*.tlog
+/Supplementary/*.pdb
+/Supplementary/*.ilk
+/vcpkg_installed/
+
+# ---------------------------------------------------------------------------
+# Local scratch trees: rebuilt or regenerated on demand, never edited by hand
+# ---------------------------------------------------------------------------
+/.tmp-check/
+/SavedMaps/
+
+# ---------------------------------------------------------------------------
+# Map generator run artefacts (full list: MapGenerator/.gitignore)
+#
+# A generation run must leave the finished map behind and nothing else; the
+# editor build must not write anything at all next to FinalAlert2YR.dat.
+# ---------------------------------------------------------------------------
+*.state
+rmg_diag.log
+radar_preview.png
+seed_history.txt
+*.isopack5.txt

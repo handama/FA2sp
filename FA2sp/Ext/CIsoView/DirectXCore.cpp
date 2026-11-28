@@ -2523,7 +2523,7 @@ void DirectXCore::RenderScreenSpaceOnly()
     RestoreBackgroundFromCache();
 }
 
-TextureResource *DirectXCore::LoadTexture(const ImageDataView &view, BGRStruct color, bool ignoreTransparent)
+TextureResource *DirectXCore::LoadTexture(const ImageDataView &view, RemapColor color, bool ignoreTransparent)
 {
     auto index = TextureIndex{view.pOriginData, color};
     auto [itr, inserted] = m_textureMap.try_emplace(index);
@@ -2839,7 +2839,7 @@ void DirectXCore::RemoveBitmapTexture(FString_view name)
     m_bitmapTextureMap.erase(name);
 }
 
-TextureResource *DirectXCore::GetTexture(void *pData, BGRStruct color) const
+TextureResource *DirectXCore::GetTexture(void *pData, RemapColor color) const
 {
     auto it = m_textureMap.find(TextureIndex{pData, color});
     return (it != m_textureMap.end()) ? it->second.get() : nullptr;

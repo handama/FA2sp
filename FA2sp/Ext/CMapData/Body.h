@@ -269,7 +269,7 @@ struct BuildingDataExt
 
 struct BuildingRenderData
 {
-    unsigned int HouseColor;
+    RemapColor HouseColor;
     FString ID;
     short X;
     short Y;
@@ -392,7 +392,7 @@ struct CellDataExtColdData
         Palette* pPal;
         BaseNodeDataExt* Data;
         Renderer::BuildingType* pType;
-        COLORREF HouseColor;
+        RemapColor HouseColor;
     };
     std::vector<BuildingRenderPart> BuildingRenderParts;
     std::vector<BaseNodeRenderPart> BaseNodeRenderParts;
@@ -582,7 +582,7 @@ struct CellDataExt
     char DamagedFires[8] = { -1 };
 
     // remapable overlay
-    COLORREF RemapableColor = 0x000000ff;
+    RemapColor RemapableColor = RGB(255, 0, 0);
     int CenterBuildingIndex = -1; 
     int NearestCenterCellIndex = -1;
 
@@ -1112,7 +1112,9 @@ public:
     static FHashMap<std::shared_ptr<Trigger>> Triggers;
     static std::vector<short> StructureIndexMap;
     static std::vector<TubeData> Tubes;
-    static FHashMap<COLORREF> Colors;
+    static RemapColor GetHouseRemapColor(const char* house, const char* colorName = nullptr);
+    static void LoadHouseColors();
+    static FHashMap<RemapColor> Colors;
     static FHashMap<COLORREF> WAETriggerColors;
     static std::unordered_map<int, TileAnimation> TileAnimations;
     // 0 = tem, 1 = sno, 2 = urban, 3 = newurban, 4 = lunar, 5 = desert

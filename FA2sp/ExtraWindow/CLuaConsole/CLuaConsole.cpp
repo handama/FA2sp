@@ -517,6 +517,7 @@ void CLuaConsole::InitializeLuaState()
         });
     Lua.set_function("screenshot", screenshot);
     Lua.set_function("screenshot_temp", screenshot_temp);
+    Lua.set_function("capture_ddraw_render_state", capture_ddraw_render_state);
     Lua.set_function("get_tile_image", get_tile_image);
     Lua.set_function("place_node", [](std::string house, std::string type, int y, int x, sol::optional<int> index) {
         if (!index) {

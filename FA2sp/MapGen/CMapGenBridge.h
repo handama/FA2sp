@@ -56,6 +56,8 @@ struct MapGenRequest
     int         slopeDensity = 50;
     int         roadDensity = 70;    // previous trail density
     int         highwayDensity = 0;
+    int         surfaceDensity = MapGenControls::DefaultSurfaceDensity;
+    int         wetness = MapGenControls::DefaultWetness;
 };
 
 // Why Run() refused or failed - the caller turns this into a translated string.
@@ -85,7 +87,7 @@ public:
     // `wholeMap` in the request makes the rectangle irrelevant.
     static MapGenError Run(const MapGenRequest& req,
                            int ax1, int ay1, int ax2, int ay2,
-                           std::string* failureDetail = nullptr);
+                           std::string* failureDetail = nullptr, std::string* shoreWarning = nullptr);
 
     // Smallest selection the generator can work with, in cells.
     static constexpr int kMinRegionSide = 40;

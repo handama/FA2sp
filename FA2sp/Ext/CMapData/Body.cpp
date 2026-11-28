@@ -6,6 +6,7 @@
 #include <CFinalSunDlg.h>
 #include <corecrt_math_defines.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -41,6 +42,7 @@
 #include "../CIsoView/Body.h"
 #include "../CTileSetBrowserFrame/TabPages/TagSort.h"
 #include "../../Miscs/Palettes.h"
+#include "../../CncVxlRenderText.h"
 #include "../CLoading/Body.h"
 #include "../../Miscs/Hooks.INI.h"
 #include <unordered_set>
@@ -129,7 +131,7 @@ FHashMap<std::shared_ptr<Trigger>> CMapDataExt::Triggers;
 std::vector<short> CMapDataExt::StructureIndexMap;
 std::vector<TubeData> CMapDataExt::Tubes;
 std::unordered_map<int, TileAnimation> CMapDataExt::TileAnimations;
-FHashMap<COLORREF> CMapDataExt::Colors;
+FHashMap<RemapColor> CMapDataExt::Colors;
 FHashMap<COLORREF> CMapDataExt::WAETriggerColors;
 std::unordered_map<int, FString> CMapDataExt::TileSetOriginSetNames[6];
 FHashSet CMapDataExt::TerrainPaletteBuildings;
@@ -2049,7 +2051,7 @@ void CMapDataExt::UpdateFieldStructureData_Index(int iniIndex, ppmfc::CString va
 		GetBuildingDataFS(value.GetString(), obj);
 
 		BuildingRenderData data;
-		data.HouseColor = Miscs::GetColorRef(obj.House);
+		data.HouseColor = GetHouseRemapColor(obj.House);
 		data.ID = obj.TypeID;
 		data.Strength = std::clamp(atoi(obj.Health), 0, 256);
 		data.Y = atoi(obj.Y);
@@ -5455,6 +5457,54 @@ CellDataExt::CellDataExt()
 	}
 }
 
+RemapColor CMapDataExt::GetHouseRemapColor(const char* house, const char* colorName)
+{
+	if (Colors.empty())
+		LoadHouseColors();
+
+	FString name;
+	if (colorName)
+	{
+		name = colorName;
+	}
+	else if (house)
+	{
+		if (ExtConfigs::ForceNeutralSpecialColor && CMapData::Instance->IsMultiOnly()
+			&& (strcmp(house, "Neutral") == 0 || strcmp(house, "Special") == 0))
+		{
+			name = "LightGrey";
+		}
+		else if (auto value = Variables::RulesMap.TryGetString(house, "Color"))
+		{
+			name = *value;
+		}
+	}
+
+	auto found = Colors.find(name);
+	return found != Colors.end() ? found->second : RemapColor{};
+}
+
+void CMapDataExt::LoadHouseColors()
+{
+	Colors.clear();
+	const auto loadColors = [](const auto& ini)
+	{
+		if (auto section = ini->GetSection("Colors"))
+		{
+			for (auto& [key, value] : section->GetEntities())
+			{
+				HSVClass channels{};
+				sscanf_s(value, "%hhu,%hhu,%hhu", &channels.H, &channels.S, &channels.V);
+				Colors[key] = ExtConfigs::UseRGBHouseColor
+					? RemapColor(RGB(channels.H, channels.S, channels.V))
+					: RemapColor(channels);
+			}
+		}
+	};
+	loadColors(CINI::Rules);
+	loadColors(CINI::FAData);
+}
+
 void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDataExt, bool reloadImages)
 {
 	Logger::Debug("CMapDataExt::InitializeAllHdmEdition() Called with parameter %d %d %d.\n", updateMinimap, reloadCellDataExt, reloadImages);
@@ -5481,6 +5531,19 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 	Variables::RulesMap.ClearMap();
 	Variables::Rules.ClearMap();
 	Variables::Rules_FAData.ClearMap();
+
+	if (reloadImages)
+	{
+		// The map loader has already cleared object images before this initialization.
+		const bool fixedVoxelLighting = Variables::RulesMap.GetBool("AudioVisual", "UseFixedVoxelLighting", false);
+		const auto voxelLightSource = Variables::RulesMap.GetString("AudioVisual", "VoxelLightSource");
+		float light[3];
+		char trailing;
+		const bool hasVoxelLightSource = sscanf_s(voxelLightSource, " %f , %f , %f %c",
+			&light[0], &light[1], &light[2], &trailing, 1u) == 3
+			&& std::isfinite(light[0]) && std::isfinite(light[1]) && std::isfinite(light[2]);
+		CncImgSetPhobosVoxelLighting(fixedVoxelLighting, hasVoxelLightSource ? light : nullptr);
+	}
 
 	int ovrIdx = 0;
 	CMapDataExt::OverlayTypeDatas.clear();
@@ -6009,37 +6072,7 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 		Renderer::GetOrCreateInfantry("FA2DEFAULT_INFANTRY");
 	}
 
-	Colors.clear();
-	if (auto pSection = CINI::Rules->GetSection("Colors"))
-	{
-		for (auto& [key, value] : pSection->GetEntities())
-		{
-			HSVClass hsv{ 0,0,0 };
-			sscanf_s(value, "%hhu,%hhu,%hhu", &hsv.H, &hsv.S, &hsv.V);
-			RGBClass rgb;
-			if (!ExtConfigs::UseRGBHouseColor)
-				rgb = hsv;
-			else
-				rgb = { hsv.H,hsv.S,hsv.V };
-
-			Colors[key] = (COLORREF)rgb;
-		}
-	}
-	if (auto pSection = CINI::FAData->GetSection("Colors"))
-	{
-		for (auto& [key, value] : pSection->GetEntities())
-		{
-			HSVClass hsv{ 0,0,0 };
-			sscanf_s(value, "%hhu,%hhu,%hhu", &hsv.H, &hsv.S, &hsv.V);
-			RGBClass rgb;
-			if (!ExtConfigs::UseRGBHouseColor)
-				rgb = hsv;
-			else
-				rgb = { hsv.H,hsv.S,hsv.V };
-
-			Colors[key] = (COLORREF)rgb;
-		}
-	}
+	LoadHouseColors();
 
 	SmudgeSizes.clear();
 	for (auto& [_, value] : Variables::RulesMap.GetSection("SmudgeTypes"))

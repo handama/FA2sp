@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../FA2sp.h"
+#include "RemapColor.h"
 
 #include <CPalette.h>
 #include "../Ext/CIsoView/Body.h"
@@ -51,9 +52,7 @@ struct LightingKey
 
     uint8_t isObject;
 
-    uint8_t colorR;
-    uint8_t colorG;
-    uint8_t colorB;
+    unsigned int remapKey;
 
     bool operator==(const LightingKey& o) const noexcept
     {
@@ -62,9 +61,7 @@ struct LightingKey
             gmult == o.gmult &&
             bmult == o.bmult &&
             isObject == o.isObject &&
-            colorR == o.colorR &&
-            colorG == o.colorG &&
-            colorB == o.colorB;
+            remapKey == o.remapKey;
     }
 };
 
@@ -84,9 +81,7 @@ struct LightingKeyHash
         combine(h, k.gmult);
         combine(h, k.bmult);
         combine(h, k.isObject);
-        combine(h, k.colorR);
-        combine(h, k.colorG);
-        combine(h, k.colorB);
+        combine(h, k.remapKey);
 
         return h;
     }
@@ -134,26 +129,26 @@ public:
     using CacheMap = std::unordered_map<LightingKey, Palette, LightingKeyHash>;
 
     static CacheMap Cache;
-    static std::map<BGRStruct, std::array<BGRStruct, 16>> CalculatedRemapableColors;
+    static std::map<RemapColor, std::array<BGRStruct, 16>> CalculatedRemapableColors;
 
     static Palette* GetOrCreate(
         Palette* origin, Palette* remapped,
         float rMult, float gMult, float bMult, float ambient,
-        bool isObject, uint8_t R, uint8_t G, uint8_t B);
-    static const std::array<BGRStruct, 16>& GetRemapableColorArray(BGRStruct color);
+        bool isObject, unsigned int remapKey);
+    static const std::array<BGRStruct, 16>& GetRemapableColorArray(RemapColor color);
 };
 
 class LightingPalette
 {
 private:
     Palette* OriginPalette;
+    unsigned int RemapKey = ~0u;
 public:
     float RedMult;
     float GreenMult;
     float BlueMult;
     float AmbientMult;
     Palette Colors;
-    BGRStruct RemapColor;
     LightingPalette(Palette& originPal);
     // objectType : -1 = others, 0 = unit, 1 = inf, 2 = air, 3 = building, 
     // 4 = building rubble & TerrainPalette building, 5 = custom-palette terrains
@@ -161,7 +156,7 @@ public:
     // -100 not affected by lighting
     void AdjustLighting(LightingStruct& lighting, Cell3DLocation location = { 0 }, bool tint = true, int objectType = -1);
     void ResetColors();
-    void RemapColors(BGRStruct color);
+    void RemapColors(RemapColor color);
     void TintColors(bool isObject = false);
     Palette* GetPalette();
 };
@@ -169,8 +164,8 @@ public:
 class PalettesManager
 {
     static FMap<Palette*> OriginPaletteFiles;
-    static std::unordered_map<Palette*, std::map<std::pair<BGRStruct, LightingStruct>, LightingPalette>> CalculatedPaletteFiles;
-    static std::unordered_map<Palette*, std::map<std::pair<BGRStruct, LightingStruct>, LightingPalette>> CalculatedDimmedPaletteFiles;
+    static std::unordered_map<Palette*, std::map<std::pair<RemapColor, LightingStruct>, LightingPalette>> CalculatedPaletteFiles;
+    static std::unordered_map<Palette*, std::map<std::pair<RemapColor, LightingStruct>, LightingPalette>> CalculatedDimmedPaletteFiles;
     static std::unordered_map<Palette*, std::map<LightingStruct, LightingPalette>> CalculatedPaletteFilesNoRemap;
     static Palette* CurrentIso;
 
@@ -179,16 +174,16 @@ public:
 
     static bool NeedReloadLighting;
     static std::list<LightingPalette> CalculatedObjectPaletteFiles;
-    static std::unordered_map<Palette*, std::unordered_map<BGRStruct, LightingPalette>> CalculatedColoredPaletteFiles;
+    static std::unordered_map<Palette*, std::unordered_map<RemapColor, LightingPalette>> CalculatedColoredPaletteFiles;
     static std::vector<Palette*> CalculatedMixedPalettes;
 
     static Palette* GetCurrentIso();
     static Palette* LoadPalette(FString palname);
     static Palette* LoadTiberiumCellAnimPalette(BGRStruct& color, FString palname);
-    static Palette* GetPalette(Palette* pPal, BGRStruct& color, bool remap = true, Cell3DLocation location = {0});
-    static Palette* GetTileSetBrowserViewPalette(Palette* pPal, BGRStruct& color, bool remap = true, Cell3DLocation location = {0}, bool isOre = false);
-    static Palette* GetObjectPalette(Palette* pPal, BGRStruct& color, bool remap, Cell3DLocation location, bool isopal = false, int extraLightType = -1);
-    static Palette* GetColoredPalette(Palette* pPal, BGRStruct& color);
+    static Palette* GetPalette(Palette* pPal, RemapColor color, bool remap = true, Cell3DLocation location = {0});
+    static Palette* GetTileSetBrowserViewPalette(Palette* pPal, RemapColor color, bool remap = true, Cell3DLocation location = {0}, bool isOre = false);
+    static Palette* GetObjectPalette(Palette* pPal, RemapColor color, bool remap, Cell3DLocation location, bool isopal = false, int extraLightType = -1);
+    static Palette* GetColoredPalette(Palette* pPal, RemapColor color);
     static Palette* GetOverlayPalette(Palette* pPal, Cell3DLocation location, int overlay);
 };
 

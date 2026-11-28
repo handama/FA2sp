@@ -204,10 +204,10 @@ namespace Renderer
 		short IniIndex = -1;
         void* pObjectData = nullptr;
         ObjectType* pType = nullptr;
-        COLORREF HouseColor;
+        RemapColor HouseColor;
     public:
         bool IsVisible();
-        COLORREF GetHouseColor();
+        RemapColor GetHouseColor();
         short GetIniIndex();
     };
 

@@ -23,6 +23,7 @@
 #include <shobjidl.h> 
 #include <string>
 #include <fstream>
+#include <filesystem>
 #include <sstream>
 #include "../../Miscs/MultiSelection.h"
 #include <unordered_set>
@@ -5868,6 +5869,39 @@ namespace LuaFunctions
 		}
 
 		return sol::make_object(CLuaConsole::Lua, output);
+	}
+
+	static bool capture_ddraw_render_state(const std::string& path)
+	{
+		if (ExtConfigs::DirectXRendering || !CMapData::Instance->MapWidthPlusHeight ||
+			CIsoViewExt::RenderingMap || path.empty())
+			return false;
+
+		auto* map = &CMapData::Instance();
+		std::ofstream state{std::filesystem::path(STDHelpers::StringToWString(path))};
+		if (!state)
+			return false;
+		state << "FA2SP_RENDER_STATE 2 " << map->Size.Width << ' ' << map->Size.Height << '\n';
+		for (int x = 1; x < map->MapWidthPlusHeight; ++x)
+		{
+			for (int y = 1; y < map->MapWidthPlusHeight; ++y)
+			{
+				if (!map->IsCoordInMap(x, y))
+					continue;
+				const int index = map->GetCoordIndex(x, y);
+				const auto* cell = map->GetCellAt(index);
+				const auto tile = cell->TileIndex == 0xFFFF ? 0u :
+					static_cast<unsigned int>(cell->TileIndex) | (static_cast<unsigned int>(cell->TileIndexHiPart) << 16);
+				state << x << ',' << y << ',' << tile
+					<< ',' << static_cast<int>(cell->TileSubIndex) << ',' << static_cast<int>(cell->Height)
+					<< ',' << static_cast<int>(cell->Flag.AltIndex);
+				for (const auto fire : CMapDataExt::CellDataExts[index].DamagedFires)
+					state << ',' << static_cast<int>(fire);
+				state << '\n';
+			}
+		}
+		state.close();
+		return static_cast<bool>(state);
 	}
 
 	static bool screenshot(const std::string& path)

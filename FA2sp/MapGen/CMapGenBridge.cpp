@@ -24,10 +24,12 @@ namespace
 
 MapGenError CMapGenBridge::Run(const MapGenRequest& req,
                                int ax1, int ay1, int ax2, int ay2,
-                               std::string* failureDetail)
+                               std::string* failureDetail, std::string* shoreWarning)
 {
     if (failureDetail)
         failureDetail->clear();
+    if (shoreWarning)
+        shoreWarning->clear();
     if (CMapData::Instance->MapNotLoaded)
         return MapGenError::NoMap;
 
@@ -139,6 +141,8 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
     cfg.connectivity = std::clamp(req.connectivity, 0, 100);
     cfg.SetEditorControls(req.slopeDensity, req.vegetation, req.withTech, req.roadDensity);
     cfg.highwayDensity = MapGenControls::Percent(req.highwayDensity);
+    cfg.surfaceDensity = MapGenControls::Percent(req.surfaceDensity);
+    cfg.wetness = MapGenControls::Percent(req.wetness);
     if (!req.wholeMap)
         cfg.editorSelection = {ay1-dx, ax1-dy, ay2-dx, ax2-dy};
     cfg.waterAmount = MapGenControls::Percent(req.waterAmount);
@@ -149,13 +153,13 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
     // shows and the value the derivation starts from.
     Logger::Info("[MapGen] start land=%d(%s) theater=%d players=%d area=%d whole=%d tech=%d "
                  "water=%d cliffs=%d connectivity=%d slopes=%d roads=%d highways=%d "
-                 "ore=%d vegetation=%d ext=%dx%d seeds global=%u map=%u\n",
+                 "ore=%d vegetation=%d surface-density=%d wetness=%d ext=%dx%d seeds global=%u map=%u\n",
                  static_cast<int>(cfg.landType), LandTypeName(static_cast<int>(cfg.landType)),
                  theater, req.playerCount, req.startingArea,
                  req.wholeMap ? 1 : 0, req.withTech ? 1 : 0,
                  req.waterAmount, req.cliffDensity, req.connectivity, req.slopeDensity,
                  req.roadDensity, req.highwayDensity, req.oreAmount, req.vegetation,
-                 mapWidth, mapHeight, globalSeed, cfg.mapRngSeed);
+                 cfg.surfaceDensity, cfg.wetness, mapWidth, mapHeight, globalSeed, cfg.mapRngSeed);
 
     const auto generation = rmg.GenerateMap(cfg);
     if (!generation.Succeeded())
@@ -181,6 +185,31 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
     const auto applied = ApplyGeneratedMap(rmg, req, {ax1, ay1, ax2, ay2, dx, dy}, failureDetail);
     if (applied == MapGenError::None)
     {
+        const auto& fallback = generation.fallback;
+        if (fallback.mode != MapFallbackMode::None)
+        {
+            const auto mode = MapFallbackModeName(fallback.mode);
+            Logger::Info("[MapGen] fallback=%s stage=%s hard=%d reason=%s\n", mode,
+                         MapGenerationStageName(fallback.rejectedStage), fallback.hardErrors, fallback.reason.c_str());
+            if (failureDetail)
+                *failureDetail = std::string(mode) + "\n" + fallback.reason;
+        }
+        int longest = 0;
+        for (const auto& issue : generation.audit.issues)
+        {
+            if (issue.hard || issue.code.compare(0, 6, "shore_") != 0) continue;
+            const int x = issue.x + dx, y = issue.y + dy;
+            if (y < ax1 || y > ax2 || x < ay1 || x > ay2) continue;
+            const int slot = rmg.ShoreSlot(issue.tile);
+            Logger::Info("[MapGen] shore-warning code=%s x=%d y=%d slot=%d actual=%d limit=%d\n",
+                         issue.code.c_str(), x, y, slot, issue.actual, issue.expected);
+            if (shoreWarning && slot && issue.code == "shore_geometry_run" && issue.actual > longest)
+            {
+                longest = issue.actual;
+                *shoreWarning = "SH" + std::to_string(slot) + " (" + std::to_string(x) + ","
+                    + std::to_string(y) + ")  " + std::to_string(longest) + " > " + std::to_string(issue.expected);
+            }
+        }
         const TerrainAuditStats& stats = rmg.GetTerrainAuditStats();
         Logger::Info("[MapGen] done ext=%dx%d cells=%d water=%d shore=%d cliff=%d ramp=%d "
                      "hard=%d fallback=%d seam=%d\n",

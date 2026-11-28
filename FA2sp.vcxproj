@@ -521,6 +521,7 @@
     <ClInclude Include="FA2sp\Miscs\Exception.h" />
     <ClInclude Include="FA2sp\Miscs\MultiSelection.h" />
     <ClInclude Include="FA2sp\Miscs\Palettes.h" />
+    <ClInclude Include="FA2sp\Miscs\RemapColor.h" />
     <ClInclude Include="FA2sp\Miscs\AudioBagSound.h" />
     <ClInclude Include="FA2sp\Miscs\SaveMap.h" />
     <ClInclude Include="FA2sp\resource.h" />

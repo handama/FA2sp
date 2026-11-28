@@ -205,7 +205,6 @@ public:
     static bool InheritType;
     static int TreeViewCameo_Size;
     static bool TreeViewCameo_Display;
-    static float LightingSource[3];
     static bool UseStrictNewTheater;
     static bool UseDefaultUnitImage;
     static bool UseDefaultUnitImage_TechnoAttachment;

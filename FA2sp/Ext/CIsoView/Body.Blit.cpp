@@ -450,7 +450,7 @@ void CIsoViewExt::BlitTransparentDescNoLock(LPDIRECTDRAWSURFACE7 pic, LPDIRECTDR
 
 void CIsoViewExt::BlitSHPTransparent(CIsoView* pThis, void* dst, const RECT& window,
     const DDBoundary& boundary, int x, int y, ImageDataClassSafe* pd, Palette* newPal, BYTE alpha,
-    COLORREF houseColor, int extraLightType, bool remap, std::vector<char>* objectOverlapMask)
+    RemapColor houseColor, int extraLightType, bool remap, std::vector<char>* objectOverlapMask)
 {
     if (alpha == 0 || !pd || !pd->pImageBuffer || !dst || pd->IsEmptyImage) {
         return;
@@ -521,18 +521,12 @@ void CIsoViewExt::BlitSHPTransparent(CIsoView* pThis, void* dst, const RECT& win
         }
     }
 
-    BGRStruct houseBGR{};
-    auto pRGB = reinterpret_cast<ColorStruct*>(&houseColor);
-    houseBGR.R = pRGB->red;
-    houseBGR.G = pRGB->green;
-    houseBGR.B = pRGB->blue;
-
     if (LightingStruct::CurrentLighting != LightingStruct::NoLighting) {
         if (extraLightType >= 500) {
             newPal = PalettesManager::GetOverlayPalette(newPal, CIsoViewExt::CurrentDrawCellLocation, extraLightType - 500);
         }
         else if (extraLightType > -100) {
-            newPal = PalettesManager::GetObjectPalette(newPal, houseBGR, remap,
+            newPal = PalettesManager::GetObjectPalette(newPal, houseColor, remap,
                 CIsoViewExt::CurrentDrawCellLocation, false, extraLightType);
         }
     }
@@ -543,15 +537,12 @@ void CIsoViewExt::BlitSHPTransparent(CIsoView* pThis, void* dst, const RECT& win
                 int pos = CMapData::Instance->GetCoordIndex(
                     CIsoViewExt::CurrentDrawCellLocation.X, CIsoViewExt::CurrentDrawCellLocation.Y);
                 if (pos < static_cast<int>(CMapDataExt::CellDataExts.size())) {
-                    auto pCellRGB = reinterpret_cast<ColorStruct*>(&CMapDataExt::CellDataExts[pos].RemapableColor);
-                    houseBGR.R = pCellRGB->red;
-                    houseBGR.G = pCellRGB->green;
-                    houseBGR.B = pCellRGB->blue;
+                    houseColor = CMapDataExt::CellDataExts[pos].RemapableColor;
                     remap = true;
                 }
             }
         }
-        newPal = PalettesManager::GetPalette(newPal, houseBGR, remap);
+        newPal = PalettesManager::GetPalette(newPal, houseColor, remap);
     }
 
     const bool doAlphaBlend = alpha < 255;
@@ -617,7 +608,7 @@ void CIsoViewExt::BlitSHPTransparent(CIsoView* pThis, void* dst, const RECT& win
 
 void CIsoViewExt::BlitSHPTransparent_Building(CIsoView* pThis, void* dst, const RECT& window,
     const DDBoundary& boundary, int x, int y, ImageDataClassSafe* pd, Palette* newPal, BYTE alpha,
-    COLORREF houseColor, bool isRubble, bool isTerrain)
+    RemapColor houseColor, bool isRubble, bool isTerrain)
 {
     if (alpha == 0 || !pd|| !pd->pImageBuffer || !dst || pd->IsEmptyImage) {
         return;
@@ -664,16 +655,11 @@ void CIsoViewExt::BlitSHPTransparent_Building(CIsoView* pThis, void* dst, const 
     // buildings use pre-calculate palettes
     if (!newPal) [[likely]] {
         newPal = pd->pPalette;
-        BGRStruct color;
-        auto pRGB = reinterpret_cast<ColorStruct*>(&houseColor);
-        color.R = pRGB->red;
-        color.G = pRGB->green;
-        color.B = pRGB->blue;
         if (LightingStruct::CurrentLighting == LightingStruct::NoLighting) {
-            newPal = PalettesManager::GetPalette(newPal, color, !isTerrain && !isRubble);
+            newPal = PalettesManager::GetPalette(newPal, houseColor, !isTerrain && !isRubble);
         }
         else {
-            newPal = PalettesManager::GetObjectPalette(newPal, color, !isTerrain && !isRubble,
+            newPal = PalettesManager::GetObjectPalette(newPal, houseColor, !isTerrain && !isRubble,
                 CIsoViewExt::CurrentDrawCellLocation, false, isRubble || isTerrain ? 4 : 3);
         }
     }
@@ -727,7 +713,7 @@ void CIsoViewExt::BlitSHPTransparent_Building(CIsoView* pThis, void* dst, const 
 }
 
 void CIsoViewExt::DirectXBuilding(int x, int y, ImageDataClassSafe* pd, 
-    Palette* newPal, float alpha, COLORREF houseColor, bool isRubble, bool isTerrain,
+    Palette* newPal, float alpha, RemapColor houseColor, bool isRubble, bool isTerrain,
     byte stencilHeight)
 {
     if (!ImageDataClassSafe::IsVisibleImage(pd)) {
@@ -743,20 +729,19 @@ void CIsoViewExt::DirectXBuilding(int x, int y, ImageDataClassSafe* pd,
     if (!newPal) [[likely]] {
         newPal = pd->pPalette;
     }
-    BGRStruct color(houseColor);
     bool remap = !isTerrain && !isRubble;
     ColorMults colorMult{};
     std::vector<ImageDataClassSafe::BuildingTextureSlice> slices;
     if (remap)
     {
-        newPal = PalettesManager::GetColoredPalette(newPal, color);
+        newPal = PalettesManager::GetColoredPalette(newPal, houseColor);
         colorMult = ColorMults::GetObjectColorMult(remap, CIsoViewExt::CurrentDrawCellLocation, false, remap ? 3 : 4);  
     }
     else
     {
         colorMult = ColorMults::GetObjectColorMult(remap, CIsoViewExt::CurrentDrawCellLocation, false, remap ? 3 : 4);  
     }
-    slices = pd->GetBuildingColoredTextures(newPal, color);
+    slices = pd->GetBuildingColoredTextures(newPal, houseColor);
 
     DrawParams params;
     params.SetPosition(x, y)
@@ -795,7 +780,7 @@ void CIsoViewExt::DirectXBuilding(int x, int y, ImageDataClassSafe* pd,
 }
 
 void CIsoViewExt::DirectXBaseNode(int x, int y, ImageDataClassSafe* pd, 
-    Palette* newPal, float alpha, COLORREF houseColor, bool isTerrain)
+    Palette* newPal, float alpha, RemapColor houseColor, bool isTerrain)
 {
     if (!ImageDataClassSafe::IsVisibleImage(pd)) {
         return;
@@ -810,18 +795,17 @@ void CIsoViewExt::DirectXBaseNode(int x, int y, ImageDataClassSafe* pd,
     if (!newPal) [[unlikely]] {
         newPal = pd->pPalette;
     }
-    BGRStruct color(houseColor);
     ColorMults colorMult{};
     if (!isTerrain)
     {
-        newPal = PalettesManager::GetColoredPalette(newPal, color);
+        newPal = PalettesManager::GetColoredPalette(newPal, houseColor);
         colorMult = ColorMults::GetObjectColorMult(!isTerrain, CIsoViewExt::CurrentDrawCellLocation, false, !isTerrain ? 3 : 4);  
     }
     else
     {
         colorMult = ColorMults::GetObjectColorMult(!isTerrain, CIsoViewExt::CurrentDrawCellLocation, false, !isTerrain ? 3 : 4);  
     }
-    auto pTexture = pd->GetColoredTexture(newPal, color);
+    auto pTexture = pd->GetColoredTexture(newPal, houseColor);
 
     DrawParams params;
     params.SetPosition(x, y)
@@ -832,7 +816,7 @@ void CIsoViewExt::DirectXBaseNode(int x, int y, ImageDataClassSafe* pd,
 }
 
 void CIsoViewExt::DirectXNormal(int x, int y, ImageDataClassSafe* pd, 
-    Palette* newPal, float alpha, COLORREF houseColor, int extraLightType, bool remap,
+    Palette* newPal, float alpha, RemapColor houseColor, int extraLightType, bool remap,
     byte stencilHeight, bool useStencilLogic)
 {
     if (!ImageDataClassSafe::IsVisibleImage(pd)) {
@@ -849,14 +833,12 @@ void CIsoViewExt::DirectXNormal(int x, int y, ImageDataClassSafe* pd,
         newPal = pd->pPalette;
     }
 
-    BGRStruct color = houseColor;
-
     if (extraLightType > -100 && remap) {
-        newPal = PalettesManager::GetColoredPalette(newPal, color);
+        newPal = PalettesManager::GetColoredPalette(newPal, houseColor);
     }
 
     auto colorMult = ColorMults::GetObjectColorMult(remap, CIsoViewExt::CurrentDrawCellLocation, false, extraLightType);
-    auto pTexture = remap ? pd->GetColoredTexture(newPal, color) : pd->GetTexture();
+    auto pTexture = remap ? pd->GetColoredTexture(newPal, houseColor) : pd->GetTexture();
 
     DrawParams params;
     params.SetPosition(x, y)
@@ -997,7 +979,7 @@ void CIsoViewExt::DirectXOverlay(int x, int y, ImageDataClassSafe* pd,
     auto colorMult = ColorMults::GetOverlayColorMult(CIsoViewExt::CurrentDrawCellLocation, pType);
 
     Palette* newPal = pd->pPalette;
-    BGRStruct color;
+    RemapColor color;
     if (pType->TypeData.Wall && ExtConfigs::InGameDisplay_RemapableOverlay)
     {
         color = cellExt->RemapableColor;
@@ -1100,7 +1082,7 @@ void CIsoViewExt::BlitSHPTransparent_AlphaImage(CIsoView* pThis, void* dst, cons
     }
 }
 
-void CIsoViewExt::BlitSHPTransparent(LPDDSURFACEDESC2 lpDesc, int x, int y, ImageDataClassSafe* pd, Palette* newPal, BYTE alpha, COLORREF houseColor)
+void CIsoViewExt::BlitSHPTransparent(LPDDSURFACEDESC2 lpDesc, int x, int y, ImageDataClassSafe* pd, Palette* newPal, BYTE alpha, RemapColor houseColor)
 {
     auto pThis = CIsoView::GetInstance();
     RECT window = CIsoViewExt::GetScaledWindowRect();

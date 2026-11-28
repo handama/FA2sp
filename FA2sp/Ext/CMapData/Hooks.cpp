@@ -162,7 +162,7 @@ DEFINE_HOOK(4C3C20, CMapData_GetStructureRenderData, 6)
     if (ID >= 0 && ID < CMapDataExt::BuildingRenderDatasFix.size())
     {
         const auto& data = CMapDataExt::BuildingRenderDatasFix[ID];
-        *reinterpret_cast<unsigned int*>(&pRet->HouseColor) = data.HouseColor;
+        *reinterpret_cast<unsigned int*>(&pRet->HouseColor) = data.HouseColor.ToRGB();
         pRet->ID = data.ID.c_str();
         pRet->Strength = static_cast<unsigned char>(data.Strength);
         pRet->X = data.X;

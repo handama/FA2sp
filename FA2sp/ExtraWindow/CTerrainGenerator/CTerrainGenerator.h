@@ -309,7 +309,6 @@ public:
         MgSeedRoll = 7005,
         MgWholeMap = 7008,
         MgWithTech = 7017,
-        MgDescription = 7019,
         MgLabelLandType = 7020,
         MgLabelSeed = 7024,
         MgRandomSeed = 7029,
@@ -341,6 +340,12 @@ public:
         MgStartingArea = 7056,
         MgLabelPlayers = 7057,
         MgLabelStartingArea = 7058,
+        MgSurfaceSlider = 7059,
+        MgLabelSurface = 7060,
+        MgSurfaceValue = 7061,
+        MgWetnessSlider = 7062,
+        MgLabelWetness = 7063,
+        MgWetnessValue = 7064,
     };
 
     static void Create(CFinalSunDlg* pWnd);

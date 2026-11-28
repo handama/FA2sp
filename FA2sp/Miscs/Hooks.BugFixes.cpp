@@ -35,65 +35,8 @@ DEFINE_HOOK(468760, Miscs_GetColorRef, 7)
 	GET_STACK(const char*, pHouse, 0x4);
 	GET_STACK(const char*, pColor, 0x8);
 
-	FString color = "";
-	if (pHouse)
-	{
-		if (ExtConfigs::ForceNeutralSpecialColor 
-			&& CMapData::Instance->IsMultiOnly() 
-			&& (strcmp(pHouse, "Neutral") == 0 || strcmp(pHouse, "Special") == 0))
-		{
-			color = "LightGrey";
-		}
-		else if (auto pStr = Variables::RulesMap.TryGetString(pHouse, "Color"))
-		{
-			color = *pStr;
-		}
-	}
+	R->EAX(CMapDataExt::GetHouseRemapColor(pHouse, pColor).ToRGB());
 
-
-	if (pColor)
-		color = pColor;
-
-	if (CMapDataExt::Colors.empty())
-	{
-		if (auto pSection = CINI::Rules->GetSection("Colors"))
-		{
-			for (auto& [key, value] : pSection->GetEntities())
-			{
-				HSVClass hsv{ 0,0,0 };
-				sscanf_s(value, "%hhu,%hhu,%hhu", &hsv.H, &hsv.S, &hsv.V);
-				RGBClass rgb;
-				if (!ExtConfigs::UseRGBHouseColor)
-					rgb = hsv;
-				else
-					rgb = { hsv.H,hsv.S,hsv.V };
-	
-					CMapDataExt::Colors[key] = (COLORREF)rgb;
-			}
-		}
-		if (auto pSection = CINI::FAData->GetSection("Colors"))
-		{
-			for (auto& [key, value] : pSection->GetEntities())
-			{
-				HSVClass hsv{ 0,0,0 };
-				sscanf_s(value, "%hhu,%hhu,%hhu", &hsv.H, &hsv.S, &hsv.V);
-				RGBClass rgb;
-				if (!ExtConfigs::UseRGBHouseColor)
-					rgb = hsv;
-				else
-					rgb = { hsv.H,hsv.S,hsv.V };
-	
-					CMapDataExt::Colors[key] = (COLORREF)rgb;
-			}
-		}
-	}
-
-	auto itr = CMapDataExt::Colors.find(color);
-	if (itr != CMapDataExt::Colors.end())
-		R->EAX(itr->second);
-	else
-		R->EAX(0);
-	
 	return 0x468EEB;
 }
 

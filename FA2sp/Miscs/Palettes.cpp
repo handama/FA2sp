@@ -18,12 +18,12 @@ const LightingStruct LightingStruct::NoLighting = { -1,-1,-1,-1,-1,-1 };
 LightingStruct LightingStruct::CurrentLighting;
 
 FMap<Palette*> PalettesManager::OriginPaletteFiles;
-std::unordered_map<Palette*, std::map<std::pair<BGRStruct, LightingStruct>, LightingPalette>> PalettesManager::CalculatedPaletteFiles;
-std::unordered_map<Palette*, std::unordered_map<BGRStruct, LightingPalette>> PalettesManager::CalculatedColoredPaletteFiles;
-std::unordered_map<Palette*, std::map<std::pair<BGRStruct, LightingStruct>, LightingPalette>> PalettesManager::CalculatedDimmedPaletteFiles;
+std::unordered_map<Palette*, std::map<std::pair<RemapColor, LightingStruct>, LightingPalette>> PalettesManager::CalculatedPaletteFiles;
+std::unordered_map<Palette*, std::unordered_map<RemapColor, LightingPalette>> PalettesManager::CalculatedColoredPaletteFiles;
+std::unordered_map<Palette*, std::map<std::pair<RemapColor, LightingStruct>, LightingPalette>> PalettesManager::CalculatedDimmedPaletteFiles;
 std::unordered_map<Palette*, std::map<LightingStruct, LightingPalette>> PalettesManager::CalculatedPaletteFilesNoRemap;
 PaletteCache::CacheMap PaletteCache::Cache;
-std::map<BGRStruct, std::array<BGRStruct, 16>> PaletteCache::CalculatedRemapableColors;
+std::map<RemapColor, std::array<BGRStruct, 16>> PaletteCache::CalculatedRemapableColors;
 std::list<LightingPalette> PalettesManager::CalculatedObjectPaletteFiles;
 std::vector<Palette*> PalettesManager::CalculatedMixedPalettes;
 Palette* PalettesManager::CurrentIso;
@@ -115,7 +115,7 @@ Palette* PalettesManager::LoadTiberiumCellAnimPalette(BGRStruct& color, FString 
     return nullptr;
 }
 
-Palette* PalettesManager::GetPalette(Palette* pPal, BGRStruct& color, bool remap, Cell3DLocation location)
+Palette* PalettesManager::GetPalette(Palette* pPal, RemapColor color, bool remap, Cell3DLocation location)
 {
     if (remap)
     {
@@ -149,7 +149,7 @@ Palette* PalettesManager::GetPalette(Palette* pPal, BGRStruct& color, bool remap
 
 }
 
-Palette* PalettesManager::GetTileSetBrowserViewPalette(Palette* pPal, BGRStruct& color, bool remap, Cell3DLocation location, bool isOre)
+Palette* PalettesManager::GetTileSetBrowserViewPalette(Palette* pPal, RemapColor color, bool remap, Cell3DLocation location, bool isOre)
 {
     if (ExtConfigs::EnableDarkMode && ExtConfigs::EnableDarkMode_DimMap)
     {
@@ -173,7 +173,7 @@ Palette* PalettesManager::GetTileSetBrowserViewPalette(Palette* pPal, BGRStruct&
     return (ExtConfigs::LightingPreview_TintTileSetBrowserView && !isOre) ? GetPalette(pPal, color, remap, location) : pPal; 
 }
 
-Palette* PalettesManager::GetObjectPalette(Palette* pPal, BGRStruct& color, bool remap, Cell3DLocation location, bool isopal, int extraLightType)
+Palette* PalettesManager::GetObjectPalette(Palette* pPal, RemapColor color, bool remap, Cell3DLocation location, bool isopal, int extraLightType)
 {
     auto& p = PalettesManager::CalculatedObjectPaletteFiles.emplace_back(LightingPalette(*pPal));
     if (remap)
@@ -215,7 +215,7 @@ Palette* PalettesManager::GetObjectPalette(Palette* pPal, BGRStruct& color, bool
     return p.GetPalette();
 }
 
-Palette* PalettesManager::GetColoredPalette(Palette* pPal, BGRStruct& color)
+Palette* PalettesManager::GetColoredPalette(Palette* pPal, RemapColor color)
 {
     auto [itr, inserted] = PalettesManager::CalculatedColoredPaletteFiles[pPal].try_emplace(color, *pPal);
     if (!inserted)
@@ -234,12 +234,7 @@ Palette* PalettesManager::GetOverlayPalette(Palette* pPal, Cell3DLocation locati
         auto pos = CMapData::Instance->GetCoordIndex(location.X, location.Y);
         if (pos < CMapDataExt::CellDataExts.size())
         {
-            BGRStruct color;
-            auto pRGB = reinterpret_cast<ColorStruct*>(&CMapDataExt::CellDataExts[pos].RemapableColor);
-            color.R = pRGB->red;
-            color.G = pRGB->green;
-            color.B = pRGB->blue;
-            p.RemapColors(color);
+            p.RemapColors(CMapDataExt::CellDataExts[pos].RemapableColor);
         }
         else
         {
@@ -364,46 +359,15 @@ void LightingPalette::AdjustLighting(LightingStruct& lighting, Cell3DLocation lo
 void LightingPalette::ResetColors()
 {
     this->Colors = *this->OriginPalette;
+    this->RemapKey = ~0u;
 }
 
-void LightingPalette::RemapColors(BGRStruct color)
+void LightingPalette::RemapColors(RemapColor color)
 {
-    RemapColor = color;
     this->ResetColors();
-    auto itr = PaletteCache::CalculatedRemapableColors.find(color);
-    if (itr != PaletteCache::CalculatedRemapableColors.end())
-    {
-        memcpy(&this->Colors[16], itr->second.data(), 16 * sizeof(BGRStruct));
-    }
-    else
-    {
-        auto& cache = PaletteCache::CalculatedRemapableColors[color];
-        for (int i = 16; i <= 31; ++i)
-        {
-			if (ExtConfigs::UnifyHouseColors)
-            {
-                this->Colors[i] = color;
-                cache[i - 16] = color;
-            }
-            else
-            {
-                int ii = i - 16;
-                double cosval = ii * 0.08144869842640204 + 0.3490658503988659;
-                double sinval = ii * 0.04654211338651545 + 0.8726646259971648;
-                if (!ii)
-                    cosval = 0.1963495408493621;
-    
-                RGBClass rgb_remap{ color.R,color.G,color.B };
-                HSVClass hsv_remap = rgb_remap;
-                hsv_remap.H = hsv_remap.H;
-                hsv_remap.S = (unsigned char)(std::sin(sinval) * hsv_remap.S);
-                hsv_remap.V = (unsigned char)(std::cos(cosval) * hsv_remap.V);
-                RGBClass result = hsv_remap;
-                this->Colors[i] = { result.B,result.G,result.R };
-                cache[i - 16] = { result.B,result.G,result.R };
-            }
-        }
-    }
+    this->RemapKey = color.CacheKey();
+    const auto& shades = PaletteCache::GetRemapableColorArray(color);
+    std::copy(shades.begin(), shades.end(), &this->Colors[16]);
 }
 
 void LightingPalette::TintColors(bool isObject)
@@ -416,9 +380,7 @@ void LightingPalette::TintColors(bool isObject)
         this->BlueMult,
         this->AmbientMult,
         isObject,
-        RemapColor.R,
-        RemapColor.G, 
-        RemapColor.B
+        this->RemapKey
     );
 }
 
@@ -533,7 +495,7 @@ bool LightingSourceTint::IsLamp(ppmfc::CString ID)
 Palette* PaletteCache::GetOrCreate(
     Palette* origin, Palette* remapped,
     float rMult, float gMult, float bMult, float ambient,
-    bool isObject, uint8_t R, uint8_t G, uint8_t B)
+    bool isObject, unsigned int remapKey)
 {
     float rf = std::clamp(rMult * ambient, 0.0f, 2.0f);
     float gf = std::clamp(gMult * ambient, 0.0f, 2.0f);
@@ -545,7 +507,7 @@ Palette* PaletteCache::GetOrCreate(
         static_cast<uint16_t>(gf * 256.0f),
         static_cast<uint16_t>(bf * 256.0f),
         static_cast<uint8_t>(isObject),
-        R, G, B
+        remapKey
     };
 
     auto it = Cache.find(key);
@@ -582,41 +544,91 @@ Palette* PaletteCache::GetOrCreate(
     return &iter->second;
 }
 
-const std::array<BGRStruct, 16>& PaletteCache::GetRemapableColorArray(BGRStruct color)
+namespace
 {
-    auto itr = PaletteCache::CalculatedRemapableColors.find(color);
-    if (itr != PaletteCache::CalculatedRemapableColors.end())
+    struct HouseShade
     {
-        return itr->second;
+        float Saturation;
+        float Value;
+    };
+
+    // The YR engine samples its sine table at these 16 saturation and value angles.
+    constexpr std::array<HouseShade, 16> HouseShades{{
+        { 0.766153932f, 0.980785251f }, { 0.794907093f, 0.908848286f },
+        { 0.822413683f, 0.871970773f }, { 0.848120332f, 0.828904092f },
+        { 0.871970773f, 0.780737221f }, { 0.893568873f, 0.727412581f },
+        { 0.913587034f, 0.669282556f }, { 0.931605756f, 0.606731117f },
+        { 0.947340250f, 0.539525807f }, { 0.961280465f, 0.469366193f },
+        { 0.973116875f, 0.396105826f }, { 0.982681692f, 0.320228726f },
+        { 0.990272760f, 0.242236093f }, { 0.995696604f, 0.161886379f },
+        { 0.998905659f, 0.081211440f }, { 1.0f, 0.0f }
+    }};
+
+    RGBClass ConvertGameHSVToRGB(HSVClass hsv)
+    {
+        const int hue = hsv.H * 6;
+        const int fraction = hue % 255;
+        const int p = hsv.V * (255 - hsv.S) / 255;
+        const int q = hsv.V * (255 - hsv.S * fraction / 255) / 255;
+        const int t = hsv.V * (255 - hsv.S * (255 - fraction) / 255) / 255;
+
+        const auto low = static_cast<unsigned char>(p);
+        const auto falling = static_cast<unsigned char>(q);
+        const auto rising = static_cast<unsigned char>(t);
+        switch (hue / 255)
+        {
+        case 1: return { falling, hsv.V, low };
+        case 2: return { low, hsv.V, rising };
+        case 3: return { low, falling, hsv.V };
+        case 4: return { rising, low, hsv.V };
+        case 5: return { hsv.V, low, falling };
+        default: return { hsv.V, rising, low };
+        }
+    }
+}
+
+const std::array<BGRStruct, 16>& PaletteCache::GetRemapableColorArray(RemapColor color)
+{
+    auto [entry, inserted] = CalculatedRemapableColors.try_emplace(color);
+    auto& shades = entry->second;
+    if (!inserted)
+        return shades;
+
+    if (ExtConfigs::UnifyHouseColors)
+    {
+        shades.fill(BGRStruct(color.ToRGB()));
+        return shades;
+    }
+
+    const auto hsv = color.ToHSV();
+    if (color.HasHSV())
+    {
+        for (size_t i = 0; i < shades.size(); ++i)
+        {
+            const auto& factor = HouseShades[i];
+            const auto rgb = ConvertGameHSVToRGB({
+                hsv.H,
+                static_cast<unsigned char>(static_cast<double>(factor.Saturation) * hsv.S),
+                static_cast<unsigned char>(static_cast<double>(factor.Value) * hsv.V)
+            });
+            shades[i] = { rgb.B, rgb.G, rgb.R };
+        }
     }
     else
     {
-        auto& cache = PaletteCache::CalculatedRemapableColors[color];
-        for (int i = 16; i <= 31; ++i)
+        for (size_t i = 0; i < shades.size(); ++i)
         {
-			if (ExtConfigs::UnifyHouseColors)
-            {
-                cache[i - 16] = color;
-            }
-            else
-            {
-                int ii = i - 16;
-                double cosval = ii * 0.08144869842640204 + 0.3490658503988659;
-                double sinval = ii * 0.04654211338651545 + 0.8726646259971648;
-                if (!ii)
-                    cosval = 0.1963495408493621;
-    
-                RGBClass rgb_remap{ color.R,color.G,color.B };
-                HSVClass hsv_remap = rgb_remap;
-                hsv_remap.H = hsv_remap.H;
-                hsv_remap.S = (unsigned char)(std::sin(sinval) * hsv_remap.S);
-                hsv_remap.V = (unsigned char)(std::cos(cosval) * hsv_remap.V);
-                RGBClass result = hsv_remap;
-                cache[i - 16] = { result.B,result.G,result.R };
-            }
+            const double saturationAngle = i * 0.04654211338651545 + 0.8726646259971648;
+            const double valueAngle = i ? i * 0.08144869842640204 + 0.3490658503988659 : 0.1963495408493621;
+            const RGBClass rgb = HSVClass{
+                hsv.H,
+                static_cast<unsigned char>(std::sin(saturationAngle) * hsv.S),
+                static_cast<unsigned char>(std::cos(valueAngle) * hsv.V)
+            };
+            shades[i] = { rgb.B, rgb.G, rgb.R };
         }
-        return cache;
     }
+    return shades;
 }
 
 ColorMults ColorMults::GetTerrainColorMult(Cell3DLocation location)

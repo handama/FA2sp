@@ -956,7 +956,7 @@ void Renderer::Building::Reload(short index)
     if (CLoadingExt::ObjectsNeedReloaded)
     {
         auto pType = GetType();
-        BGRStruct color(HouseColor);
+
         if (ExtConfigs::DirectXRendering)
         {
             bool bunker = pType->CanOccupyFire && pType->TechLevel < 0;
@@ -969,8 +969,8 @@ void Renderer::Building::Reload(short index)
                     {
                         if (ImageDataClassSafe::IsValidImage(pData.get()))
                         {                   
-                            auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, color);
-                            pData->GetBuildingColoredTextures(newPal, color);
+                            auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
+                            pData->GetBuildingColoredTextures(newPal, HouseColor);
                         }
                     }
     
@@ -996,8 +996,8 @@ void Renderer::Building::Reload(short index)
             {
                 if (ImageDataClassSafe::IsValidImage(pUpgData))
                 {                   
-                    auto newPal = PalettesManager::GetColoredPalette(pUpgData->pPalette, color);
-                    pUpgData->GetBuildingColoredTextures(newPal, color);
+                    auto newPal = PalettesManager::GetColoredPalette(pUpgData->pPalette, HouseColor);
+                    pUpgData->GetBuildingColoredTextures(newPal, HouseColor);
                 }
 
                 if (ImageDataClassSafe::IsValidImage(pUpgShadow))
@@ -1086,7 +1086,7 @@ short Renderer::Object::GetIniIndex()
     return IniIndex;
 }
 
-COLORREF Renderer::Object::GetHouseColor()
+RemapColor Renderer::Object::GetHouseColor()
 {
     return HouseColor;
 }
@@ -1105,25 +1105,25 @@ void Renderer::Vehicle::Reload(short index)
     auto& data = CMapDataExt::GetUnitDadaFsFromMap(index);
     pObjectData = &data;
     pType = GetOrCreateVehicle(data.TypeID);
-    HouseColor = Miscs::GetColorRef(data.House);
+    HouseColor = CMapDataExt::GetHouseRemapColor(data.House);
 
     if (CLoadingExt::ObjectsNeedReloaded && ExtConfigs::DirectXRendering)
     {
         auto pType = GetType();
-        BGRStruct color(HouseColor);
+
         for (int i = 0; i < pType->FacingCount; ++i)
         {
             auto pData = pType->GetImageData(data, LandType::Water);
             if (ImageDataClassSafe::IsValidImage(pData))
             {  
-                auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, color);
-                pData->GetColoredTexture(newPal, color);                 
+                auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
+                pData->GetColoredTexture(newPal, HouseColor);
             }
             pData = pType->GetImageData(data, LandType::Clear13);
             if (ImageDataClassSafe::IsValidImage(pData))
             {  
-                auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, color);
-                pData->GetColoredTexture(newPal, color);                 
+                auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
+                pData->GetColoredTexture(newPal, HouseColor);
             }
 
             pData = pType->GetShadowData(data, LandType::Water);
@@ -1206,25 +1206,25 @@ void Renderer::Infantry::Reload(short index)
     auto& data = CMapDataExt::GetInfantryDataFromMap(index);
     pObjectData = &data;
     pType = GetOrCreateInfantry(data.TypeID);
-    HouseColor = Miscs::GetColorRef(data.House);
+    HouseColor = CMapDataExt::GetHouseRemapColor(data.House);
 
     if (CLoadingExt::ObjectsNeedReloaded && ExtConfigs::DirectXRendering)
     {
         auto pType = GetType();
-        BGRStruct color(HouseColor);
+
         for (int i = 0; i < pType->FacingCount; ++i)
         {
             auto pData = pType->GetImageData(data, LandType::Water);
             if (ImageDataClassSafe::IsValidImage(pData))
             {  
-                auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, color);
-                pData->GetColoredTexture(newPal, color);                 
+                auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
+                pData->GetColoredTexture(newPal, HouseColor);
             }
             pData = pType->GetImageData(data, LandType::Clear13);
             if (ImageDataClassSafe::IsValidImage(pData))
             {  
-                auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, color);
-                pData->GetColoredTexture(newPal, color);                 
+                auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
+                pData->GetColoredTexture(newPal, HouseColor);
             }
 
             pData = pType->GetShadowData(data, LandType::Water);
@@ -1372,19 +1372,19 @@ void Renderer::Aircraft::Reload(short index)
     auto& data = CMapDataExt::GetAircraftDataFsFromMap(index);
     pObjectData = &data;
     pType = GetOrCreateAircraft(data.TypeID);
-    HouseColor = Miscs::GetColorRef(data.House);
+    HouseColor = CMapDataExt::GetHouseRemapColor(data.House);
 
     if (CLoadingExt::ObjectsNeedReloaded && ExtConfigs::DirectXRendering)
     {
         auto pType = GetType();
-        BGRStruct color(HouseColor);
+
         for (int i = 0; i < pType->FacingCount; ++i)
         {
             auto pData = pType->GetImageData(data);
             if (ImageDataClassSafe::IsValidImage(pData))
             {  
-                auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, color);
-                pData->GetColoredTexture(newPal, color);                 
+                auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
+                pData->GetColoredTexture(newPal, HouseColor);
             }
         }
     }

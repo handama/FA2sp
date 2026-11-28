@@ -3,6 +3,7 @@
 #include <FA2PP.h>
 
 #include <CIsoView.h>
+#include "../../Miscs/RemapColor.h"
 #include "../FA2Expand.h"
 #include "../../FA2sp.h"
 #include "../CFinalSunDlg/Body.h"
@@ -274,28 +275,28 @@ public:
         int x, int y, int width = -1, int height = -1, BYTE alpha = 255);
     static void BlitTransparentDescNoLock(LPDIRECTDRAWSURFACE7 pic, LPDIRECTDRAWSURFACE7 surface, DDSURFACEDESC2* pDestDesc,
         DDSURFACEDESC2& srcDesc, DDCOLORKEY& srcColorKey, int x, int y, int width = -1, int height = -1, BYTE alpha = 255);
-    static void BlitSHPTransparent(LPDDSURFACEDESC2 lpDesc, int x, int y, ImageDataClassSafe* pd, Palette* newPal = NULL, BYTE alpha = 255, COLORREF houseColor = -1);
+    static void BlitSHPTransparent(LPDDSURFACEDESC2 lpDesc, int x, int y, ImageDataClassSafe* pd, Palette* newPal = NULL, BYTE alpha = 255, RemapColor houseColor = -1);
     static bool SaveImageDataToBMP(ImageDataClassSafe* pd, const char* outputPath);
     static void BlitSHPTransparent(CIsoView* pThis, void* dst, const RECT& window,
         const DDBoundary& boundary, int x, int y, ImageDataClassSafe* pd, Palette* newPal = NULL, 
-        BYTE alpha = 255, COLORREF houseColor = -1, int extraLightType = -1, bool remap = false,
+        BYTE alpha = 255, RemapColor houseColor = -1, int extraLightType = -1, bool remap = false,
         std::vector<char>* objectOverlapMask = nullptr);
     static void DirectXOverlay(int x, int y, ImageDataClassSafe * pd, Renderer::OverlayType* pType,
          CellData* cell, CellDataExt* cellExt, bool isAroundRedrawCell);
     static void DirectXNormal(int x, int y, ImageDataClassSafe* pd, Palette* newPal = NULL,
-        float alpha = 1.0f, COLORREF houseColor = -1, int extraLightType = -1, bool remap = false,
+        float alpha = 1.0f, RemapColor houseColor = -1, int extraLightType = -1, bool remap = false,
         byte stencilHeight = 0xFF, bool useStencilLogic = true);
     static void DirectXBitmap(int x, int y, FString_view name, float alpha = 1.0f, bool isScreenSpace = false);
     static void DirectXFlagOrCelltag(int x, int y, TextureResource* pTexture, float alpha = 1.0f);
     static void DirectXAlphaImage(int x, int y, ImageDataClassSafe* pd);
     static void BlitSHPTransparent_Building(CIsoView* pThis, void* dst, const RECT& window,
         const DDBoundary& boundary, int x, int y, ImageDataClassSafe* pd, Palette* newPal = NULL,
-        BYTE alpha = 255, COLORREF houseColor = -1, bool isRubble = false, bool isTerrain = false);
+        BYTE alpha = 255, RemapColor houseColor = -1, bool isRubble = false, bool isTerrain = false);
     static void DirectXBuilding(int x, int y, ImageDataClassSafe* pd, Palette* newPal = NULL,
-        float alpha = 1.0f, COLORREF houseColor = -1, bool isRubble = false, bool isTerrain = false,
+        float alpha = 1.0f, RemapColor houseColor = -1, bool isRubble = false, bool isTerrain = false,
         byte stencilHeight = 0xFF);       
     static void DirectXBaseNode(int x, int y, ImageDataClassSafe* pd, Palette* newPal = NULL,
-        float alpha = 0.5f, COLORREF houseColor = -1, bool isTerrain = false);
+        float alpha = 0.5f, RemapColor houseColor = -1, bool isTerrain = false);
     static void DirectXShadow(int x, int y, ImageDataClassSafe* pd, byte stencilHeight = 0xFF, bool overlap = false);
     static void BlitSHPTransparent_AlphaImage(CIsoView* pThis, void* dst, const RECT& window,
         const DDBoundary& boundary, int x, int y, ImageDataClassSafe* pd);

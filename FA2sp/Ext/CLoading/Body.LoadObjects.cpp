@@ -60,21 +60,26 @@ std::vector<std::unique_ptr<ImageDataClassSafe>> CLoadingExt::DamageFires;
 
 FHashMap<std::set<int>> CLoadingExt::LoadedTilts;
 
-const float PI = 3.1415927f;
+constexpr float quarterTurn = 3.1415927f / 2.0f;
+constexpr float commonRampPitch = 0.37238854f;
+constexpr float steepRampPitch = 0.51163477f;
+constexpr int defaultVoxelFireAngle = 8;
+
+// The editor uses the angles for sprite offsets. The DLL uses the slope index for the draw matrix.
 std::vector<TiltType> CLoadingExt::TiltTypes{
-	{0.0f, 0.0f},
-	{0.387597f, PI / 4.0f * 4.0f},
-	{0.387597f, PI / 4.0f * 6.0f},
-	{0.387597f, PI / 4.0f * 0.0f},
-	{0.387597f, PI / 4.0f * 2.0f},
-	{0.281035f, PI / 4.0f * 5.0f},
-	{0.281035f, PI / 4.0f * 7.0f},
-	{0.281035f, PI / 4.0f * 1.0f},
-	{0.281035f, PI / 4.0f * 3.0f},
-	{0.523599f, PI / 4.0f * 5.0f},
-	{0.523599f, PI / 4.0f * 7.0f},
-	{0.523599f, PI / 4.0f * 1.0f},
-	{0.523599f, PI / 4.0f * 3.0f},
+	{0.0f, 0.0f, 0},
+	{commonRampPitch, quarterTurn * 2.0f, 1},
+	{commonRampPitch, quarterTurn * 3.0f, 2},
+	{commonRampPitch, 0.0f, 3},
+	{commonRampPitch, quarterTurn, 4},
+	{commonRampPitch, quarterTurn * 2.5f, 5},
+	{commonRampPitch, quarterTurn * 3.5f, 6},
+	{commonRampPitch, quarterTurn * 0.5f, 7},
+	{commonRampPitch, quarterTurn * 1.5f, 8},
+	{steepRampPitch, quarterTurn * 2.5f, 13},
+	{steepRampPitch, quarterTurn * 3.5f, 14},
+	{steepRampPitch, quarterTurn * 0.5f, 15},
+	{steepRampPitch, quarterTurn * 1.5f, 16},
 };
 
 namespace fs = std::filesystem;
@@ -632,6 +637,7 @@ void CLoadingExt::LoadBuilding(const FString& ID)
 void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDamaged)
 {
 	FString ArtID = GetArtID(ID);
+	const bool useDepthBuffer = CINI::Art->GetBool(ArtID, "UseBuffer");
 	FString ImageID = GetBuildingFileID(ID);
 	FString CurrentLoadingAnim;
 	bool bHasShadow = !Variables::RulesMap.GetBool(ID, "NoShadow") && CINI::Art->GetBool(ArtID, "Shadow", true);
@@ -893,7 +899,7 @@ void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDama
 		TurName.MakeLower();
 		FString BarlName = TurName.ends_with("tur") ? STDHelpers::ReplaceEnding(TurName, "tur", "barl") : ID + "barl";
 		bool hasBarl = false;
-		int fireAngle = Variables::RulesMap.GetInteger(ID, "FireAngle", 10);
+		int fireAngle = Variables::RulesMap.GetInteger(ID, "FireAngle", defaultVoxelFireAngle);
 
 		if (!VoxelDrawer::IsVPLLoaded())
 			VoxelDrawer::LoadVPLFile("voxels.vpl");
@@ -907,7 +913,7 @@ void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDama
 
 		FString VXLName = BarlName + ".vxl";
 		FString HVAName = BarlName + ".hva";
-		if (VoxelDrawer::LoadVXLFile(VXLName))
+		if (VoxelDrawer::LoadVXLFile(VXLName, useDepthBuffer))
 		{
 			if (VoxelDrawer::LoadHVAFile(HVAName))
 			{
@@ -924,7 +930,7 @@ void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDama
 
 		VXLName = TurName + ".vxl";
 		HVAName = TurName + ".hva";
-		if (VoxelDrawer::LoadVXLFile(VXLName))
+		if (VoxelDrawer::LoadVXLFile(VXLName, useDepthBuffer))
 		{
 			if (VoxelDrawer::LoadHVAFile(HVAName))
 			{
@@ -1026,7 +1032,7 @@ void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDama
 		int idleFrames = Variables::RulesMap.GetInteger(ID, "TurretAnim.IdleFrames", 1);
 
 		bool hasBarl = false;
-		int fireAngle = Variables::RulesMap.GetInteger(ID, "FireAngle", 10);
+		int fireAngle = Variables::RulesMap.GetInteger(ID, "FireAngle", defaultVoxelFireAngle);
 		std::vector<unsigned char*> pBarlImages;
 		std::vector<VoxelRectangle> barlrect;
 		if (Variables::RulesMap.GetBool(ID, "BarrelAnimIsVoxel"))
@@ -1039,7 +1045,7 @@ void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDama
 			FString VXLName = BarlName + ".vxl";
 			FString HVAName = BarlName + ".hva";
 
-			if (VoxelDrawer::LoadVXLFile(VXLName))
+			if (VoxelDrawer::LoadVXLFile(VXLName, useDepthBuffer))
 			{
 				if (VoxelDrawer::LoadHVAFile(HVAName))
 				{
@@ -1152,6 +1158,7 @@ void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDama
 void CLoadingExt::LoadBuilding_Damaged(const FString& ID, bool loadAsRubble)
 {
 	FString ArtID = GetArtID(ID);
+	const bool useDepthBuffer = CINI::Art->GetBool(ArtID, "UseBuffer");
 	FString ImageID = GetBuildingFileID(ID);
 	FString CurrentLoadingAnim;
 	bool bHasShadow = !Variables::RulesMap.GetBool(ID, "NoShadow") && CINI::Art->GetBool(ArtID, "Shadow", true);
@@ -1412,7 +1419,7 @@ void CLoadingExt::LoadBuilding_Damaged(const FString& ID, bool loadAsRubble)
 		FString TurName = Variables::RulesMap.GetString(ID, "TurretAnim", ID + "TUR");
 		TurName.MakeLower();
 		FString BarlName = TurName.ends_with("tur") ? STDHelpers::ReplaceEnding(TurName, "tur", "barl") : ID + "barl";
-		int fireAngle = Variables::RulesMap.GetInteger(ID, "FireAngle", 10);
+		int fireAngle = Variables::RulesMap.GetInteger(ID, "FireAngle", defaultVoxelFireAngle);
 		bool hasBarl = false;
 
 		if (!VoxelDrawer::IsVPLLoaded())
@@ -1427,7 +1434,7 @@ void CLoadingExt::LoadBuilding_Damaged(const FString& ID, bool loadAsRubble)
 
 		FString VXLName = BarlName + ".vxl";
 		FString HVAName = BarlName + ".hva";
-		if (VoxelDrawer::LoadVXLFile(VXLName))
+		if (VoxelDrawer::LoadVXLFile(VXLName, useDepthBuffer))
 		{
 			if (VoxelDrawer::LoadHVAFile(HVAName))
 			{
@@ -1444,7 +1451,7 @@ void CLoadingExt::LoadBuilding_Damaged(const FString& ID, bool loadAsRubble)
 
 		VXLName = TurName + ".vxl";
 		HVAName = TurName + ".hva";
-		if (VoxelDrawer::LoadVXLFile(VXLName))
+		if (VoxelDrawer::LoadVXLFile(VXLName, useDepthBuffer))
 		{
 			if (VoxelDrawer::LoadHVAFile(HVAName))
 			{
@@ -1553,7 +1560,7 @@ void CLoadingExt::LoadBuilding_Damaged(const FString& ID, bool loadAsRubble)
 		int idleFrames = Variables::RulesMap.GetInteger(ID, "TurretAnim.IdleFrames", 1);
 
 		bool hasBarl = false;
-		int fireAngle = Variables::RulesMap.GetInteger(ID, "FireAngle", 10);
+		int fireAngle = Variables::RulesMap.GetInteger(ID, "FireAngle", defaultVoxelFireAngle);
 		std::vector<unsigned char*> pBarlImages;
 		std::vector<VoxelRectangle> barlrect;
 		if (Variables::RulesMap.GetBool(ID, "BarrelAnimIsVoxel"))
@@ -1566,7 +1573,7 @@ void CLoadingExt::LoadBuilding_Damaged(const FString& ID, bool loadAsRubble)
 			FString VXLName = BarlName + ".vxl";
 			FString HVAName = BarlName + ".hva";
 
-			if (VoxelDrawer::LoadVXLFile(VXLName))
+			if (VoxelDrawer::LoadVXLFile(VXLName, useDepthBuffer))
 			{
 				if (VoxelDrawer::LoadHVAFile(HVAName))
 				{
@@ -2144,6 +2151,7 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 {
 	LoadInsignia(ID);
 	FString ArtID = GetArtID(ID);
+	const bool useDepthBuffer = CINI::Art->GetBool(ArtID, "UseBuffer");
 	FString ImageID = GetVehicleOrAircraftFileID(ID);
 	bool bHasTurret = Variables::RulesMap.GetBool(ID, "Turret");
 	bool bHasShadow = !Variables::RulesMap.GetBool(ID, "NoShadow");
@@ -2194,7 +2202,7 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 			shadowbarrelrect.resize(facings * tiltCount);
 		}
 
-		if (VoxelDrawer::LoadVXLFile(FileName))
+		if (VoxelDrawer::LoadVXLFile(FileName, useDepthBuffer, CINI::Art->GetInteger(ArtID, "ShadowIndex", 0)))
 		{
 			if (VoxelDrawer::LoadHVAFile(HVAName))
 			{
@@ -2208,14 +2216,14 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 						if (ExtConfigs::InGameDisplay_Shadow && bHasShadow)
 						{
 							result = VoxelDrawer::GetImageData(actFacing, pImage[i * tiltCount + j], rect[i * tiltCount + j],
-								0, 0, 0, false, 0, true, tilt.angle, tilt.direction)
+								0, 0, 0, false, 0, true, tilt.slopeIndex)
 								&& VoxelDrawer::GetImageData(actFacing, pShadowImage[i * tiltCount + j], shadowrect[i * tiltCount + j],
-								0, 0, 0, true, 0, true, tilt.angle, tilt.direction);
+								0, 0, 0, true, 0, true, tilt.slopeIndex);
 						}
 						else
 						{
 							result = VoxelDrawer::GetImageData(actFacing, pImage[i * tiltCount + j], rect[i * tiltCount + j],
-								0, 0, 0, false, 0, true, tilt.angle, tilt.direction);
+								0, 0, 0, false, 0, true, tilt.slopeIndex);
 						}
 					}
 				}
@@ -2231,7 +2239,7 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 			else if (s_count == 2) H = 0;
 
 			int AddiBarlL = CINI::Art->GetInteger(ArtID, "BarrelOffset", 0);
-			int FireAngle = Variables::RulesMap.GetInteger(ID, "FireAngle", 10);
+			const int fireAngle = Variables::RulesMap.GetInteger(ID, "FireAngle", defaultVoxelFireAngle);
 			int TotalTurretCount = CINI::Art->GetInteger(ArtID, "ExtraTurretCount", 0) + 1;
 			int ExtraBarlCount = CINI::Art->GetInteger(ArtID, "ExtraBarrelCount", 0);
 			bool BarrelOverTurret = CINI::Art->GetBool(ArtID, "BarrelOverTurret");
@@ -2265,7 +2273,7 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 				turFileName.Format("%stur%d.vxl", ImageID, ifvTurIndex);
 				turHVAName.Format("%stur%d.hva", ImageID, ifvTurIndex);
 			}
-			if (VoxelDrawer::LoadVXLFile(turFileName))
+			if (VoxelDrawer::LoadVXLFile(turFileName, useDepthBuffer))
 			{
 				if (VoxelDrawer::LoadHVAFile(turHVAName))
 				{
@@ -2280,16 +2288,16 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 							{
 								result = VoxelDrawer::GetImageData(actFacing, pTurretImage[i * tiltCount + j],
 									 turretrect[i * tiltCount + j], 0, 0, 0,
-									false, 0, true, tilt.angle, tilt.direction)
+									false, 0, true, tilt.slopeIndex)
 									&& VoxelDrawer::GetImageData(actFacing, pShadowTurretImage[i * tiltCount + j], 
 										shadowturretrect[i * tiltCount + j], 
-										0, 0, 0, true, 0, false, tilt.angle, tilt.direction);
+										0, 0, 0, true, 0, false, tilt.slopeIndex);
 							}
 							else
 							{
 								result = VoxelDrawer::GetImageData(actFacing, pTurretImage[i * tiltCount + j],
 									 turretrect[i * tiltCount + j], 0, 0, 0,
-									false, 0, true, tilt.angle, tilt.direction);
+									false, 0, true, tilt.slopeIndex);
 							}
 							if (!result)
 								break;
@@ -2300,7 +2308,7 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 
 			FString barlFileName = ImageID + "barl.vxl";
 			FString barlHVAName = ImageID + "barl.hva";
-			if (VoxelDrawer::LoadVXLFile(barlFileName))
+			if (VoxelDrawer::LoadVXLFile(barlFileName, useDepthBuffer))
 			{
 				if (VoxelDrawer::LoadHVAFile(barlHVAName))
 				{
@@ -2315,19 +2323,19 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 							{
 								result = VoxelDrawer::GetImageData(actFacing, pBarrelImage[i * tiltCount + j],
 									 barrelrect[i * tiltCount + j],
-									0, 0, 0, false, Variables::RulesMap.GetInteger(ID, "FireAngle", 10), true,
-									 tilt.angle, tilt.direction)
+									0, 0, 0, false, fireAngle, true,
+									 tilt.slopeIndex)
 									&& VoxelDrawer::GetImageData(actFacing, pShadowBarrelImage[i * tiltCount + j], 
 										shadowbarrelrect[i * tiltCount + j],
-										0, 0, 0, true, Variables::RulesMap.GetInteger(ID, "FireAngle", 10), false,
-										 tilt.angle, tilt.direction);
+										0, 0, 0, true, fireAngle, false,
+										 tilt.slopeIndex);
 							}
 							else
 							{
 								result = VoxelDrawer::GetImageData(actFacing, pBarrelImage[i * tiltCount + j],
 									 barrelrect[i * tiltCount + j],
-									0, 0, 0, false, Variables::RulesMap.GetInteger(ID, "FireAngle", 10), true,
-									tilt.angle, tilt.direction);
+									0, 0, 0, false, fireAngle, true,
+									tilt.slopeIndex);
 							}
 
 							if (!result)
@@ -2579,7 +2587,7 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 		if (!VoxelDrawer::IsVPLLoaded())
 			VoxelDrawer::LoadVPLFile("voxels.vpl");
 
-		bool hasVoxelBarl = bHasTurret && VoxelDrawer::LoadVXLFile(barlFileName) && VoxelDrawer::LoadHVAFile(barlHVAName);
+		bool hasVoxelBarl = bHasTurret && VoxelDrawer::LoadVXLFile(barlFileName, useDepthBuffer) && VoxelDrawer::LoadHVAFile(barlHVAName);
 		if (hasVoxelBarl)
 		{
 			pBarrelImage.resize(targetFacings, nullptr);
@@ -2707,14 +2715,14 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 						if (ExtConfigs::InGameDisplay_Shadow && bHasShadow && turretShadow)
 						{
 							hasVoxelBarl = VoxelDrawer::GetImageData(barlFacing, pBarrelImage[i], barrelrect[i],
-								F, L, H, false, Variables::RulesMap.GetInteger(ID, "FireAngle", 10))
+								F, L, H, false, Variables::RulesMap.GetInteger(ID, "FireAngle", defaultVoxelFireAngle))
 								&& VoxelDrawer::GetImageData(barlFacing, pShadowBarrelImage[i], shadowbarrelrect[i],
-									F, L, 0, true, Variables::RulesMap.GetInteger(ID, "FireAngle", 10), false);
+									F, L, 0, true, Variables::RulesMap.GetInteger(ID, "FireAngle", defaultVoxelFireAngle), false);
 						}
 						else
 						{
 							hasVoxelBarl = VoxelDrawer::GetImageData(barlFacing, pBarrelImage[i], barrelrect[i],
-								F, L, H, false, Variables::RulesMap.GetInteger(ID, "FireAngle", 10));
+								F, L, H, false, Variables::RulesMap.GetInteger(ID, "FireAngle", defaultVoxelFireAngle));
 						}
 					}
 
@@ -3250,20 +3258,17 @@ void CLoadingExt::UnionSHP_GetAndClear(unsigned char*& pOutBuffer,
 
 void CLoadingExt::VXL_Add(unsigned char* pCache, int X, int Y, int Width, int Height, bool shadow)
 {
-	if (shadow)
-	{
-		for (int j = 0; j < Height; ++j)
-			for (int i = 0; i < Width; ++i)
-				if (auto ch = pCache[j * Width + i])
-					VXL_Shadow_Data[(j + Y) * 0x100 + X + i] = ch;
-	}
-	else
-	{
-		for (int j = 0; j < Height; ++j)
-			for (int i = 0; i < Width; ++i)
-				if (auto ch = pCache[j * Width + i])
-					VXL_Data[(j + Y) * 0x100 + X + i] = ch;
-	}
+	constexpr int bufferSize = 0x100;
+	if (!pCache || Width <= 0 || Height <= 0 || X <= -Width || Y <= -Height || X >= bufferSize || Y >= bufferSize)
+		return;
+
+	auto* destination = shadow ? VXL_Shadow_Data : VXL_Data;
+	const int startX = std::max(0, -X), startY = std::max(0, -Y);
+	const int endX = std::min(Width, bufferSize - X), endY = std::min(Height, bufferSize - Y);
+	for (int j = startY; j < endY; ++j)
+		for (int i = startX; i < endX; ++i)
+			if (auto ch = pCache[j * Width + i])
+				destination[(j + Y) * bufferSize + X + i] = ch;
 }
 
 void CLoadingExt::VXL_GetAndClear(unsigned char*& pBuffer, int* OutWidth, int* OutHeight, bool shadow)
@@ -5719,7 +5724,7 @@ TextureResource* ImageDataClassSafe::GetTexture(Palette* newPal, bool isAlphaIma
 	return nullptr;
 }
 
-TextureResource* ImageDataClassSafe::GetColoredTexture(Palette* coloredPal, BGRStruct color)
+TextureResource* ImageDataClassSafe::GetColoredTexture(Palette* coloredPal, RemapColor color)
 {
 	if (pImageBuffer)
 	{
@@ -5729,7 +5734,7 @@ TextureResource* ImageDataClassSafe::GetColoredTexture(Palette* coloredPal, BGRS
 }
 
 std::vector<ImageDataClassSafe::BuildingTextureSlice> ImageDataClassSafe::GetBuildingColoredTextures(
-	Palette* coloredPal, BGRStruct color)
+	Palette* coloredPal, RemapColor color)
 {
 	if (!pImageBuffer || FullHeight <= 0 || FullWidth <= 0)
 		return {};

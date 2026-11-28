@@ -5,7 +5,6 @@ void VoxelDrawer::Initalize()
 {
     CncImgCreate();
     CncImgSetMaxFacing(32);
-    CncImgSetLightingSource(ExtConfigs::LightingSource[0], ExtConfigs::LightingSource[1], ExtConfigs::LightingSource[2]);
 }
 
 void VoxelDrawer::Finalize()
@@ -25,7 +24,7 @@ bool VoxelDrawer::LoadVPLFile(FString name)
     return result;
 }
 
-bool VoxelDrawer::LoadVXLFile(FString name)
+bool VoxelDrawer::LoadVXLFile(FString name, bool useDepthBuffer, int shadowIndex)
 {
     bool result = false;
     DWORD dwSize;
@@ -33,6 +32,8 @@ bool VoxelDrawer::LoadVXLFile(FString name)
     {
         if (CncImgIsVXLLoaded())
             CncImgClearCurrentVXL();
+        CncImgSetVoxelDepthBuffer(useDepthBuffer);
+        CncImgSetVoxelShadowIndex(shadowIndex);
         result = CncImgLoadVXLFile(pBuffer);
         GameDeleteArray(pBuffer, dwSize);
     }
@@ -52,10 +53,11 @@ bool VoxelDrawer::LoadHVAFile(FString name)
 }
 
 bool VoxelDrawer::GetImageData(unsigned int nFacing, unsigned char*& pBuffer, int& width,
-    int& height, int& x, int& y, const int F, const int L, const int H, bool Shadow, int fireAngle, bool mainBody, float tilt_angle, float tilt_direction)
+    int& height, int& x, int& y, const int F, const int L, const int H, bool Shadow, int fireAngle, bool mainBody, int slopeIndex)
 {
     const unsigned int nIndex = ExtConfigs::ExtFacings ? nFacing : nFacing * 4;
-    CncImgPrepareVXLCache(nIndex, F, L, H, fireAngle, mainBody && !ExtConfigs::InGameDisplay_Shadow_OnGround, tilt_angle, tilt_direction);
+    if (!CncImgYRPrepareVXLCache(nIndex, F, L, H, fireAngle, mainBody && !ExtConfigs::InGameDisplay_Shadow_OnGround, slopeIndex))
+        return false;
     if (Shadow)
         CncImgGetShadowImageFrame(nIndex, &width, &height, &x, &y);
     else
@@ -68,9 +70,9 @@ bool VoxelDrawer::GetImageData(unsigned int nFacing, unsigned char*& pBuffer, in
 }
 
 bool VoxelDrawer::GetImageData(unsigned int nFacing, unsigned char*& pBuffer, VoxelRectangle& rect,
-    const int F, const int L, const int H, bool Shadow, int fireAngle, bool mainBody, float tilt_angle, float tilt_direction)
+    const int F, const int L, const int H, bool Shadow, int fireAngle, bool mainBody, int slopeIndex)
 {
-    return GetImageData(nFacing, pBuffer, rect.W, rect.H, rect.X, rect.Y, F, L, H, Shadow, fireAngle, mainBody, tilt_angle, tilt_direction);
+    return GetImageData(nFacing, pBuffer, rect.W, rect.H, rect.X, rect.Y, F, L, H, Shadow, fireAngle, mainBody, slopeIndex);
 }
 
 bool VoxelDrawer::IsVPLLoaded()

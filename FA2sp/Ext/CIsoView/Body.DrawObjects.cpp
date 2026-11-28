@@ -22,6 +22,7 @@
 #include <chrono>
 #include <codecvt>
 #include <functional>
+#include <optional>
 #include <thread>
 #include <CUpdateProgress.h>
 
@@ -206,7 +207,7 @@ static void DrawTechnoAttachments(
 	DDBoundary &boundary,
 	int displayX,
 	int displayY,
-	COLORREF color,
+	RemapColor color,
 	bool isShadow)
 {
 	if (auto infosOri = pType->TechnoAttachmentInfo)
@@ -677,8 +678,7 @@ static void InitAllObjects()
 		auto pType = Renderer::GetOrCreateBuilding(node->ID);
 		if (ExtConfigs::DirectXRendering)
 		{
-			auto HouseColor = Miscs::GetColorRef(node->House);
-			BGRStruct color(HouseColor);
+			const auto color = CMapDataExt::GetHouseRemapColor(node->House);
 			bool bunker = pType->CanOccupyFire && pType->TechLevel < 0;
 			for (int i = 0; i < pType->FacingCount; ++i)
 			{
@@ -756,7 +756,7 @@ static void DrawUnit(Renderer::VehicleType* pType,
 	int x, int y,
 	const CellInfo& info,
 	bool shadow,
-	COLORREF forceColor = CLR_INVALID
+	std::optional<RemapColor> forceColor = std::nullopt
 )
 {
 	int rampType = GetRampType(cell->TileIndex, cell->TileSubIndex);
@@ -807,7 +807,7 @@ static void DrawUnit(Renderer::VehicleType* pType,
 			pType->IsHoveringUnit ? 0 : GetRampType(cell->TileIndex, cell->TileSubIndex)
 		);
 		bool HoveringUnit = ExtConfigs::InGameDisplay_Hover && pType->IsHoveringUnit;
-		auto color = forceColor != CLR_INVALID ? forceColor : Renderer::Vehicles[cell->Unit].GetHouseColor();
+		auto color = forceColor ? *forceColor : Renderer::Vehicles[cell->Unit].GetHouseColor();
 		TempValueHolder tempHeight(CIsoViewExt::CurrentDrawCellLocation.Height, CIsoViewExt::CurrentDrawCellLocation.Height);
 
 		if (ImageDataClassSafe::IsValidImage(pData))
@@ -888,7 +888,7 @@ static void DrawInfantry(Renderer::InfantryType* pType,
 	int x, int y, int i, int subcell,
 	const CellInfo& info,
 	bool shadow,
-	COLORREF forceColor = CLR_INVALID
+	std::optional<RemapColor> forceColor = std::nullopt
 )
 {
 	int rampType = GetRampType(cell->TileIndex, cell->TileSubIndex);
@@ -958,7 +958,7 @@ static void DrawInfantry(Renderer::InfantryType* pType,
 			}
 		}
 
-		auto color = forceColor != CLR_INVALID ? forceColor : Renderer::Infantries[cell->Infantry[i]].GetHouseColor();
+		auto color = forceColor ? *forceColor : Renderer::Infantries[cell->Infantry[i]].GetHouseColor();
 		if (ImageDataClassSafe::IsValidImage(pData))
 		{
 			auto draw = [&]
@@ -1015,7 +1015,7 @@ static void DrawAircraft(Renderer::AircraftType* pType,
 	int x, int y,
 	const CellInfo& info,
 	bool shadow,
-	COLORREF forceColor = CLR_INVALID
+	std::optional<RemapColor> forceColor = std::nullopt
 )
 {
 	int rampType = GetRampType(cell->TileIndex, cell->TileSubIndex);
@@ -1033,7 +1033,7 @@ static void DrawAircraft(Renderer::AircraftType* pType,
 	else
 	{
 		auto pData = pType->GetImageData(obj, rampType);
-		auto color = forceColor != CLR_INVALID ? forceColor : Renderer::Aircrafts[cell->Aircraft].GetHouseColor();
+		auto color = forceColor ? *forceColor : Renderer::Aircrafts[cell->Aircraft].GetHouseColor();
 		if (ImageDataClassSafe::IsValidImage(pData))
 		{
 			auto draw = [&]
@@ -1152,11 +1152,7 @@ static void DrawBuilding(Renderer::BuildingType* pType,
 	auto &clips = *pType->GetImageData(objRender.Facing, status);
 
 	Palette *pPal = nullptr;
-	BGRStruct color;
-	auto pRGB = reinterpret_cast<ColorStruct *>(&objRender.HouseColor);
-	color.R = pRGB->red;
-	color.G = pRGB->green;
-	color.B = pRGB->blue;
+	const auto color = objRender.HouseColor;
 
 	auto isRubble = status == CLoadingExt::GBIN_RUBBLE &&
 					!pType->IsDamagedAsRubble && (pType->LeaveRubble || ExtConfigs::HideNoRubbleBuilding);
@@ -1771,9 +1767,15 @@ static void DrawMap()
 		return CMapDataExt::IsHiddenCell(pCell) && (!CIsoViewExt::RenderingMap || CIsoViewExt::RenderingMap && CIsoViewExt::RenderCurrentLayers);
 	};
 
-	auto getTileVirtualHeight = [](CellData *cell) -> int
+	auto getTileAltIndex = [](const CellData& cell) -> int
 	{
-		int altImage = cell->Flag.AltIndex;
+		const int altIndex = cell.Flag.AltIndex;
+		return altIndex != 0 && CMapDataExt::IsBridgeTerrainTile(cell.TileIndex) ? 0 : altIndex;
+	};
+
+	auto getTileVirtualHeight = [&getTileAltIndex](CellData *cell) -> int
+	{
+		int altImage = getTileAltIndex(*cell);
 		int tileIndex = CMapDataExt::GetSafeTileIndex(cell->TileIndex);
 		int tileSubIndex = cell->TileSubIndex;
 		if (CFinalSunApp::Instance->FrameMode)
@@ -1848,7 +1850,7 @@ static void DrawMap()
 		if (cell->TileIndex >= CMapDataExt::TileDataCount && cell->TileIndex != 0xFFFF)
 			continue;
 
-		int altImage = cell->Flag.AltIndex;
+		int altImage = getTileAltIndex(*cell);
 		int tileIndex = CMapDataExt::GetSafeTileIndex(cell->TileIndex);
 		int tileSetOri = CMapDataExt::TileData[tileIndex].TileSet;
 		int tileSubIndex = cell->TileSubIndex;
@@ -1986,7 +1988,7 @@ static void DrawMap()
 				if (CMapData::Instance->IsCoordInMap(X + i, Y + i))
 				{
 					auto nextCell = CMapData::Instance->GetCellAt(X + i, Y + i);
-					int altImage = nextCell->Flag.AltIndex;
+					int altImage = getTileAltIndex(*nextCell);
 					int tileIndex = CMapDataExt::GetSafeTileIndex(nextCell->TileIndex);
 					int tileSubIndex = nextCell->TileSubIndex;
 					CTileBlockClass *subTile = nullptr;
@@ -2089,7 +2091,7 @@ static void DrawMap()
 		CIsoViewExt::CurrentDrawCellLocation.Y = Y;
 		CIsoViewExt::CurrentDrawCellLocation.Height = cell->Height;
 
-		int altImage = cell->Flag.AltIndex;
+		int altImage = getTileAltIndex(*cell);
 		int tileIndex = CMapDataExt::GetSafeTileIndex(cell->TileIndex);
 		int tileSubIndex = cell->TileSubIndex;
 
@@ -2220,7 +2222,7 @@ static void DrawMap()
 			auto& obj = pasteBuildingFSs.emplace_back();
 			CMapDataExt::GetBuildingDataFS(info.pCold->PasteBuilding, obj);
 			auto& pasteObjRender = pasteObjRenders.emplace_back();
-			pasteObjRender.HouseColor = Miscs::GetColorRef(obj.House);
+			pasteObjRender.HouseColor = CMapDataExt::GetHouseRemapColor(obj.House);
 			pasteObjRender.ID = obj.TypeID;
 			pasteObjRender.Strength = std::clamp(atoi(obj.Health), 0, 256);
 			pasteObjRender.Y = Y;
@@ -2327,12 +2329,7 @@ static void DrawMap()
 
 						auto &clips = *pType->GetImageData(224, 0);
 						Palette *pPal = nullptr;
-						BGRStruct color;
-						auto houseColor = Miscs::GetColorRef(node.House);
-						auto pRGB = reinterpret_cast<ColorStruct *>(&houseColor);
-						color.R = pRGB->red;
-						color.G = pRGB->green;
-						color.B = pRGB->blue;
+						const auto houseColor = CMapDataExt::GetHouseRemapColor(node.House);
 
 						auto isTerrain = pType->IsTerrainPalette;
 
@@ -2344,11 +2341,11 @@ static void DrawMap()
 						{
 							if (LightingStruct::CurrentLighting == LightingStruct::NoLighting)
 							{
-								pPal = PalettesManager::GetPalette(clips[0]->pPalette, color, !isTerrain);
+								pPal = PalettesManager::GetPalette(clips[0]->pPalette, houseColor, !isTerrain);
 							}
 							else
 							{
-								pPal = PalettesManager::GetObjectPalette(clips[0]->pPalette, color, !isTerrain,
+								pPal = PalettesManager::GetObjectPalette(clips[0]->pPalette, houseColor, !isTerrain,
 																		 {(short)node.X, (short)node.Y, CMapDataExt::TryGetCellAt(node.X, node.Y)->Height},
 																		 false, isTerrain ? 4 : 3);
 							}
@@ -2629,7 +2626,7 @@ static void DrawMap()
 		// tiles
 		if (info.isInMap && !(cell->TileIndex >= CMapDataExt::TileDataCount && cell->TileIndex != 0xFFFF))
 		{
-			int altImage = cell->Flag.AltIndex;
+			int altImage = getTileAltIndex(*cell);
 			int tileIndex = CMapDataExt::GetSafeTileIndex(cell->TileIndex);
 			int tileSubIndex = cell->TileSubIndex;
 			if (tileIndex < CMapDataExt::TileDataCount)
@@ -2949,16 +2946,16 @@ static void DrawMap()
 				if (ExtConfigs::DirectXRendering)
 				{
 					if (DataExt.IsCustomFoundation())
-						pThis->DirectXDrawLockedLines(*DataExt.LinesToDraw, x1, y1, objRender.HouseColor, false);
+						pThis->DirectXDrawLockedLines(*DataExt.LinesToDraw, x1, y1, objRender.HouseColor.ToRGB(), false);
 					else
-						pThis->DirectXDrawLockedCellOutline(x1, y1, DataExt.Width, DataExt.Height, objRender.HouseColor, false);
+						pThis->DirectXDrawLockedCellOutline(x1, y1, DataExt.Width, DataExt.Height, objRender.HouseColor.ToRGB(), false);
 				}
 				else
 				{
 					if (DataExt.IsCustomFoundation())
-						pThis->DrawLockedLines(*DataExt.LinesToDraw, x1, y1, objRender.HouseColor, false, false, &ddsd);
+						pThis->DrawLockedLines(*DataExt.LinesToDraw, x1, y1, objRender.HouseColor.ToRGB(), false, false, &ddsd);
 					else
-						pThis->DrawLockedCellOutline(x1, y1, DataExt.Width, DataExt.Height, objRender.HouseColor, false, false, &ddsd);
+						pThis->DrawLockedCellOutline(x1, y1, DataExt.Width, DataExt.Height, objRender.HouseColor.ToRGB(), false, false, &ddsd);
 				}
 			}
 			
@@ -3186,26 +3183,26 @@ static void DrawMap()
 				{
 					if (DataExt.IsCustomFoundation())
 					{
-						pThis->DirectXDrawLockedLines(*DataExt.LinesToDraw, x1, y1, part.HouseColor, true);
-						pThis->DirectXDrawLockedLines(*DataExt.LinesToDraw, x1 + 1, y1, part.HouseColor, true);
+						pThis->DirectXDrawLockedLines(*DataExt.LinesToDraw, x1, y1, part.HouseColor.ToRGB(), true);
+						pThis->DirectXDrawLockedLines(*DataExt.LinesToDraw, x1 + 1, y1, part.HouseColor.ToRGB(), true);
 					}
 					else
 					{
-						pThis->DirectXDrawLockedCellOutline(x1, y1, DataExt.Width, DataExt.Height, part.HouseColor, true);
-						pThis->DirectXDrawLockedCellOutline(x1 + 1, y1, DataExt.Width, DataExt.Height, part.HouseColor, true);
+						pThis->DirectXDrawLockedCellOutline(x1, y1, DataExt.Width, DataExt.Height, part.HouseColor.ToRGB(), true);
+						pThis->DirectXDrawLockedCellOutline(x1 + 1, y1, DataExt.Width, DataExt.Height, part.HouseColor.ToRGB(), true);
 					}
 				}
 				else
 				{
 					if (DataExt.IsCustomFoundation())
 					{
-						pThis->DrawLockedLines(*DataExt.LinesToDraw, x1, y1, part.HouseColor, true, false, &ddsd);
-						pThis->DrawLockedLines(*DataExt.LinesToDraw, x1 + 1, y1, part.HouseColor, true, false, &ddsd);
+						pThis->DrawLockedLines(*DataExt.LinesToDraw, x1, y1, part.HouseColor.ToRGB(), true, false, &ddsd);
+						pThis->DrawLockedLines(*DataExt.LinesToDraw, x1 + 1, y1, part.HouseColor.ToRGB(), true, false, &ddsd);
 					}
 					else
 					{
-						pThis->DrawLockedCellOutline(x1, y1, DataExt.Width, DataExt.Height, part.HouseColor, true, false, &ddsd);
-						pThis->DrawLockedCellOutline(x1 + 1, y1, DataExt.Width, DataExt.Height, part.HouseColor, true, false, &ddsd);
+						pThis->DrawLockedCellOutline(x1, y1, DataExt.Width, DataExt.Height, part.HouseColor.ToRGB(), true, false, &ddsd);
+						pThis->DrawLockedCellOutline(x1 + 1, y1, DataExt.Width, DataExt.Height, part.HouseColor.ToRGB(), true, false, &ddsd);
 					}
 				}
 			}
@@ -3259,7 +3256,7 @@ static void DrawMap()
 					 x, y,
 					 info,
 					 false,
-					 Miscs::GetColorRef(obj.House));
+					 CMapDataExt::GetHouseRemapColor(obj.House));
 		}
 		if (cell->Unit > -1 && Renderer::Vehicles[cell->Unit].IsVisible() 
 		&& (info.isInMap || ExtConfigs::DisplayObjectsOutside) 
@@ -3297,7 +3294,7 @@ static void DrawMap()
 					 x, y,
 					 info,
 					 false,
-					 Miscs::GetColorRef(obj.House));
+					 CMapDataExt::GetHouseRemapColor(obj.House));
 		}
 		if (cell->Aircraft > -1 && Renderer::Aircrafts[cell->Aircraft].IsVisible()
 			&& (info.isInMap || ExtConfigs::DisplayObjectsOutside)
@@ -3337,7 +3334,7 @@ static void DrawMap()
 						 x, y, i, atoi(obj.SubCell),
 						 info,
 						 false,
-						 Miscs::GetColorRef(obj.House));
+						 CMapDataExt::GetHouseRemapColor(obj.House));
 			}
 			if (cell->Infantry[i] > -1 && Renderer::Infantries[cell->Infantry[i]].IsVisible() 
 				&& (info.isInMap || ExtConfigs::DisplayObjectsOutside

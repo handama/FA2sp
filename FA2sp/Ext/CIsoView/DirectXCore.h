@@ -38,7 +38,7 @@ struct ImageDataView
 struct TextureIndex
 {
     const void *pData;
-    const BGRStruct color;
+    const RemapColor color;
 
     bool operator==(const TextureIndex &other) const;
 };
@@ -52,7 +52,7 @@ namespace std
         {
             size_t seed = 0;
             seed ^= hash<const void *>{}(k.pData) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-            seed ^= hash<int>{}(*reinterpret_cast<const int *>(&k.color)) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+            seed ^= hash<RemapColor>{}(k.color) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
             return seed;
         }
     };
@@ -207,14 +207,14 @@ public:
     void RemoveTexturesFor(const void* pData);
     void OnResize(HWND hwnd);
 
-    TextureResource *LoadTexture(const ImageDataView &view, BGRStruct color = {0, 0, 0}, bool ignoreTransparent = false);
+    TextureResource *LoadTexture(const ImageDataView &view, RemapColor color = {}, bool ignoreTransparent = false);
     TextureResource *LoadTileTexture(CTileBlockClass *tileBlock, const ImageDataView &view);
     TextureResource *LoadIndexTexture(const ImageDataView &view);
     TextureResource *LoadBitmapTexture(FString_view name, CBitmap &bitmap,
                                        bool setColorKey = true, COLORREF color = RGB(255, 255, 255));
     void RemoveBitmapTexture(FString_view name);
 
-    TextureResource *GetTexture(void *pData, BGRStruct color = {0, 0, 0}) const;
+    TextureResource *GetTexture(void *pData, RemapColor color = {}) const;
     TextureResource *GetTileTexture(CTileBlockClass *tileBlock) const;
     TextureResource *GetBitmapTexture(FString_view name) const;
 

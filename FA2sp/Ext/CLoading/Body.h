@@ -1,6 +1,7 @@
 #pragma once
 
 #include <CLoading.h>
+#include "../../Miscs/RemapColor.h"
 #include "../FA2Expand.h"
 #include "Body.Cipher.h"
 #include "../../FA2sp/Helpers/FString.h"
@@ -65,7 +66,7 @@ public:
 		return pData && pData->pImageBuffer;
 	}
 	TextureResource* GetTexture(Palette* newPal = nullptr, bool isAlphaImage = false);
-	TextureResource* GetColoredTexture(Palette* newPal, BGRStruct color);
+	TextureResource* GetColoredTexture(Palette* newPal, RemapColor color);
 
 	// Building horizontal slice texture (30px strips, aligned so FullHeight/2 is a cut line)
 	struct BuildingTextureSlice
@@ -74,7 +75,7 @@ public:
 		int deltaY;		// Y offset from image top (add to y when rendering)
 		int indexOffset;	// 0 = slice with bottom at FullHeight/2, positive = below, negative = above
 	};
-	std::vector<BuildingTextureSlice> GetBuildingColoredTextures(Palette* coloredPal, BGRStruct color);
+	std::vector<BuildingTextureSlice> GetBuildingColoredTextures(Palette* coloredPal, RemapColor color);
 
 	void ReleaseCachedTextures();
 
@@ -83,7 +84,7 @@ private:
 		std::vector<BuildingTextureSlice> slices;
 		std::vector<std::unique_ptr<int>> sliceKeys;
 	};
-	std::unordered_map<BGRStruct, BuildingSliceCacheEntry> m_buildingSliceCache;
+	std::unordered_map<RemapColor, BuildingSliceCacheEntry> m_buildingSliceCache;
 
 private:
 	std::unique_ptr<unsigned char[]> m_opacityExtractBuffer;
@@ -109,6 +110,7 @@ struct TiltType
 {
 	float angle;
 	float direction;
+	int slopeIndex;
 };
 
 class NOVTABLE CLoadingExt : public CLoading

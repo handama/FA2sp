@@ -29,4 +29,9 @@ extern "C"
 	__declspec(dllimport) void __stdcall CncImgClearCurrentVXL();
 	__declspec(dllimport) bool __stdcall CncImgIsVXLLoaded();
 	__declspec(dllimport) bool __stdcall CncImgIsVPLLoaded();
+
+	__declspec(dllimport) bool __stdcall CncImgSetPhobosVoxelLighting(bool fixed, const float* source);
+	__declspec(dllimport) void __stdcall CncImgSetVoxelDepthBuffer(bool enabled);
+	__declspec(dllimport) void __stdcall CncImgSetVoxelShadowIndex(int index);
+	__declspec(dllimport) bool __stdcall CncImgYRPrepareVXLCache(unsigned int nFacing, int F, int L, int H, int fireAngle, bool VanillaShadow, int slopeIndex);
 }

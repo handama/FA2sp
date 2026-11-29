@@ -1104,38 +1104,34 @@ void Renderer::Vehicle::Reload(short index)
     IniIndex = index;   
     auto& data = CMapDataExt::GetUnitDadaFsFromMap(index);
     pObjectData = &data;
-    pType = GetOrCreateVehicle(data.TypeID);
+    auto* type = GetOrCreateVehicle(data.TypeID);
+    pType = type;
     HouseColor = CMapDataExt::GetHouseRemapColor(data.House);
 
-    if (CLoadingExt::ObjectsNeedReloaded && ExtConfigs::DirectXRendering)
+    if (CLoadingExt::ObjectsNeedReloaded && ExtConfigs::DirectXRendering && type->FacingCount > 0)
     {
-        auto pType = GetType();
-
-        for (int i = 0; i < pType->FacingCount; ++i)
+        auto pData = type->GetImageData(data, LandType::Water);
+        if (ImageDataClassSafe::IsValidImage(pData))
         {
-            auto pData = pType->GetImageData(data, LandType::Water);
-            if (ImageDataClassSafe::IsValidImage(pData))
-            {  
-                auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
-                pData->GetColoredTexture(newPal, HouseColor);
-            }
-            pData = pType->GetImageData(data, LandType::Clear13);
-            if (ImageDataClassSafe::IsValidImage(pData))
-            {  
-                auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
-                pData->GetColoredTexture(newPal, HouseColor);
-            }
+            auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
+            pData->GetColoredTexture(newPal, HouseColor);
+        }
+        pData = type->GetImageData(data, LandType::Clear13);
+        if (ImageDataClassSafe::IsValidImage(pData))
+        {
+            auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
+            pData->GetColoredTexture(newPal, HouseColor);
+        }
 
-            pData = pType->GetShadowData(data, LandType::Water);
-            if (ImageDataClassSafe::IsValidImage(pData))
-            {                   
-                pData->GetTexture();
-            }
-            pData = pType->GetShadowData(data, LandType::Clear13);
-            if (ImageDataClassSafe::IsValidImage(pData))
-            {                   
-                pData->GetTexture();
-            }
+        pData = type->GetShadowData(data, LandType::Water);
+        if (ImageDataClassSafe::IsValidImage(pData))
+        {
+            pData->GetTexture();
+        }
+        pData = type->GetShadowData(data, LandType::Clear13);
+        if (ImageDataClassSafe::IsValidImage(pData))
+        {
+            pData->GetTexture();
         }
     }
 
@@ -1205,38 +1201,34 @@ void Renderer::Infantry::Reload(short index)
     IniIndex = index;   
     auto& data = CMapDataExt::GetInfantryDataFromMap(index);
     pObjectData = &data;
-    pType = GetOrCreateInfantry(data.TypeID);
+    auto* type = GetOrCreateInfantry(data.TypeID);
+    pType = type;
     HouseColor = CMapDataExt::GetHouseRemapColor(data.House);
 
-    if (CLoadingExt::ObjectsNeedReloaded && ExtConfigs::DirectXRendering)
+    if (CLoadingExt::ObjectsNeedReloaded && ExtConfigs::DirectXRendering && type->FacingCount > 0)
     {
-        auto pType = GetType();
-
-        for (int i = 0; i < pType->FacingCount; ++i)
+        auto pData = type->GetImageData(data, LandType::Water);
+        if (ImageDataClassSafe::IsValidImage(pData))
         {
-            auto pData = pType->GetImageData(data, LandType::Water);
-            if (ImageDataClassSafe::IsValidImage(pData))
-            {  
-                auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
-                pData->GetColoredTexture(newPal, HouseColor);
-            }
-            pData = pType->GetImageData(data, LandType::Clear13);
-            if (ImageDataClassSafe::IsValidImage(pData))
-            {  
-                auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
-                pData->GetColoredTexture(newPal, HouseColor);
-            }
+            auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
+            pData->GetColoredTexture(newPal, HouseColor);
+        }
+        pData = type->GetImageData(data, LandType::Clear13);
+        if (ImageDataClassSafe::IsValidImage(pData))
+        {
+            auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
+            pData->GetColoredTexture(newPal, HouseColor);
+        }
 
-            pData = pType->GetShadowData(data, LandType::Water);
-            if (ImageDataClassSafe::IsValidImage(pData))
-            {                   
-                pData->GetTexture();
-            }
-            pData = pType->GetShadowData(data, LandType::Clear13);
-            if (ImageDataClassSafe::IsValidImage(pData))
-            {                   
-                pData->GetTexture();
-            }
+        pData = type->GetShadowData(data, LandType::Water);
+        if (ImageDataClassSafe::IsValidImage(pData))
+        {
+            pData->GetTexture();
+        }
+        pData = type->GetShadowData(data, LandType::Clear13);
+        if (ImageDataClassSafe::IsValidImage(pData))
+        {
+            pData->GetTexture();
         }
     }
 
@@ -1371,21 +1363,17 @@ void Renderer::Aircraft::Reload(short index)
     IniIndex = index;   
     auto& data = CMapDataExt::GetAircraftDataFsFromMap(index);
     pObjectData = &data;
-    pType = GetOrCreateAircraft(data.TypeID);
+    auto* type = GetOrCreateAircraft(data.TypeID);
+    pType = type;
     HouseColor = CMapDataExt::GetHouseRemapColor(data.House);
 
-    if (CLoadingExt::ObjectsNeedReloaded && ExtConfigs::DirectXRendering)
+    if (CLoadingExt::ObjectsNeedReloaded && ExtConfigs::DirectXRendering && type->FacingCount > 0)
     {
-        auto pType = GetType();
-
-        for (int i = 0; i < pType->FacingCount; ++i)
+        auto pData = type->GetImageData(data);
+        if (ImageDataClassSafe::IsValidImage(pData))
         {
-            auto pData = pType->GetImageData(data);
-            if (ImageDataClassSafe::IsValidImage(pData))
-            {  
-                auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
-                pData->GetColoredTexture(newPal, HouseColor);
-            }
+            auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
+            pData->GetColoredTexture(newPal, HouseColor);
         }
     }
 

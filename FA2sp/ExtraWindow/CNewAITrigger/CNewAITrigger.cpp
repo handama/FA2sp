@@ -278,11 +278,11 @@ void CNewAITrigger::Update(HWND& hWnd)
     ExtConfigs::SortByLabelName = tmp;
 
     vcbTeam[0].Clear();
-    vcbTeam[0].AddString("<none>");
-    for (auto& [id, name] : labels)
-    {
-		vcbTeam[0].AddString(name, ExtraWindow::GetTriggerColor(id));		
-    }
+    vcbTeam[0].AddBatch(labels.size() + 1, [&] {
+        vcbTeam[0].AddString("<none>");
+        for (const auto& [id, name] : labels)
+            vcbTeam[0].AddString(name, ExtraWindow::GetTriggerColor(id));
+    });
 
     vcbTeam[1].CopyFrom(vcbTeam[0]);
 
@@ -725,11 +725,11 @@ void CNewAITrigger::RebuildTeamList()
     ExtConfigs::SortByLabelName = tmp;
 
     vcbTeam[0].Clear();
-    vcbTeam[0].AddString("<none>");
-    for (auto& [id, name] : labels)
-    {
-        vcbTeam[0].AddString(name, ExtraWindow::GetTriggerColor(id));		
-    }
+    vcbTeam[0].AddBatch(labels.size() + 1, [&] {
+        vcbTeam[0].AddString("<none>");
+        for (const auto& [id, name] : labels)
+            vcbTeam[0].AddString(name, ExtraWindow::GetTriggerColor(id));
+    });
 
     vcbTeam[1].CopyFrom(vcbTeam[0]);
 
@@ -1003,10 +1003,10 @@ void CNewAITrigger::SortAITriggers(FString id)
     ExtraWindow::SortLabels(labels, false);
     ExtConfigs::SortByLabelName = tmp;
 
-    for (auto& [id, name] : labels)
-    {
-		vcbSelectedAITrigger.AddString(name, ExtraWindow::GetTriggerColor(id));		
-    }
+    vcbSelectedAITrigger.AddBatch(labels.size(), [&] {
+        for (const auto& [labelId, name] : labels)
+            vcbSelectedAITrigger.AddString(name, ExtraWindow::GetTriggerColor(labelId));
+    });
 
     if (id != "") {
         SelectedAITriggerIndex = SendMessage(hSelectedAITrigger, CB_FINDSTRINGEXACT, 0, (LPARAM)ExtraWindow::GetAITriggerDisplayName(id));

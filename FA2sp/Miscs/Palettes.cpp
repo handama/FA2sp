@@ -1,5 +1,6 @@
 #include "Palettes.h"
 #include "Hooks.INI.h"
+#include "MapLighting.h"
 
 #include <CPalette.h>
 #include <Drawing.h>
@@ -142,8 +143,7 @@ Palette* PalettesManager::GetPalette(Palette* pPal, RemapColor color, bool remap
 
     if (LightingStruct::CurrentLighting != LightingStruct::NoLighting)
     {
-        p.AdjustLighting(LightingStruct::CurrentLighting, location);
-        p.TintColors();
+        p.TintColors(ColorMults::GetTerrainColorMult(location));
     }
     return p.GetPalette();
 
@@ -162,11 +162,7 @@ Palette* PalettesManager::GetTileSetBrowserViewPalette(Palette* pPal, RemapColor
             std::make_pair(std::make_pair(color, LightingStruct::CurrentLighting), LightingPalette(*pal))
         ).first->second;
         p.ResetColors();
-        p.AmbientMult = 0.7f;
-        p.RedMult = 1.0f;
-        p.GreenMult = 1.0f;
-        p.BlueMult = 1.0f;
-        p.TintColors();
+        p.TintColors({0.7f, 0.7f, 0.7f});
         return p.GetPalette();
     }
 
@@ -181,21 +177,11 @@ Palette* PalettesManager::GetObjectPalette(Palette* pPal, RemapColor color, bool
     else
         p.ResetColors();
 
-    bool tintRGB = true;
-    // normal lighting won't tint unit RGB
-    if (remap && !ExtConfigs::LightingPreview_MultUnitColor && CFinalSunDlgExt::CurrentLighting == 31001 && extraLightType != 4)
-        tintRGB = false;
-    else if (!ExtConfigs::LightingPreview_MultUnitColor && CFinalSunDlgExt::CurrentLighting == 31001 && extraLightType == 5)
-        tintRGB = false;
-    else if (extraLightType == 6)
-        tintRGB = false;
-
     if (LightingStruct::CurrentLighting != LightingStruct::NoLighting)
     {
         if (!isopal)
         {
-            p.AdjustLighting(LightingStruct::CurrentLighting, location, tintRGB, extraLightType);
-            p.TintColors();
+            p.TintColors(ColorMults::GetObjectColorMult(remap, location, false, extraLightType));
         }
         else // isopal already tinted, so only apply level color
         {
@@ -260,8 +246,7 @@ Palette* PalettesManager::GetOverlayPalette(Palette* pPal, Cell3DLocation locati
                 locat.Height += 4;
                 locat.Height = std::min(locat.Height,  static_cast<short>(14));
             }
-			p.AdjustLighting(LightingStruct::CurrentLighting, locat);
-            p.TintColors();
+			p.TintColors(ColorMults::GetTerrainColorMult(locat));
         }   
     }
 
@@ -308,54 +293,6 @@ LightingPalette::LightingPalette(Palette& originPal)
     this->ResetColors();
 }
 
-void LightingPalette::AdjustLighting(LightingStruct& lighting, Cell3DLocation location, bool tint, int extraLightType)
-{
-    const auto lamp = LightingSourceTint::ApplyLamp(location.X, location.Y);
-    if (extraLightType != 6)
-    {
-        this->AmbientMult = lighting.Ambient + lamp.AmbientTint - lighting.Ground + lighting.Level * location.Height;
-    }
-    else
-    {
-        this->AmbientMult = lighting.Ambient - lighting.Ground + lighting.Level * location.Height;
-    }
-    if (extraLightType == 0)
-    {
-        this->AmbientMult += CMapDataExt::ExtraUnitLight;
-    }
-    else if (extraLightType == 1)
-    {
-        this->AmbientMult += CMapDataExt::ExtraInfantryLight;
-    }
-    else if (extraLightType == 2)
-    {
-        this->AmbientMult += CMapDataExt::ExtraAircraftLight;
-    }
-
-    if (tint)
-    {
-        if (extraLightType >= 0 && extraLightType != 4)
-        {
-            // lamp won't tint unit RGB
-            this->RedMult = lighting.Red;
-            this->GreenMult = lighting.Green;
-            this->BlueMult = lighting.Blue;
-        }
-        else
-        {
-            this->RedMult = lighting.Red + lamp.RedTint;
-            this->GreenMult = lighting.Green + lamp.GreenTint;
-            this->BlueMult = lighting.Blue + lamp.BlueTint;
-        }
-    }
-    else
-    {
-        this->RedMult = 1.0f;
-        this->GreenMult = 1.0f;
-        this->BlueMult = 1.0f;
-    }
-}
-
 void LightingPalette::ResetColors()
 {
     this->Colors = *this->OriginPalette;
@@ -370,15 +307,12 @@ void LightingPalette::RemapColors(RemapColor color)
     std::copy(shades.begin(), shades.end(), &this->Colors[16]);
 }
 
-void LightingPalette::TintColors(bool isObject)
+void LightingPalette::TintColors(ColorMults mults, bool isObject)
 {
     this->Colors = *PaletteCache::GetOrCreate(
         this->OriginPalette,
         &this->Colors,
-        this->RedMult,
-        this->GreenMult,
-        this->BlueMult,
-        this->AmbientMult,
+        mults,
         isObject,
         this->RemapKey
     );
@@ -389,11 +323,53 @@ Palette* LightingPalette::GetPalette()
     return &this->Colors;
 }
 
-LightingSourceTint LightingSourceTint::ApplyLamp(int X, int Y)
+namespace
 {
-    if (CMapDataExt::Instance->IsCoordInMap(X, Y))
-        return CMapDataExt::CellDataExts[CMapData::Instance->GetCoordIndex(X, Y)].Lighting;
-    return { 0.0f, 0.0f, 0.0f, 0.0f };
+    MapLighting::Lamp ReadLampType(const FString& id, bool gameLighting)
+    {
+        const auto rules = CINI::Rules->GetSection(id);
+        const auto map = CINIExt::CurrentDocument->GetSection(id);
+        const auto read = [](INISection* section, const char* key) -> const char* {
+            if (section)
+                if (const auto value = section->TryGetString(key))
+                    return value->GetString();
+            return nullptr;
+        };
+        return MapLighting::ReadLamp(
+            [&](const char* key) { return read(rules, key); },
+            [&](const char* key) { return read(map, key); },
+            map != nullptr, gameLighting);
+    }
+
+    ColorMults EvaluateCellLighting(Cell3DLocation location, bool tintRgb, int objectType = -1)
+    {
+        const auto& lighting = LightingStruct::CurrentLighting;
+        const auto lamp = LightingSourceTint::ApplyLamp(location.X, location.Y);
+        float extraLight = 0.0f;
+        switch (objectType)
+        {
+        case 0: extraLight = CMapDataExt::ExtraUnitLight; break;
+        case 1: extraLight = CMapDataExt::ExtraInfantryLight; break;
+        case 2: extraLight = CMapDataExt::ExtraAircraftLight; break;
+        }
+
+        const auto result = MapLighting::EvaluateCell(lighting.Ambient, lighting.Ground, lighting.Level,
+            location.Height, {lighting.Red, lighting.Green, lighting.Blue},
+            {lamp.RedTint, lamp.GreenTint, lamp.BlueTint, lamp.AmbientTint},
+            tintRgb, objectType, extraLight, CFinalSunDlgExt::CurrentLighting == 31001);
+        return {result.red, result.green, result.blue};
+    }
+}
+
+LightingSourceTint LightingSourceTint::ApplyLamp(int x, int y)
+{
+    if (CMapDataExt::Instance->IsCoordInMap(x, y))
+    {
+        const auto index = CMapData::Instance->GetCoordIndex(x, y);
+        if (static_cast<size_t>(index) < CMapDataExt::CellDataExts.size())
+            return CMapDataExt::CellDataExts[index].Lighting;
+    }
+    return {};
 }
 
 void LightingSourceTint::CalculateMapLamps()
@@ -401,111 +377,66 @@ void LightingSourceTint::CalculateMapLamps()
     if (LightingStruct::CurrentLighting == LightingStruct::NoLighting)
         return;
 
-    CMapDataExt::LightingSources.clear();
     CMapDataExt::LightingBuildingTypes.clear();
-    const float TOLERANCE = 0.001f;
-    if (auto pSection = CINIExt::CurrentDocument->GetSection("Structures"))
+    FHashMap<MapLighting::Lamp> lampTypes;
+    std::vector<MapLighting::LampSource> sources;
+    const bool gameLighting = CFinalSunDlgExt::CurrentLighting == 31001;
+    for (const auto& building : CMapDataExt::BuildingRenderDatasFix)
     {
-        for (const auto& [key,value] : pSection->GetEntities())
-        {
-            const auto atoms = STDHelpers::SplitString(value, 9);
-            // powered on
-            if (atoms[9] != "0")
-            {
-                const auto& ID = atoms[1];
-                LightingSource ls{};
-                ls.LightIntensity = Variables::RulesMap.GetSingle(ID, "LightIntensity", 0.0f);
-                if (abs(ls.LightIntensity) > TOLERANCE)
-                {
-                    ls.LightVisibility = Variables::RulesMap.GetInteger(ID, "LightVisibility", 5000);
-                    ls.LightRedTint = Variables::RulesMap.GetSingle(ID, "LightRedTint", 1.0f);
-                    ls.LightGreenTint = Variables::RulesMap.GetSingle(ID, "LightGreenTint", 1.0f);
-                    ls.LightBlueTint = Variables::RulesMap.GetSingle(ID, "LightBlueTint", 1.0f);
-                    const int Index = CMapDataExt::GetBuildingTypeIndex(ID);
-                    const int Y = atoi(atoms[3]);
-                    const int X = atoi(atoms[4]);
-                    const auto& DataExt = CMapDataExt::BuildingDataExts[Index];
+        const auto& id = building.ID;
+        // An edit can turn any placed building into a lamp, even when it is currently off.
+        CMapDataExt::LightingBuildingTypes.insert(id);
+        if (!building.poweredOn)
+            continue;
 
-                    ls.CenterX = X + DataExt.RealHeight / 2.0f - 0.5f;
-                    ls.CenterY = Y + DataExt.RealWidth / 2.0f - 0.5f;
-                    LightingSourcePosition lsp;
-                    lsp.X = X;
-                    lsp.Y = Y;
-                    lsp.BuildingType = ID;
-                    CMapDataExt::LightingSources.push_back(std::make_pair(lsp, ls));
-                    CMapDataExt::LightingBuildingTypes.insert(ID);
-                }
-            }
-        }
+        auto [type, inserted] = lampTypes.try_emplace(id);
+        if (inserted)
+            type->second = ReadLampType(id, gameLighting);
+        if (!type->second.Emits())
+            continue;
+
+        const int index = CMapDataExt::GetBuildingTypeIndex(id);
+        if (index < 0)
+            continue;
+
+        const auto& foundation = CMapDataExt::BuildingDataExts[index];
+        sources.push_back(MapLighting::PlaceLamp(type->second, building.X, building.Y,
+            foundation.RealWidth, foundation.RealHeight));
     }
-    for (int x = 0; x < CMapData::Instance->MapWidthPlusHeight; ++x)
-    {
-        for (int y = 0; y < CMapData::Instance->MapWidthPlusHeight; ++y)
-        {
-            if (!CMapData::Instance->IsCoordInMap(x, y)) continue;
-            auto& ret = CMapDataExt::CellDataExts[CMapData::Instance->GetCoordIndex(x, y)].Lighting;
-            ret.RedTint = 0.0f;
-            ret.GreenTint = 0.0f;
-            ret.BlueTint = 0.0f;
-            ret.AmbientTint = 0.0f;
-            for (const auto& [idx, ls] : CMapDataExt::LightingSources)
-            {
-                float sqX = (x - ls.CenterX) * (x - ls.CenterX);
-                float sqY = (y - ls.CenterY) * (y - ls.CenterY);
-                float distanceSquare = sqX + sqY;
 
-                if ((0 < ls.LightVisibility) && (distanceSquare * 65536 < ls.LightVisibility * ls.LightVisibility))
-                {
-                    float distUnits = 256.0f * sqrtf(distanceSquare);
-                    float lsEffect = (ls.LightVisibility > distUnits)
-                        ? (ls.LightVisibility - distUnits) / ls.LightVisibility
-                        : 0.0f;
-                    switch (CFinalSunDlgExt::CurrentLighting)
-                    {
-                        // color doesn't apply in superweapons
-                    case 31002:
-                    case 31003:
-                    {
-                        float maxTint = 0.0f;
-                        if (ls.LightRedTint > maxTint) maxTint = ls.LightRedTint;
-                        if (ls.LightBlueTint > maxTint) maxTint = ls.LightBlueTint;
-                        if (ls.LightGreenTint > maxTint) maxTint = ls.LightGreenTint;
-                        ret.AmbientTint += lsEffect * (maxTint * 0.5 + ls.LightIntensity);
-                        break;
-                    }
-                    default:
-                        ret.AmbientTint += lsEffect * ls.LightIntensity;
-                        ret.RedTint += lsEffect * ls.LightRedTint;
-                        ret.BlueTint += lsEffect * ls.LightBlueTint;
-                        ret.GreenTint += lsEffect * ls.LightGreenTint;
-                        break;
-                    }
-                }
-            }
+    const auto map = &CMapData::Instance();
+    for (int y = 0; y < map->MapWidthPlusHeight; ++y)
+    {
+        for (int x = 0; x < map->MapWidthPlusHeight; ++x)
+        {
+            if (!map->IsCoordInMap(x, y))
+                continue;
+
+            MapLighting::LampTint sum;
+            for (const auto& source : sources)
+                MapLighting::AccumulateLamp(sum, source, x, y, gameLighting);
+
+            auto& cell = CMapDataExt::CellDataExts[map->GetCoordIndex(x, y)];
+            cell.Lighting = {sum.red, sum.green, sum.blue, sum.ambient};
         }
     }
 }
 
-bool LightingSourceTint::IsLamp(ppmfc::CString ID)
+bool LightingSourceTint::IsLamp(ppmfc::CString id)
 {
-    const float TOLERANCE = 0.001f;
-    return abs(Variables::RulesMap.GetSingle(ID, "LightIntensity", 0.0f)) > TOLERANCE;
+    return ReadLampType(id, CFinalSunDlgExt::CurrentLighting == 31001).Emits();
 }
 
 Palette* PaletteCache::GetOrCreate(
     Palette* origin, Palette* remapped,
-    float rMult, float gMult, float bMult, float ambient,
+    ColorMults mults,
     bool isObject, unsigned int remapKey)
 {
-    float rf = std::clamp(rMult * ambient, 0.0f, 2.0f);
-    float gf = std::clamp(gMult * ambient, 0.0f, 2.0f);
-    float bf = std::clamp(bMult * ambient, 0.0f, 2.0f);
-
     LightingKey key{
         origin,
-        static_cast<uint16_t>(rf * 256.0f),
-        static_cast<uint16_t>(gf * 256.0f),
-        static_cast<uint16_t>(bf * 256.0f),
+        static_cast<uint16_t>(std::clamp(mults.RedTint, 0.0f, 2.0f) * 256.0f),
+        static_cast<uint16_t>(std::clamp(mults.GreenTint, 0.0f, 2.0f) * 256.0f),
+        static_cast<uint16_t>(std::clamp(mults.BlueTint, 0.0f, 2.0f) * 256.0f),
         static_cast<uint8_t>(isObject),
         remapKey
     };
@@ -633,139 +564,37 @@ const std::array<BGRStruct, 16>& PaletteCache::GetRemapableColorArray(RemapColor
 
 ColorMults ColorMults::GetTerrainColorMult(Cell3DLocation location)
 {
-    auto& lighting = LightingStruct::CurrentLighting;
     if (LightingStruct::CurrentLighting == LightingStruct::NoLighting)
-        return { 1.0f,1.0f,1.0f };
+        return {1.0f, 1.0f, 1.0f};
 
-    ColorMults ret{ 1.0f,1.0f,1.0f };
-    float AmbientMult = 1.0f;
-    const auto lamp = LightingSourceTint::ApplyLamp(location.X, location.Y);
-
-    AmbientMult = lighting.Ambient + lamp.AmbientTint - lighting.Ground + lighting.Level * location.Height;
-    ret.RedTint = lighting.Red + lamp.RedTint;
-    ret.GreenTint = lighting.Green + lamp.GreenTint;
-    ret.BlueTint = lighting.Blue + lamp.BlueTint;
-
-    ret.RedTint = std::clamp(ret.RedTint * AmbientMult, 0.0f, 2.0f);
-    ret.GreenTint = std::clamp(ret.GreenTint * AmbientMult, 0.0f, 2.0f);
-    ret.BlueTint = std::clamp(ret.BlueTint * AmbientMult, 0.0f, 2.0f);
-
-    return ret;
+    return EvaluateCellLighting(location, true);
 }
 
 ColorMults ColorMults::GetObjectColorMult(bool remap, Cell3DLocation location, bool isopal, int extraLightType)
 {
-    if (extraLightType == -100)
-        return { 1.0f,1.0f,1.0f };
+    if (extraLightType == -100 || LightingStruct::CurrentLighting == LightingStruct::NoLighting)
+        return {1.0f, 1.0f, 1.0f};
 
-    auto& lighting = LightingStruct::CurrentLighting;
-    if (LightingStruct::CurrentLighting == LightingStruct::NoLighting)
-        return { 1.0f,1.0f,1.0f };
-
-    bool tintRGB = true;
-    // normal lighting won't tint unit RGB
-    if (remap && !ExtConfigs::LightingPreview_MultUnitColor && CFinalSunDlgExt::CurrentLighting == 31001 && extraLightType != 4)
-        tintRGB = false;
-    else if (!ExtConfigs::LightingPreview_MultUnitColor && CFinalSunDlgExt::CurrentLighting == 31001 && extraLightType == 5)
-        tintRGB = false;
-    else if (extraLightType == 6)
-        tintRGB = false;
-
-    ColorMults ret{ 1.0f,1.0f,1.0f };
-    float AmbientMult = 1.0f;
-    if (!isopal)
+    if (isopal)
     {
-        const auto lamp = LightingSourceTint::ApplyLamp(location.X, location.Y);
-        if (extraLightType != 6)
-        {
-            AmbientMult = lighting.Ambient + lamp.AmbientTint - lighting.Ground + lighting.Level * location.Height;
-        }
-        else
-        {
-            AmbientMult = lighting.Ambient - lighting.Ground + lighting.Level * location.Height;
-        }
-        if (extraLightType == 0)
-        {
-            AmbientMult += CMapDataExt::ExtraUnitLight;
-        }
-        else if (extraLightType == 1)
-        {
-            AmbientMult += CMapDataExt::ExtraInfantryLight;
-        }
-        else if (extraLightType == 2)
-        {
-            AmbientMult += CMapDataExt::ExtraAircraftLight;
-        }
-
-        if (tintRGB)
-        {
-            if (extraLightType >= 0 && extraLightType != 4)
-            {
-                // lamp won't tint unit RGB
-                ret.RedTint = lighting.Red;
-                ret.GreenTint = lighting.Green;
-                ret.BlueTint = lighting.Blue;
-            }
-            else
-            {
-                ret.RedTint = lighting.Red + lamp.RedTint;
-                ret.GreenTint = lighting.Green + lamp.GreenTint;
-                ret.BlueTint = lighting.Blue + lamp.BlueTint;
-            }
-        }
-        else
-        {
-            ret.RedTint = 1.0f;
-            ret.GreenTint = 1.0f;
-            ret.BlueTint = 1.0f;
-        }
-    }
-    else // isopal already tinted, so only apply level color
-    {
-        for (int i = 0; i < 256; ++i)
-        {
-            float ambLevel = lighting.Ambient - lighting.Ground + lighting.Level * location.Height;
-            ambLevel = std::clamp(ambLevel, 0.0f, 2.0f);
-            float amb = lighting.Ambient - lighting.Ground;
-            amb = std::clamp(amb, 0.0f, 2.0f);
-            ret.RedTint = std::min(amb * ambLevel, 1.0f);
-            ret.GreenTint = std::min(amb * ambLevel, 1.0f);
-            ret.BlueTint = std::min(amb * ambLevel, 1.0f);
-        }
+        const auto& lighting = LightingStruct::CurrentLighting;
+        const float base = std::clamp(lighting.Ambient - lighting.Ground, 0.0f, 2.0f);
+        const float level = std::clamp(lighting.Ambient - lighting.Ground + lighting.Level * location.Height, 0.0f, 2.0f);
+        const float multiplier = (std::min)(base * level, 1.0f);
+        return {multiplier, multiplier, multiplier};
     }
 
-    ret.RedTint = std::clamp(ret.RedTint * AmbientMult, 0.0f, 2.0f);
-    ret.GreenTint = std::clamp(ret.GreenTint * AmbientMult, 0.0f, 2.0f);
-    ret.BlueTint = std::clamp(ret.BlueTint * AmbientMult, 0.0f, 2.0f);
-
-    return ret;
+    const bool tintRgb = MapLighting::TintObject(remap, extraLightType,
+        CFinalSunDlgExt::CurrentLighting == 31001, ExtConfigs::LightingPreview_MultUnitColor);
+    return EvaluateCellLighting(location, tintRgb, extraLightType);
 }
 
 ColorMults ColorMults::GetOverlayColorMult(Cell3DLocation location, Renderer::OverlayType* pType)
 {
-    auto& lighting = LightingStruct::CurrentLighting;
-    if (LightingStruct::CurrentLighting == LightingStruct::NoLighting || CMapDataExt::IsOre(pType->OverlayIndex))
-        return { 1.0f,1.0f,1.0f };
+    if (CMapDataExt::IsOre(pType->OverlayIndex))
+        return {1.0f, 1.0f, 1.0f};
 
-    ColorMults ret{ 1.0f,1.0f,1.0f };
-    float AmbientMult = 1.0f;
-    const auto lamp = LightingSourceTint::ApplyLamp(location.X, location.Y);
-
-	auto height = location.Height;
     if (pType->IsHighBridge())
-    {
-        height += 4;
-        height = std::min(height, static_cast<short>(14));
-    }
-
-	AmbientMult = lighting.Ambient + lamp.AmbientTint - lighting.Ground + lighting.Level * height;
-    ret.RedTint = lighting.Red + lamp.RedTint;
-    ret.GreenTint = lighting.Green + lamp.GreenTint;
-    ret.BlueTint = lighting.Blue + lamp.BlueTint;
-
-    ret.RedTint = std::clamp(ret.RedTint * AmbientMult, 0.0f, 2.0f);
-    ret.GreenTint = std::clamp(ret.GreenTint * AmbientMult, 0.0f, 2.0f);
-    ret.BlueTint = std::clamp(ret.BlueTint * AmbientMult, 0.0f, 2.0f);
-
-    return ret;
+        location.Height = (std::min)(location.Height + 4, 14);
+    return GetTerrainColorMult(location);
 }

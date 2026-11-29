@@ -1,5 +1,6 @@
 #include "Common.h"
 #include "CNewTrigger/CNewTrigger.h"
+#include "../Helpers/Helper.h"
 #include "../Helpers/STDHelpers.h"
 #include "../Helpers/WinVer.h"
 #include "CNewScript/CNewScript.h"
@@ -1230,6 +1231,7 @@ void ExtraWindow::SortTeams(VirtualComboBoxEx& vcb, FString section, int& select
         vcb.Clear();
     std::vector<std::pair<FString, FString>> labels;
     if (auto pSection = map.GetSection(section)) {
+        labels.reserve(pSection->GetEntities().size());
         for (auto& pair : pSection->GetEntities()) {
             labels.push_back(std::make_pair(pair.second, ExtraWindow::GetTeamDisplayName(pair.second)));
         }
@@ -1248,10 +1250,10 @@ void ExtraWindow::SortTeams(VirtualComboBoxEx& vcb, FString section, int& select
 
     ExtConfigs::SortByLabelName = tmp;
 
-    for (auto& [id, name] : labels)
-    {
-		vcb.AddString(name, ExtraWindow::GetTriggerColor(id));		
-    }
+    vcb.AddBatch(labels.size(), [&] {
+        for (const auto& [labelId, name] : labels)
+            vcb.AddString(name, ExtraWindow::GetTriggerColor(labelId));
+    });
     if (id != "") {
         selectedIndex = vcb.FindStringExact(ExtraWindow::GetTeamDisplayName(id));
         vcb.SetCurSel(selectedIndex);
@@ -2824,7 +2826,7 @@ void VirtualComboBoxEx::AddString(const char* str, COLORREF textColor, COLORREF 
     items.push_back(std::move(e));
     filtered.push_back((int)items.size() - 1);
 
-    if (m_dropWidthMode == VirtualComboBoxEx::DropWidthMode::DropWidth_AutoMax)
+    if (!m_deferringDropWidth && m_dropWidthMode == DropWidth_AutoMax)
     {
         int thisWidth = CalcItemWidth(items.size() - 1);
         if (m_cachedMaxWidth < thisWidth)
@@ -2867,7 +2869,7 @@ void VirtualComboBoxEx::AddSubtextString(const char* text, const std::vector<Sub
     items.push_back(std::move(e));
     filtered.push_back((int)items.size() - 1);
 
-    if (m_dropWidthMode == VirtualComboBoxEx::DropWidthMode::DropWidth_AutoMax)
+    if (!m_deferringDropWidth && m_dropWidthMode == DropWidth_AutoMax)
     {
         int thisWidth = CalcItemWidth(items.size() - 1);
         if (m_cachedMaxWidth < thisWidth)
@@ -2927,6 +2929,25 @@ void VirtualComboBoxEx::AddStrings(const std::vector<FString>& ret, const char* 
 
     if(oriText)
         SendMessage(hCombo, CB_SETCURSEL, index, NULL);
+}
+
+void VirtualComboBoxEx::AddBatch(size_t count, const std::function<void()>& addItems)
+{
+    if (count == 0)
+        return;
+
+    items.reserve(items.size() + count);
+    filtered.reserve(filtered.size() + count);
+    {
+        TempValueHolder<bool> deferWidth(m_deferringDropWidth, true);
+        addItems();
+    }
+
+    if (!m_deferringDropWidth && m_dropWidthMode == DropWidth_AutoMax)
+    {
+        m_cachedMaxWidth = 0;
+        UpdateDropWidth();
+    }
 }
 
 int VirtualComboBoxEx::InsertString(int index, const char* str, COLORREF textColor, COLORREF backgroundColor, bool leftSideBackground)

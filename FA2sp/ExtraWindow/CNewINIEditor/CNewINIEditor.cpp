@@ -701,6 +701,8 @@ void CNewINIEditor::OnClickNewSection()
     }
 
     map.AddSection(section);
+    if (CMapDataExt::LightingBuildingTypes.contains(section))
+        UpdateGameObject(section);
     Update(m_hwnd);
 
     int idx = FindLBTextCaseSensitive(hSectionList, section);
@@ -1063,6 +1065,12 @@ int CNewINIEditor::FindLBTextCaseSensitive(HWND hwndCtl, const char* searchStrin
 
 void CNewINIEditor::UpdateGameObject(const char* lpSectionName)
 {
+    if (_stricmp(lpSectionName, "AudioVisual") == 0)
+    {
+        CMapDataExt::UpdateExtraLighting();
+        CFinalSunDlg::Instance->MyViewFrame.pIsoView->RedrawWindow(nullptr, nullptr, RDW_INVALIDATE);
+        return;
+    }
     if (CFinalSunDlgExt::CurrentLighting != 31000 && CMapDataExt::LightingBuildingTypes.contains(lpSectionName))
     {
         LightingSourceTint::CalculateMapLamps();

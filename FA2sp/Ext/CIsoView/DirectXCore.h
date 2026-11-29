@@ -404,11 +404,9 @@ private:
     ID3D11ShaderResourceView *m_pTrackedSRV = nullptr;
 
     // Instance batching support
-    int m_instanceVBCapacity = 0;
-    float m_vwCached = 0.0f;
-    float m_vhCached = 0.0f;
+    UINT m_instanceVBCapacity = 0;
     void SetDSStateTracked(ID3D11DepthStencilState *pDS, UINT stencilRef);
-    void FlushInstanceBatch(const std::vector<const DrawCommand *> &batch);
+    void DrawInstanceBatches(const std::vector<const DrawCommand *> &commands, float vw, float vh);
 
     // ====================================================================
     // OpenGL 3.3 backend members
@@ -439,7 +437,8 @@ private:
     GLuint m_glVBOFullscreen = 0;
     GLuint m_glVBOInstance = 0; // Per-instance data
     GLuint m_glVBOLine = 0;
-    int m_glInstanceVBCapacity = 0;
+    size_t m_glInstanceVBCapacity = 0;
+    std::vector<InstanceData> m_glInstanceData;
     int m_glLineVBCapacity = 0;
 
     // --- GL Framebuffers ---
@@ -498,7 +497,7 @@ private:
     void GL_RenderScreenSpaceContent();
     void GL_DarkenOffscreen(float brightness);
     void GL_FlushLineBatch(bool bScreenSpace, GLuint overrideProgram = 0, bool bOverlay = false);
-    void GL_FlushInstanceBatch(const std::vector<const DrawCommand *> &batch);
+    void GL_DrawInstanceBatches(const std::vector<const DrawCommand *> &commands, float vw, float vh);
 
     // GL state-tracking helpers (avoid redundant GL calls)
     void GL_BindTexture0(GLuint tex);

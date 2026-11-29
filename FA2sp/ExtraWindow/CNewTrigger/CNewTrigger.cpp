@@ -2782,8 +2782,8 @@ void CNewTrigger::OnSelchangeTrigger(bool edited, int eventListCur, int actionLi
         AutoChangeName = true;
         SendMessage(hName, WM_SETTEXT, 0, (LPARAM)"");
         AutoChangeName = false;
-        while (SendMessage(hEventList, LB_DELETESTRING, 0, NULL) != CB_ERR);
-        while (SendMessage(hActionList, LB_DELETESTRING, 0, NULL) != CB_ERR);
+        SendMessage(hEventList, LB_RESETCONTENT, 0, 0);
+        SendMessage(hActionList, LB_RESETCONTENT, 0, 0);
         OnSelchangeActionListbox();
         OnSelchangeEventListbox();
 
@@ -2852,8 +2852,8 @@ void CNewTrigger::OnSelchangeTrigger(bool edited, int eventListCur, int actionLi
     SendMessage(hHard, BM_SETCHECK, CurrentTrigger->HardEnabled, 0);
     SendMessage(hMedium, BM_SETCHECK, CurrentTrigger->MediumEnabled, 0);
     
-    while (SendMessage(hEventList, LB_DELETESTRING, 0, NULL) != CB_ERR);
-    while (SendMessage(hActionList, LB_DELETESTRING, 0, NULL) != CB_ERR);
+    SendMessage(hEventList, LB_RESETCONTENT, 0, 0);
+    SendMessage(hActionList, LB_RESETCONTENT, 0, 0);
     for (int i = 0; i < CurrentTrigger->EventCount; i++)
     {
         SendMessage(hEventList, LB_INSERTSTRING, i, (LPARAM)(LPCSTR)ExtraWindow::GetEventDisplayName(CurrentTrigger->Events[i].EventNum, i, !CompactMode));
@@ -3155,7 +3155,7 @@ void CNewTrigger::OnClickNewEvent(HWND& hWnd)
         CurrentTrigger->Events.push_back(newEvent);
         CurrentTrigger->Save();
 
-        while (SendMessage(hEventList, LB_DELETESTRING, 0, NULL) != CB_ERR);
+        SendMessage(hEventList, LB_RESETCONTENT, 0, 0);
         for (int i = 0; i < CurrentTrigger->EventCount; i++)
         {
             SendMessage(hEventList, LB_INSERTSTRING, i, (LPARAM)(LPCSTR)ExtraWindow::GetEventDisplayName(CurrentTrigger->Events[i].EventNum, i, !CompactMode));
@@ -3209,7 +3209,7 @@ void CNewTrigger::OnClickCloEvent(HWND& hWnd)
         }
         CurrentTrigger->Save();
 
-        while (SendMessage(hEventList, LB_DELETESTRING, 0, NULL) != CB_ERR);
+        SendMessage(hEventList, LB_RESETCONTENT, 0, 0);
         for (int i = 0; i < CurrentTrigger->EventCount; i++)
         {
             SendMessage(hEventList, LB_INSERTSTRING, i, (LPARAM)(LPCSTR)ExtraWindow::GetEventDisplayName(CurrentTrigger->Events[i].EventNum, i, !CompactMode));
@@ -3244,7 +3244,7 @@ void CNewTrigger::OnClickDelEvent(HWND& hWnd)
     }
     CurrentTrigger->Save();
 
-    while (SendMessage(hEventList, LB_DELETESTRING, 0, NULL) != CB_ERR);
+    SendMessage(hEventList, LB_RESETCONTENT, 0, 0);
     for (int i = 0; i < CurrentTrigger->EventCount; i++)
     {
         SendMessage(hEventList, LB_INSERTSTRING, i, (LPARAM)(LPCSTR)ExtraWindow::GetEventDisplayName(CurrentTrigger->Events[i].EventNum, i, !CompactMode));
@@ -3293,7 +3293,7 @@ void CNewTrigger::OnClickNewAction(HWND& hWnd)
         CurrentTrigger->Actions.push_back(newAction);
         CurrentTrigger->Save();
 
-        while (SendMessage(hActionList, LB_DELETESTRING, 0, NULL) != CB_ERR);
+        SendMessage(hActionList, LB_RESETCONTENT, 0, 0);
         for (int i = 0; i < CurrentTrigger->ActionCount; i++)
         {
             SendMessage(hActionList, LB_INSERTSTRING, i, (LPARAM)(LPCSTR)ExtraWindow::GetActionDisplayName(CurrentTrigger->Actions[i].ActionNum, i, !CompactMode));
@@ -3347,7 +3347,7 @@ void CNewTrigger::OnClickCloAction(HWND& hWnd)
 
         CurrentTrigger->Save();
 
-        while (SendMessage(hActionList, LB_DELETESTRING, 0, NULL) != CB_ERR);
+        SendMessage(hActionList, LB_RESETCONTENT, 0, 0);
         for (int i = 0; i < CurrentTrigger->ActionCount; i++)
         {
             SendMessage(hActionList, LB_INSERTSTRING, i, (LPARAM)(LPCSTR)ExtraWindow::GetActionDisplayName(CurrentTrigger->Actions[i].ActionNum, i, !CompactMode));
@@ -3382,7 +3382,7 @@ void CNewTrigger::OnClickDelAction(HWND& hWnd)
     }
     CurrentTrigger->Save();
 
-    while (SendMessage(hActionList, LB_DELETESTRING, 0, NULL) != CB_ERR);
+    SendMessage(hActionList, LB_RESETCONTENT, 0, 0);
     for (int i = 0; i < CurrentTrigger->ActionCount; i++)
     {
         SendMessage(hActionList, LB_INSERTSTRING, i, (LPARAM)(LPCSTR)ExtraWindow::GetActionDisplayName(CurrentTrigger->Actions[i].ActionNum, i, !CompactMode));
@@ -3955,7 +3955,7 @@ bool CNewTrigger::ResolveClipboardTargetList(WPARAM vk)
 
 void CNewTrigger::RebuildEventListBox()
 {
-    while (SendMessage(hEventList, LB_DELETESTRING, 0, NULL) != CB_ERR);
+    SendMessage(hEventList, LB_RESETCONTENT, 0, 0);
     for (int i = 0; i < CurrentTrigger->EventCount; i++)
     {
         SendMessage(hEventList, LB_INSERTSTRING, i,
@@ -3965,7 +3965,7 @@ void CNewTrigger::RebuildEventListBox()
 
 void CNewTrigger::RebuildActionListBox()
 {
-    while (SendMessage(hActionList, LB_DELETESTRING, 0, NULL) != CB_ERR);
+    SendMessage(hActionList, LB_RESETCONTENT, 0, 0);
     for (int i = 0; i < CurrentTrigger->ActionCount; i++)
     {
         SendMessage(hActionList, LB_INSERTSTRING, i,
@@ -4214,7 +4214,7 @@ void CNewTrigger::OnClickActionMove(HWND& hWnd, bool isUp)
     }
 
     CurrentTrigger->Save();
-    while (SendMessage(hActionList, LB_DELETESTRING, 0, NULL) != CB_ERR);
+    SendMessage(hActionList, LB_RESETCONTENT, 0, 0);
     for (int i = 0; i < CurrentTrigger->ActionCount; i++)
     {
         SendMessage(hActionList, LB_INSERTSTRING, i, (LPARAM)(LPCSTR)ExtraWindow::GetActionDisplayName(CurrentTrigger->Actions[i].ActionNum, i, !CompactMode));
@@ -4567,6 +4567,7 @@ void CNewTrigger::SortTriggers(FString id, bool onlySelf)
         TempValueHolder<bool> tmpLoop(AvoidInfiLoop, true);
 
         std::vector<std::pair<FString, Trigger*>> labels;
+        labels.reserve(CMapDataExt::Triggers.size());
         for (auto& triggerPair : CMapDataExt::Triggers) {
             auto& trigger = triggerPair.second;
             labels.push_back({ExtraWindow::GetTriggerDisplayName(trigger->ID), trigger.get()});
@@ -4580,10 +4581,10 @@ void CNewTrigger::SortTriggers(FString id, bool onlySelf)
         auto sort = [&labels](CNewTrigger* pThis, FString id) {
 
             pThis->vcbSelectedTrigger.Clear();
-            for (auto& [name, trigger] : labels)
-            {
-                pThis->vcbSelectedTrigger.AddSubtextString(name, GetTriggerEnableText(trigger), ExtraWindow::GetTriggerColor(trigger->ID));
-            }
+            pThis->vcbSelectedTrigger.AddBatch(labels.size(), [&] {
+                for (const auto& [name, trigger] : labels)
+                    pThis->vcbSelectedTrigger.AddSubtextString(name, GetTriggerEnableText(trigger), ExtraWindow::GetTriggerColor(trigger->ID));
+            });
             pThis->vcbAttachedTrigger.CopyFrom(pThis->vcbSelectedTrigger, &noneLabel);
             for (int j = 0; j < ACTION_PARAM_COUNT; j++)
             {

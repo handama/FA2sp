@@ -105,6 +105,9 @@
     <ClInclude Include="FA2sp\Ext\CLoading\Body.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="FA2sp\Miscs\MapLighting.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="FA2sp\Miscs\Palettes.h">
       <Filter>头文件</Filter>
     </ClInclude>

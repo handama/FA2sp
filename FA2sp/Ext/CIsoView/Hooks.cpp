@@ -1,5 +1,4 @@
 #include "Body.h"
-#include "../../../MapGenerator/MapGenerator/MapGenOre.h"
 #include "../../Miscs/Hooks.INI.h"
 #include "../../FA2sp.h"
 
@@ -1333,7 +1332,7 @@ DEFINE_HOOK(4C4480, CIsoView_SmoothTiberium, 5)
 	auto &ovrl = Map->CellDataExts[dwPos].NewOverlay;
 	auto &ovrld = Map->CellDatas[dwPos].OverlayData;
 
-	if (MapGenOre::OverlayKind(ovrl) == MapGenOre::Kind::None)
+	if (!CMapDataExt::IsOre(ovrl))
 		return 0x4C45E9;
 
 	Map->DeleteTiberium(std::min(ovrl, (word)0xFF), ovrld);
@@ -1357,12 +1356,13 @@ DEFINE_HOOK(4C4480, CIsoView_SmoothTiberium, 5)
 			int pos = Map->GetCoordIndex(xx, yy);
 			auto &ovrl = Map->CellDataExts[pos].NewOverlay;
 
-			count += MapGenOre::OverlayKind(ovrl) != MapGenOre::Kind::None;
+			count += CMapDataExt::IsOre(ovrl);
 		}
 	}
 	if (count > 0)
 	{
-		const auto data = static_cast<BYTE>(MapGenOre::SmoothData(count));
+		static constexpr BYTE overlayLevels[]{0, 0, 1, 3, 4, 6, 7, 8, 10, 11};
+		const BYTE data = overlayLevels[count];
 		Map->CellDatas[dwPos].OverlayData = data;
 		Map->NewOverlayData[y + x * CMapDataExt::X_PLUS_Y_LIMIT] = data;
 

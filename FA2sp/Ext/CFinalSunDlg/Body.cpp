@@ -982,7 +982,8 @@ BOOL CFinalSunDlgExt::OnCommandExt(WPARAM wParam, LPARAM lParam)
 				const auto&& buildings = Variables::RulesMap.GetSection("BuildingTypes");
 				for (auto& [_, ID] : buildings)
 				{
-					if (Variables::RulesMap.GetBool(ID, "InvisibleInGame"))
+					if (CINI::Rules->GetBool(ID, "InvisibleInGame")
+						|| CINIExt::CurrentDocument->GetBool(ID, "InvisibleInGame"))
 						CIsoViewExt::MapRendererIgnoreObjects.insert(ID);
 				}
 				const auto& overlays = Variables::RulesMap.ParseIndicies("OverlayTypes", true);

@@ -520,6 +520,7 @@
     <ClInclude Include="FA2sp\Miscs\VoxelDrawer.h" />
     <ClInclude Include="FA2sp\Miscs\Exception.h" />
     <ClInclude Include="FA2sp\Miscs\MultiSelection.h" />
+    <ClInclude Include="FA2sp\Miscs\MapLighting.h" />
     <ClInclude Include="FA2sp\Miscs\Palettes.h" />
     <ClInclude Include="FA2sp\Miscs\RemapColor.h" />
     <ClInclude Include="FA2sp\Miscs\AudioBagSound.h" />

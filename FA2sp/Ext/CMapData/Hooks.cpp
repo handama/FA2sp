@@ -1332,14 +1332,10 @@ DEFINE_HOOK(4A6FB0, CMapData_UpdateFieldBasenodeData, 6)
 	{
 		auto& mapData = CMapData::Instance;
 		// Only cells that actually carry base nodes have an entry in the cold table.
-		for (auto it = CMapDataExt::CellDataExtColds.begin(); it != CMapDataExt::CellDataExtColds.end(); )
+		CMapDataExt::ClearColdFields([](CellDataExtColdData& cold)
 		{
-			it->second.BaseNodes.clear();
-			if (it->second.IsEmpty())
-				it = CMapDataExt::CellDataExtColds.erase(it);
-			else
-				++it;
-		}
+			cold.BaseNodes.clear();
+		});
 		for (int i = 0; i < mapData->CellDataCount; i++)
 		{
 			mapData->CellDatas[i].BaseNode.BuildingID = -1;
@@ -1509,15 +1505,11 @@ DEFINE_HOOK(4CA1B4, CMapData_UpdateSmudge_Clear, 5)
 {
 	// Only cells that actually carry smudge data have an entry, so iterating the
 	// cold table is far cheaper than walking all four million cells.
-	for (auto it = CMapDataExt::CellDataExtColds.begin(); it != CMapDataExt::CellDataExtColds.end(); )
+	CMapDataExt::ClearColdFields([](CellDataExtColdData& cold)
 	{
-		it->second.Smudges.clear();
-		it->second.SmudgeParts.clear();
-		if (it->second.IsEmpty())
-			it = CMapDataExt::CellDataExtColds.erase(it);
-		else
-			++it;
-	}
+		cold.Smudges.clear();
+		cold.SmudgeParts.clear();
+	});
 	return 0;
 }
 
@@ -1604,14 +1596,10 @@ DEFINE_HOOK(4B1B1F, CMapData_AddTerrain, 8)
 
 DEFINE_HOOK(4A5A72, CMapData_UpdateTerrain_Clear, 5)
 {
-	for (auto it = CMapDataExt::CellDataExtColds.begin(); it != CMapDataExt::CellDataExtColds.end(); )
+	CMapDataExt::ClearColdFields([](CellDataExtColdData& cold)
 	{
-		it->second.Terrains.clear();
-		if (it->second.IsEmpty())
-			it = CMapDataExt::CellDataExtColds.erase(it);
-		else
-			++it;
-	}
+		cold.Terrains.clear();
+	});
 	return 0;
 }
 

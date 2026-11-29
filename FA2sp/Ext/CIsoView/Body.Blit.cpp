@@ -731,7 +731,6 @@ void CIsoViewExt::DirectXBuilding(int x, int y, ImageDataClassSafe* pd,
     }
     bool remap = !isTerrain && !isRubble;
     ColorMults colorMult{};
-    std::vector<ImageDataClassSafe::BuildingTextureSlice> slices;
     if (remap)
     {
         newPal = PalettesManager::GetColoredPalette(newPal, houseColor);
@@ -741,14 +740,14 @@ void CIsoViewExt::DirectXBuilding(int x, int y, ImageDataClassSafe* pd,
     {
         colorMult = ColorMults::GetObjectColorMult(remap, CIsoViewExt::CurrentDrawCellLocation, false, remap ? 3 : 4);  
     }
-    slices = pd->GetBuildingColoredTextures(newPal, houseColor);
+    const auto slices = pd->GetBuildingColoredTextures(newPal, houseColor);
 
     DrawParams params;
     params.SetPosition(x, y)
         .SetOpacity(alpha)
         .SetColorMul(colorMult);
 
-    for (auto& slice : slices) {
+    for (const auto& slice : slices) {
         DrawParams sliceParams = params;
         sliceParams.SetPosition(x, y + slice.deltaY);
 

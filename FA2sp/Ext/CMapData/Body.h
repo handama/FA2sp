@@ -282,31 +282,6 @@ struct BuildingRenderData
     bool poweredOn;
 };
 
-struct LightingSource
-{
-    float CenterX;
-    float CenterY;
-    int LightVisibility;
-    float LightIntensity;
-    float LightRedTint;
-    float LightGreenTint;
-    float LightBlueTint;
-};
-
-struct LightingSourcePosition
-{
-    int X;
-    int Y;
-    FString BuildingType;
-    bool operator==(const LightingSourcePosition& another) const
-    {
-        return
-            X == another.X &&
-            Y == another.Y &&
-            BuildingType == another.BuildingType;
-    }
-};
-
 struct BaseNodeDataExt
 {
     int BuildingID;
@@ -1054,12 +1029,13 @@ public:
     static CellDataExt CellDataExt_FindCell;
     static std::vector<CellDataExt> CellDataExts;
 
-    static std::unordered_map<int, CellDataExtColdData> CellDataExtColds;
     static CellDataExtColdData& GetCold(int index);
     static CellDataExtColdData* GetColdOrNull(int index);
     static void PruneColdIfEmpty(int index);
+    static void ClearColdFields(void (*clearFields)(CellDataExtColdData&));
     static void ClearColds();
     static CellDataExtColdData EmptyCold;
+    static const std::unordered_map<int, CellDataExtColdData>& GetColdEntries();
     //static MapCoord CurrentMapCoord;
     static MapCoord CurrentMapCoordPaste;
     static std::unordered_map<CTileBlockClass*, TileBlockExt> TileBlockDataExt;
@@ -1097,7 +1073,6 @@ public:
     static Palette Palette_ISO_NoTint;
     static Palette Palette_Shadow;
     static Palette Palette_AlphaImage;
-    static std::vector<std::pair<LightingSourcePosition, LightingSource>> LightingSources;
     static FHashSet LightingBuildingTypes;
     static int AutoShore_ShoreTileSet;
     static int AutoShore_GreenTileSet;
@@ -1122,6 +1097,7 @@ public:
     static FHashSet TerrainPaletteBuildings;
     static FHashSet DamagedAsRubbleBuildings;
     static std::unordered_set<int> RedrawExtraTileSets;
+    static std::unordered_set<int> TunnelTileSets;
     static std::unordered_set<int> NoHeightRedrawTileSets;
     static std::unordered_map<int, Palette*> TileSetPalettes;
     static int NewINIFormat;
@@ -1166,6 +1142,7 @@ public:
     static bool SkipUpdateMinimap;
     static bool IsImportingMap;
     static bool Init_OpenMinimap;
+    static void UpdateExtraLighting();
     static float ExtraUnitLight;
     static float ExtraInfantryLight;
     static float ExtraAircraftLight;
@@ -1176,4 +1153,9 @@ public:
     static std::vector<CUnitDataFS> UnitDatasExt;
     static std::vector<CAircraftDataFS> AircraftDatasExt;
     static std::vector<CBuildingDataFS> BuildingDatasExt;
+
+private:
+    using ColdCellMap = std::unordered_map<int, CellDataExtColdData>;
+    static ColdCellMap CellDataExtColds;
+    static ColdCellMap::iterator EraseCold(ColdCellMap::iterator entry);
 };

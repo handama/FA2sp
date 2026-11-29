@@ -2560,7 +2560,9 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 			targetFacings = 1;
 		AvailableFacings[ID] = targetFacings;
 		std::vector<int> framesToRead(targetFacings);
-		if (CINI::Art->KeyExists(ArtID, "StandingFrames"))
+		const bool hasStandingFrames = CINI::Art->KeyExists(ArtID, "StandingFrames");
+		const int walkFrames = bHasTurret || !hasStandingFrames ? CINI::Art->GetInteger(ArtID, "WalkFrames", 1) : 1;
+		if (hasStandingFrames)
 		{
 			int nStartStandFrame = CINI::Art->GetInteger(ArtID, "StartStandFrame", 0);
 			int nStandingFrames = CINI::Art->GetInteger(ArtID, "StandingFrames", 1);
@@ -2570,9 +2572,8 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 		else
 		{
 			int nStartWalkFrame = CINI::Art->GetInteger(ArtID, "StartWalkFrame", 0);
-			int nWalkFrames = CINI::Art->GetInteger(ArtID, "WalkFrames", 1);
 			for (int i = 0; i < targetFacings; ++i) {
-				framesToRead[i] = nStartWalkFrame + (i * facingCount / targetFacings) * nWalkFrames;
+				framesToRead[i] = nStartWalkFrame + (i * facingCount / targetFacings) * walkFrames;
 			}
 		}
 
@@ -2629,16 +2630,21 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 			FString PaletteName = CINI::Art->GetString(ArtID, "Palette", "unit");
 			GetFullPaletteName(PaletteName);
 
-			bool bUseTurrentFile = HasFileExt(FileNameTurret);
+			const bool useTurretFile = bHasTurret && HasFileExt(FileNameTurret);
+			int turretForward = 0;
+			int turretLeft = 0;
+			int turretHeight = 0;
 			if (bHasTurret)
 			{
+				sscanf_s(CINI::Art->GetString(ArtID, "TurretOffset", "0,0,0"), "%d,%d,%d",
+					&turretForward, &turretLeft, &turretHeight);
 				ShapeHeader* currentHeader = nullptr;
-				if (bUseTurrentFile && CMixFile::LoadSHP(FileNameTurret))
+				if (useTurretFile && CMixFile::LoadSHP(FileNameTurret))
 				{
 					CShpFile::GetSHPHeader(&headerTurret);
 					currentHeader = &headerTurret;
 				}
-				else if (!bUseTurrentFile && CMixFile::LoadSHP(FileName))
+				else if (!useTurretFile && CMixFile::LoadSHP(FileName))
 				{
 					CShpFile::GetSHPHeader(&header);
 					currentHeader = &header;
@@ -2651,27 +2657,23 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 						if (IsLoadingObjectView && i != targetFacings / 8 * 2)
 							continue;
 
-						int nStartWalkFrame = CINI::Art->GetInteger(ArtID, "StartWalkFrame", 0);
-						int nWalkFrames = CINI::Art->GetInteger(ArtID, "WalkFrames", 1);
-						int turretFrameToRead, turrentFacing;
-
 						// turret start from 0 + WalkFrames * Facings, ignore StartWalkFrame
 						// and always has 32 facings
-						turrentFacing = (((offset * targetFacings / 8 + i) % targetFacings) * 32 / targetFacings) % 32;
-						turretFrameToRead = bUseTurrentFile ? turrentFacing : (facingCount * nWalkFrames + turrentFacing);
+						const int turretFacing = (((offset * targetFacings / 8 + i) % targetFacings) * 32 / targetFacings) % 32;
+						int turretFrameToRead = useTurretFile ? turretFacing : (facingCount * walkFrames + turretFacing);
 						if (KratosWeaponTurretFrameIndex >= 0)
 						{
 							turretFrameToRead = KratosWeaponTurretFrameIndex;
 						}
 						CLoadingExt::LoadSHPFrameSafe(turretFrameToRead,
-							1, &FramesBuffersTurret[turrentFacing], *currentHeader);
+							1, &FramesBuffersTurret[turretFacing], *currentHeader);
 
 						if (ExtConfigs::InGameDisplay_Shadow && bHasShadow)
 							CLoadingExt::LoadSHPFrameSafe(turretFrameToRead + currentHeader->FrameCount / 2,
-								1, &FramesBuffersTurretShadow[turrentFacing], *currentHeader);
+								1, &FramesBuffersTurretShadow[turretFacing], *currentHeader);
 					}
 
-					if (bUseTurrentFile)
+					if (useTurretFile)
 					{
 						CMixFile::LoadSHP(FileName);
 						CShpFile::GetSHPHeader(&header);
@@ -2684,6 +2686,8 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 				CShpFile::GetSHPHeader(&header);
 			}
 
+			auto* palette = PalettesManager::LoadPalette(PaletteName);
+			const int fireAngle = hasVoxelBarl ? Variables::RulesMap.GetInteger(ID, "FireAngle", defaultVoxelFireAngle) : defaultVoxelFireAngle;
 			for (int i = 0; i < targetFacings; ++i)
 			{
 				if (IsLoadingObjectView && i != targetFacings / 8 * 2)
@@ -2696,17 +2700,7 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 
 				if (bHasTurret)
 				{
-					int F, L, H;
-					int s_count = sscanf_s(CINI::Art->GetString(ArtID, "TurretOffset", "0,0,0"), "%d,%d,%d", &F, &L, &H);
-					if (s_count == 0) F = L = H = 0;
-					else if (s_count == 1) L = H = 0;
-					else if (s_count == 2) H = 0;
-
-					int nStartWalkFrame = CINI::Art->GetInteger(ArtID, "StartWalkFrame", 0);
-					int nWalkFrames = CINI::Art->GetInteger(ArtID, "WalkFrames", 1);
-					int turrentFacing;
-
-					turrentFacing = (((offset * targetFacings / 8 + i) % targetFacings) * 32 / targetFacings) % 32;
+					const int turretFacing = (((offset * targetFacings / 8 + i) % targetFacings) * 32 / targetFacings) % 32;
 
 					bool barrelInFront = IsBarrelInFront(i, targetFacings);
 					if (hasVoxelBarl)
@@ -2715,14 +2709,14 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 						if (ExtConfigs::InGameDisplay_Shadow && bHasShadow && turretShadow)
 						{
 							hasVoxelBarl = VoxelDrawer::GetImageData(barlFacing, pBarrelImage[i], barrelrect[i],
-								F, L, H, false, Variables::RulesMap.GetInteger(ID, "FireAngle", defaultVoxelFireAngle))
+								turretForward, turretLeft, turretHeight, false, fireAngle)
 								&& VoxelDrawer::GetImageData(barlFacing, pShadowBarrelImage[i], shadowbarrelrect[i],
-									F, L, 0, true, Variables::RulesMap.GetInteger(ID, "FireAngle", defaultVoxelFireAngle), false);
+									turretForward, turretLeft, 0, true, fireAngle, false);
 						}
 						else
 						{
 							hasVoxelBarl = VoxelDrawer::GetImageData(barlFacing, pBarrelImage[i], barrelrect[i],
-								F, L, H, false, Variables::RulesMap.GetInteger(ID, "FireAngle", defaultVoxelFireAngle));
+								turretForward, turretLeft, turretHeight, false, fireAngle);
 						}
 					}
 
@@ -2749,16 +2743,16 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 						}
 					}
 
-					Matrix3D mat(F, L, H, i, targetFacings);
+					Matrix3D mat(turretForward, turretLeft, turretHeight, i, targetFacings);
 
 					UnionSHP_Add(FramesBuffers[0], header.Width, header.Height);
 
 					if (outBufferVxl && !barrelInFront)
 						UnionSHP_Add(outBufferVxl, outWVxl, outHVxl, 0, 0);
 
-					UnionSHP_Add(FramesBuffersTurret[turrentFacing],
-						bUseTurrentFile ? headerTurret.Width : header.Width,
-						bUseTurrentFile ? headerTurret.Height : header.Height,
+					UnionSHP_Add(FramesBuffersTurret[turretFacing],
+						useTurretFile ? headerTurret.Width : header.Width,
+						useTurretFile ? headerTurret.Height : header.Height,
 						mat.OutputX, mat.OutputY);
 
 					if (outBufferVxl && barrelInFront)
@@ -2768,8 +2762,7 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 					int outW, outH;
 					UnionSHP_GetAndClear(outBuffer, &outW, &outH);
 
-					SetImageDataSafe(outBuffer, DictName, outW, outH, 
-						PalettesManager::LoadPalette(PaletteName), true, outline);
+					SetImageDataSafe(outBuffer, DictName, outW, outH, palette, true, outline);
 
 					if (ExtConfigs::InGameDisplay_Shadow && bHasShadow)
 					{
@@ -2777,9 +2770,9 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 						DictNameShadow.Format("%s\233%d\233SHADOW\233TILT0", ID, i);
 						CLoadingExt::LoadSHPFrameSafe(framesToRead[i] + header.FrameCount / 2, 1, &FramesBuffersShadow[0], header);
 						UnionSHP_Add(FramesBuffersShadow[0], header.Width, header.Height, 0, 0, false, true);
-						UnionSHP_Add(FramesBuffersTurretShadow[turrentFacing],
-							bUseTurrentFile ? headerTurret.Width : header.Width,
-							bUseTurrentFile ? headerTurret.Height : header.Height,
+						UnionSHP_Add(FramesBuffersTurretShadow[turretFacing],
+							useTurretFile ? headerTurret.Width : header.Width,
+							useTurretFile ? headerTurret.Height : header.Height,
 							mat.OutputX, mat.OutputY, false, true);
 						unsigned char* outBufferShadow;
 						int outWShadow, outHShadow;
@@ -2790,8 +2783,7 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 				}
 				else
 				{
-					SetImageDataSafe(FramesBuffers[0], DictName, header.Width, header.Height, 
-						PalettesManager::LoadPalette(PaletteName), true, outline);
+					SetImageDataSafe(FramesBuffers[0], DictName, header.Width, header.Height, palette, true, outline);
 					if (ExtConfigs::InGameDisplay_Shadow && bHasShadow)
 					{
 						FString DictNameShadow;
@@ -5469,12 +5461,13 @@ void* CLoadingExt::ReadWholeFile(const char* filename, DWORD* pDwSize, bool fa2p
 		auto it = g_cache[fa2path].find(basename);
 		if (it != g_cache[fa2path].end())
 		{
-			uint64_t lastUsed = g_cacheTime[fa2path][basename];
+			const auto lastUsed = g_cacheTime[fa2path][basename];
 			const auto& src = it->second;
-			auto pBuffer = GameCreateArray<unsigned char>(src.size());
-			memcpy(pBuffer, src.data(), src.size());
+			const auto size = src.size();
+			auto pBuffer = GameCreateArray<unsigned char>(size);
+			memcpy(pBuffer, src.data(), size);
 			if (pDwSize)
-				*pDwSize = (DWORD)src.size();
+				*pDwSize = (DWORD)size;
 
 			g_cacheTime[fa2path][basename] = nowMs;
 
@@ -5485,14 +5478,13 @@ void* CLoadingExt::ReadWholeFile(const char* filename, DWORD* pDwSize, bool fa2p
 			}
 
 	#ifndef NDEBUG
-			Logger::Raw("Loaded from CACHE. Done, dwSize = [%d].\n", src.size());
+			Logger::Raw("Loaded from CACHE. Done, dwSize = [%d].\n", size);
 	#endif
 			return pBuffer;
 		}
 	}
 
 	FString filepath;
-	std::ifstream fin;
 
 	auto readFile = [&](const std::string& path) -> std::vector<unsigned char>
 	{
@@ -5603,10 +5595,13 @@ void* CLoadingExt::ReadWholeFile(const char* filename, DWORD* pDwSize, bool fa2p
 		return nullptr;
 	}
 
+	const auto* fileBytes = &loadedData;
 	if (useCache)
 	{
-		g_cache[fa2path][basename] = loadedData;
+		auto& cachedData = g_cache[fa2path][basename];
+		cachedData = std::move(loadedData);
 		g_cacheTime[fa2path][basename] = nowMs;
+		fileBytes = &cachedData;
 	}
 
 	if (useCache && nowMs - g_lastCleanup > CLEANUP_INTERVAL_MS)
@@ -5626,12 +5621,12 @@ void* CLoadingExt::ReadWholeFile(const char* filename, DWORD* pDwSize, bool fa2p
 		g_lastCleanup = nowMs;
 	}
 
-	auto pBuffer = GameCreateArray<unsigned char>(loadedData.size());
-	memcpy(pBuffer, loadedData.data(), loadedData.size());
+	auto pBuffer = GameCreateArray<unsigned char>(fileBytes->size());
+	memcpy(pBuffer, fileBytes->data(), fileBytes->size());
 	if (pDwSize)
-		*pDwSize = (DWORD)loadedData.size();
+		*pDwSize = (DWORD)fileBytes->size();
 #ifndef NDEBUG
-	Logger::Raw("Done, dwSize = [%d].\n", loadedData.size());
+	Logger::Raw("Done, dwSize = [%d].\n", fileBytes->size());
 #endif
 	return pBuffer;
 }
@@ -5733,7 +5728,7 @@ TextureResource* ImageDataClassSafe::GetColoredTexture(Palette* coloredPal, Rema
 	return nullptr;
 }
 
-std::vector<ImageDataClassSafe::BuildingTextureSlice> ImageDataClassSafe::GetBuildingColoredTextures(
+std::span<const ImageDataClassSafe::BuildingTextureSlice> ImageDataClassSafe::GetBuildingColoredTextures(
 	Palette* coloredPal, RemapColor color)
 {
 	if (!pImageBuffer || FullHeight <= 0 || FullWidth <= 0)

@@ -9,6 +9,7 @@
 #include <CShpFile.h>
 #include <CMapData.h>
 #include <vector>
+#include <span>
 #include <array>
 #include <algorithm>
 #include <mutex>
@@ -75,7 +76,7 @@ public:
 		int deltaY;		// Y offset from image top (add to y when rendering)
 		int indexOffset;	// 0 = slice with bottom at FullHeight/2, positive = below, negative = above
 	};
-	std::vector<BuildingTextureSlice> GetBuildingColoredTextures(Palette* coloredPal, RemapColor color);
+	std::span<const BuildingTextureSlice> GetBuildingColoredTextures(Palette* coloredPal, RemapColor color);
 
 	void ReleaseCachedTextures();
 

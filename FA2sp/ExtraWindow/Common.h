@@ -471,6 +471,7 @@ public:
     void AddString(const char* str, COLORREF textColor = CLR_INVALID, COLORREF backgroundColor = CLR_INVALID, bool leftSideBackground = false);
     void AddSubtextString(const char* text, const std::vector<SubtextSegment>& segments, COLORREF textColor = CLR_INVALID, COLORREF backgroundColor = CLR_INVALID);
     void AddStrings(const std::vector<FString>& ret, const char* oriText = nullptr);
+    void AddBatch(size_t count, const std::function<void()>& addItems);
     int InsertString(int index, const char* str, COLORREF textColor = CLR_INVALID, COLORREF backgroundColor = CLR_INVALID, bool leftSideBackground = false);
     int ReplaceString(int index, const char* str, COLORREF textColor = CLR_INVALID, COLORREF backgroundColor = CLR_INVALID, bool leftSideBackground = false);
     int ReplaceSubtext(int index, const std::vector<SubtextSegment>& segments);
@@ -545,6 +546,7 @@ private:
 
     DropWidthMode m_dropWidthMode = DropWidth_AutoMax;
     int m_cachedMaxWidth = 0;
+    bool m_deferringDropWidth = false;
     HBRUSH m_hCurBrush = nullptr;
     HFONT m_hGlyphFont = nullptr;
 

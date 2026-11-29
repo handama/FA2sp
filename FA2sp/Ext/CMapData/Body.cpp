@@ -1,5 +1,6 @@
 #include "Body.h"
 
+#include "../../Miscs/MapLighting.h"
 #include "../../Miscs/SaveMap.h"
 
 #include <CFinalSunApp.h>
@@ -64,27 +65,74 @@ std::vector<CellDataExt> CMapDataExt::CellDataExts;
 std::unordered_map<int, CellDataExtColdData> CMapDataExt::CellDataExtColds;
 CellDataExtColdData CMapDataExt::EmptyCold;
 
+namespace
+{
+    // One bit per cell lets the render loops skip hash lookups for empty slots.
+    // The sparse table still owns every record.
+    std::vector<bool> ColdCellPresent;
+
+    bool MayHaveColdEntry(int index)
+    {
+        const auto slot = static_cast<size_t>(index);
+        return slot >= ColdCellPresent.size() || ColdCellPresent[slot];
+    }
+}
+
 CellDataExtColdData& CMapDataExt::GetCold(int index)
 {
-    return CMapDataExt::CellDataExtColds[index];
+    const auto [entry, inserted] = CellDataExtColds.try_emplace(index);
+    const auto slot = static_cast<size_t>(index);
+    if (inserted && slot < ColdCellPresent.size())
+        ColdCellPresent[slot] = true;
+    return entry->second;
 }
 
 CellDataExtColdData* CMapDataExt::GetColdOrNull(int index)
 {
-    auto it = CMapDataExt::CellDataExtColds.find(index);
-    return it == CMapDataExt::CellDataExtColds.end() ? nullptr : &it->second;
+    if (!MayHaveColdEntry(index))
+        return nullptr;
+    auto it = CellDataExtColds.find(index);
+    return it == CellDataExtColds.end() ? nullptr : &it->second;
+}
+
+CMapDataExt::ColdCellMap::iterator CMapDataExt::EraseCold(ColdCellMap::iterator entry)
+{
+    const auto slot = static_cast<size_t>(entry->first);
+    if (slot < ColdCellPresent.size())
+        ColdCellPresent[slot] = false;
+    return CellDataExtColds.erase(entry);
 }
 
 void CMapDataExt::PruneColdIfEmpty(int index)
 {
-    auto it = CMapDataExt::CellDataExtColds.find(index);
-    if (it != CMapDataExt::CellDataExtColds.end() && it->second.IsEmpty())
-        CMapDataExt::CellDataExtColds.erase(it);
+    if (!MayHaveColdEntry(index))
+        return;
+    auto it = CellDataExtColds.find(index);
+    if (it != CellDataExtColds.end() && it->second.IsEmpty())
+        EraseCold(it);
+}
+
+void CMapDataExt::ClearColdFields(void (*clearFields)(CellDataExtColdData&))
+{
+    for (auto it = CellDataExtColds.begin(); it != CellDataExtColds.end();)
+    {
+        clearFields(it->second);
+        if (it->second.IsEmpty())
+            it = EraseCold(it);
+        else
+            ++it;
+    }
 }
 
 void CMapDataExt::ClearColds()
 {
-    CMapDataExt::CellDataExtColds.clear();
+    CellDataExtColds.clear();
+    ColdCellPresent.assign(CellDataExts.size(), false);
+}
+
+const std::unordered_map<int, CellDataExtColdData>& CMapDataExt::GetColdEntries()
+{
+    return CellDataExtColds;
 }
 CellData CMapDataExt::ExtTempCellData;
 //MapCoord CMapDataExt::CurrentMapCoord;
@@ -121,7 +169,6 @@ Palette CMapDataExt::Palette_ISO;
 Palette CMapDataExt::Palette_ISO_NoTint;
 Palette CMapDataExt::Palette_Shadow;
 Palette CMapDataExt::Palette_AlphaImage;
-std::vector<std::pair<LightingSourcePosition, LightingSource>> CMapDataExt::LightingSources;
 FHashSet CMapDataExt::LightingBuildingTypes;
 std::vector<LatInfo> CMapDataExt::Tile_to_lat;
 std::set<int> CMapDataExt::Lat_releated_sets;
@@ -137,6 +184,7 @@ std::unordered_map<int, FString> CMapDataExt::TileSetOriginSetNames[6];
 FHashSet CMapDataExt::TerrainPaletteBuildings;
 FHashSet CMapDataExt::DamagedAsRubbleBuildings;
 std::unordered_set<int> CMapDataExt::RedrawExtraTileSets;
+std::unordered_set<int> CMapDataExt::TunnelTileSets;
 std::unordered_set<int> CMapDataExt::NoHeightRedrawTileSets;
 std::unordered_map<int, Palette*> CMapDataExt::TileSetPalettes;
 int CMapDataExt::NewINIFormat = 4;
@@ -760,8 +808,8 @@ void CMapDataExt::ProcessBuildingType(const char* ID)
 		}
 		else
 		{
-			DataExt.Width = 3;
-			DataExt.Height = 3;
+			DataExt.Width = DataExt.RealWidth = 3;
+			DataExt.Height = DataExt.RealHeight = 3;
 			DataExt.Foundations = new std::vector<MapCoord>;
 			DataExt.Foundations->push_back({ 0,0 });
 			DataExt.Foundations->push_back({ 1,0 });
@@ -2135,14 +2183,10 @@ void CMapDataExt::UpdateFieldStructureData_Optimized()
 	BuildingDatasExt.clear();
 
 	// Only cells that actually carry structures have an entry in the cold table.
-	for (auto it = CMapDataExt::CellDataExtColds.begin(); it != CMapDataExt::CellDataExtColds.end(); )
+	ClearColdFields([](CellDataExtColdData& cold)
 	{
-		it->second.Structures.clear();
-		if (it->second.IsEmpty())
-			it = CMapDataExt::CellDataExtColds.erase(it);
-		else
-			++it;
-	}
+		cold.Structures.clear();
+	});
 	int i = 0;
 	for (i = 0; i < fielddata_size; i++)
 	{
@@ -2166,11 +2210,9 @@ void CMapDataExt::UpdateFieldStructureData_Optimized()
 		{
 			RemapableOverlay_RefreshBuildingIndices();
 		}
-		if (CFinalSunDlgExt::CurrentLighting != 31000)
-		{		
-			LightingSourceTint::CalculateMapLamps();
-		}
 	}
+	if (CFinalSunDlgExt::CurrentLighting != 31000)
+		LightingSourceTint::CalculateMapLamps();
 }
 
 std::vector<int> CMapDataExt::GetStructureSize(ppmfc::CString structure)
@@ -2570,6 +2612,13 @@ OverlayTypeData CMapDataExt::GetOverlayTypeData(WORD index)
 	ret.RadarColor.B = 0;
 
 	return ret;
+}
+
+void CMapDataExt::UpdateExtraLighting()
+{
+	ExtraUnitLight = Variables::RulesMap.GetSingle("AudioVisual", "ExtraUnitLight", 0.2f);
+	ExtraInfantryLight = Variables::RulesMap.GetSingle("AudioVisual", "ExtraInfantryLight", 0.2f);
+	ExtraAircraftLight = Variables::RulesMap.GetSingle("AudioVisual", "ExtraAircraftLight", 0.2f);
 }
 
 int CMapDataExt::GetBuildingTypeIndex(const FString& ID)
@@ -3052,8 +3101,6 @@ void ObjectRecord::recover()
 	{
 		recoverIniValue("Structures", BuildingList);
 		CMapDataExt::UpdateFieldStructureData_RedrawMinimap();
-		if (CFinalSunDlgExt::CurrentLighting != 31000)
-			LightingSourceTint::CalculateMapLamps();
 		recoverEditedMark = true;
 	}
 	if (recordFlags & RecordType::Unit)
@@ -3505,11 +3552,19 @@ void CMapDataExt::InitializeTileDataInfo()
 	CMapDataExt::ShoreTileSets.clear();
 	CMapDataExt::SoftTileSets.clear();
 	CMapDataExt::RedrawExtraTileSets.clear();
+	TunnelTileSets.clear();
 	CMapDataExt::NoHeightRedrawTileSets.clear();
 	CMapDataExt::TileSetPalettes.clear();
 
 	if (auto theater = CINI::CurrentTheater())
 	{
+		for (const char* name : MapLighting::TunnelTileSetKeys)
+		{
+			const int tileSet = theater->GetInteger("General", name, -1);
+			if (tileSet >= 0)
+				TunnelTileSets.insert(tileSet);
+		}
+
 		int totalIndex = 0;
 		FString sName = "";
 		CMapDataExt::TileSet_starts.push_back(0);
@@ -3785,7 +3840,7 @@ void CMapDataExt::InitializeTileData()
 
 						if (loadDX)
 						{
-							pData->GetTexture();
+							auto* extraTexture = pData->GetTexture();
 
 							ImageDataClassSafe tempData;
 							tempData.FullHeight = 30;
@@ -3821,7 +3876,7 @@ void CMapDataExt::InitializeTileData()
 							
 							if (ImageDataClassSafe::IsVisibleImage(dataExt.pExtraImage))
 							{
-								dataExt.pExtraTexture = CIsoViewExt::g_pDX->LoadTexture(CIsoViewExt::MakeImageDataView(dataExt.pExtraImage, pal));
+								dataExt.pExtraTexture = extraTexture;
 							}
 						}
 					}
@@ -5343,10 +5398,6 @@ void CMapDataExt::RefreshAllWindows()
 	{
 		TeamSort::Instance.LoadAllTriggers();
 	}
-	if (WaypointSort::Instance.IsVisible())
-	{
-		WaypointSort::Instance.LoadAllTriggers();
-	}
 	if (TaskforceSort::Instance.IsVisible())
 	{
 		TaskforceSort::Instance.LoadAllTriggers();
@@ -6084,9 +6135,7 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 
 	GridObjectViewer::Instance.UpdateControls();
 
-	ExtraUnitLight = Variables::RulesMap.GetSingle("AudioVisual", "ExtraUnitLight", 0.2f);
-	ExtraInfantryLight = Variables::RulesMap.GetSingle("AudioVisual", "ExtraInfantryLight", 0.2f);
-	ExtraAircraftLight = Variables::RulesMap.GetSingle("AudioVisual", "ExtraAircraftLight", 0.2f);
+	UpdateExtraLighting();
 
 	CIsoViewExt::GetInstance()->Drag = FALSE;
 	CIsoViewExt::GetInstance()->CurrentCellObjectIndex = -1;

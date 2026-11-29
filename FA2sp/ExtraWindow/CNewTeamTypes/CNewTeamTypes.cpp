@@ -343,11 +343,11 @@ void CNewTeamTypes::Update(HWND& hWnd)
     ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Tag;
     ExtraWindow::SortLabels(labels, false);
     ExtConfigs::SortByLabelName = tmp2;
-    vcbTag.AddString("None");
-    for (auto& [id, name] : labels)
-    {
-		vcbTag.AddString(name, ExtraWindow::GetTriggerColor(id));		
-    }
+    vcbTag.AddBatch(labels.size() + 1, [&] {
+        vcbTag.AddString("None");
+        for (const auto& [id, name] : labels)
+            vcbTag.AddString(name, ExtraWindow::GetTriggerColor(id));
+    });
 
     ExtraWindow::ClearComboKeepText(hVeteranLevel);
     SendMessage(hVeteranLevel, CB_ADDSTRING, 0, (LPARAM)(LPCSTR)"1");
@@ -372,17 +372,19 @@ void CNewTeamTypes::Update(HWND& hWnd)
     vcbTransportWaypoint.AddString("None");
     if (auto pSection = CINIExt::CurrentDocument->GetSection("Waypoints"))
     {
-        FString output;
-        for (auto& pair : pSection->GetEntities())
-        {
-            int point = atoi(pair.second);
-            int x = point % 1000;
-            int y = point / 1000;
-
-            output.Format("%s - (%d, %d)", pair.first, x, y);
-            vcbTransportWaypoint.AddString(output);
-            vcbWaypoint.AddString(output);
-        }
+        auto& waypoints = pSection->GetEntities();
+        vcbTransportWaypoint.AddBatch(waypoints.size(), [&] {
+            vcbWaypoint.AddBatch(waypoints.size(), [&] {
+                FString output;
+                for (const auto& [id, coord] : waypoints)
+                {
+                    const int point = atoi(coord);
+                    output.Format("%s - (%d, %d)", id, point % 1000, point / 1000);
+                    vcbTransportWaypoint.AddString(output);
+                    vcbWaypoint.AddString(output);
+                }
+            });
+        });
     }
     
     ExtraWindow::ClearComboKeepText(hParaDropPlane);
@@ -1358,11 +1360,11 @@ void CNewTeamTypes::RebuildTagList()
     ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Tag;
     ExtraWindow::SortLabels(labels, false);
     ExtConfigs::SortByLabelName = tmp2;
-    vcbTag.AddString("None");
-    for (auto& [id, name] : labels)
-    {
-        vcbTag.AddString(name, ExtraWindow::GetTriggerColor(id));		
-    }
+    vcbTag.AddBatch(labels.size() + 1, [&] {
+        vcbTag.AddString("None");
+        for (const auto& [id, name] : labels)
+            vcbTag.AddString(name, ExtraWindow::GetTriggerColor(id));
+    });
     TagListChanged = false;
 }
 

@@ -116,6 +116,7 @@
     <ClCompile Include="SequencedKeyListTest.cpp" />
     <ClCompile Include="CINIOrderTrackerTest.cpp" />
     <ClCompile Include="SHPVehicleFacingTest.cpp" />
+    <ClCompile Include="MapRenderLightingTest.cpp" />
     <ClCompile Include="MapGenDataFeedTest.cpp" />
     <ClCompile Include="MapGenPatchTest.cpp" />
     <ClCompile Include="..\FA2sp\Algorithms\lzo.cpp" />

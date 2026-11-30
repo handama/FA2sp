@@ -1101,6 +1101,9 @@ void CNewINIEditor::UpdateGameObject(const char* lpSectionName)
     else if (strcmp(lpSectionName, "Waypoints") == 0) {
          CMapData::Instance->UpdateFieldWaypointData(false);
     }
+    else if (strcmp(lpSectionName, "Basic") == 0) {
+        CMapDataExt::RedrawPlayerWaypoints();
+    }
     else if (strcmp(lpSectionName, "Smudge") == 0) {
         CMapData::Instance->UpdateFieldSmudgeData(false);
     }

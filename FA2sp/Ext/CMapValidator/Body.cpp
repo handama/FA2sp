@@ -108,6 +108,9 @@ void CMapValidatorExt::ValidateMapStructureChecks(BOOL& result)
 		InsertStringAsError(FetchLanguageString("MV_NoMap", "This is no map"));
 	}
 
+	const int declaredPlayers = ini.GetInteger("Basic", "MaxPlayers");
+	const bool vera20k = ExtConfigs::Vera20kPlayerLocations
+		|| (CMapData::Instance->IsMultiOnly() && declaredPlayers > MapFormat::OriginalPlayerStarts);
 	auto checkWaypointIndex = [&]()
 	{
 		auto pWaypoints = ini.GetSection("Waypoints");
@@ -116,10 +119,14 @@ void CMapValidatorExt::ValidateMapStructureChecks(BOOL& result)
 
 		for (const auto& [key, value] : pWaypoints->GetEntities())
 		{
-			if (atoi(key) > 99)
+			if (atoi(key) > (vera20k ? 18277 : 99))
 			{
-				InsertString(FetchLanguageString("MV_>100Waypoint",
-					"The map has at least one waypoint with an ID greater than 99"), true);
+				if (vera20k)
+					InsertString(FetchLanguageString("Vera20k.WaypointLimit",
+						"VERA20k supports waypoint IDs from 0 through 18277."), true);
+				else
+					InsertString(FetchLanguageString("MV_>100Waypoint",
+						"The map has at least one waypoint with an ID greater than 99"), true);
 				break;
 			}
 		}
@@ -136,6 +143,34 @@ void CMapValidatorExt::ValidateMapStructureChecks(BOOL& result)
 
 	if (ini.GetString("Basic", "Name", "").GetLength() == 0)
 		InsertString(FetchLanguageString("MV_NoName", "The map has no name (Edit->Basic)"), true);
+
+	if (vera20k && CMapData::Instance->MapWidthPlusHeight > MapFormat::Vera20kMaxSpan)
+		InsertString(FetchLanguageString("Vera20k.MapSizeLimit",
+			"VERA20k requires the map width plus height to be at most 1024."), true);
+
+	if (CMapData::Instance->IsMultiOnly() && vera20k)
+	{
+		if (declaredPlayers > MapFormat::Vera20kMaxPlayerStarts)
+			InsertString(FetchLanguageString("Vera20k.TooManyPlayers",
+				"VERA20k supports a MaxPlayers value of up to 120."), true);
+		else if (declaredPlayers > MapFormat::OriginalPlayerStarts)
+		{
+			const auto cells = CMapDataExt::ReadPlayerWaypointCells(ini);
+			for (int id = 0; id < declaredPlayers; ++id)
+			{
+				const int cell = cells[id];
+				if (CMapData::Instance->IsCoordInMap(cell / MapFormat::PackedCellBase,
+					cell % MapFormat::PackedCellBase))
+					continue;
+
+				auto message = FetchLanguageString("Vera20k.MissingPlayerLocation",
+					"VERA20k requires consecutive valid starts for the declared MaxPlayers. Waypoint %1 is missing or invalid.");
+				message.ReplaceNumString(1, STDHelpers::IntToString(id));
+				InsertString(message, true);
+				break;
+			}
+		}
+	}
 
 	if (!ini.GetSection("Houses"))
 	{
@@ -313,7 +348,10 @@ void CMapValidatorExt::ValidateMapStructureChecks(BOOL& result)
 
 void CMapValidatorExt::ValidateOverlayLimit(BOOL& result)
 {
-	bool needNewIniFormat = CINIExt::CurrentDocument->GetInteger("Basic", "NewINIFormat", 4) > 4;
+	const bool preferVera20kFormat = ExtConfigs::Vera20kPlayerLocations
+		&& CMapData::Instance->MapWidthPlusHeight <= MapFormat::Vera20kMaxSpan;
+	bool needNewIniFormat = !preferVera20kFormat
+		&& CINIExt::CurrentDocument->GetInteger("Basic", "NewINIFormat", 4) > 4;
 	if (!needNewIniFormat)
 	{
 		for (const auto& cellExt : CMapDataExt::CellDataExts)
@@ -326,7 +364,13 @@ void CMapValidatorExt::ValidateOverlayLimit(BOOL& result)
 	}
 	if (needNewIniFormat)
 	{
-		this->InsertString(Translations::TranslateOrDefault("MV_OverlayLimit", "Overlay index exceeds 255, map will be saved with NewINIFormat = 5."), true);
+		if (ExtConfigs::Vera20kPlayerLocations
+			&& CMapData::Instance->MapWidthPlusHeight <= MapFormat::Vera20kMaxSpan)
+			InsertString(Translations::TranslateOrDefault("Vera20k.OverlayLimit",
+				"This map uses overlay IDs of 255 or higher, which VERA20k cannot read. It will be saved with NewINIFormat=5."), true);
+		else
+			InsertString(Translations::TranslateOrDefault("MV_OverlayLimit",
+				"Overlay index exceeds 255, map will be saved with NewINIFormat = 5."), true);
 	}
 }
 

@@ -475,6 +475,7 @@
     <ClInclude Include="FA2sp\Ext\CLoading\Body.Cipher.h" />
     <ClInclude Include="FA2sp\Ext\CLoading\Body.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\Body.h" />
+    <ClInclude Include="FA2sp\Ext\CMapData\MapFormat.h" />
     <ClInclude Include="FA2sp\Ext\CMapValidator\Body.h" />
     <ClInclude Include="FA2sp\Ext\CMinimap\Body.h" />
     <ClInclude Include="FA2sp\Ext\COptions\Body.h" />

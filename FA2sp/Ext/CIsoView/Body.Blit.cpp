@@ -1278,7 +1278,7 @@ void CIsoViewExt::BlitTerrain(CIsoView* pThis, void* dst, const RECT& window,
             CIsoViewExt::CurrentDrawCellLocation.X, CIsoViewExt::CurrentDrawCellLocation.Y);
         if (players > 0) {
             isEmphasizingPlayer = true;
-            playerOpacity = playerLocationOpacityTable[players - 1];
+            playerOpacity = playerLocationOpacityTable[std::min(players, static_cast<int>(std::size(playerLocationOpacityTable))) - 1];
         }
     }
 
@@ -1648,7 +1648,7 @@ void CIsoViewExt::DirectXTerrain(int x, int y, CTileBlockClass* subTile,
             CIsoViewExt::CurrentDrawCellLocation.X, CIsoViewExt::CurrentDrawCellLocation.Y);
         if (players > 0) {
             isEmphasizingPlayer = true;
-            playerOpacity = playerLocationOpacityTable[players - 1];
+            playerOpacity = playerLocationOpacityTable[std::min(players, static_cast<int>(std::size(playerLocationOpacityTable))) - 1];
         }
     }
 

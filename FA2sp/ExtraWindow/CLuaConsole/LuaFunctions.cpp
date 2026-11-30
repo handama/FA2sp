@@ -3686,6 +3686,8 @@ namespace LuaFunctions
 
 	static void place_terrain(int y, int x, std::string id)
 	{
+		if (!MapFormat::CanPackCell(x, y))
+			return;
 		int pos = CMapData::Instance->GetCoordIndex(x, y);
 		if (CMapData::Instance->IsCoordInMap(x, y))
 		{
@@ -3919,7 +3921,7 @@ namespace LuaFunctions
 
 	static int place_waypoint(int y, int x, int index = -1)
 	{
-		if (!CMapData::Instance->IsCoordInMap(x, y))
+		if (!CMapData::Instance->IsCoordInMap(x, y) || !MapFormat::CanPackCell(x, y))
 			return -1;
 		int oldWp = CMapData::Instance->GetCellAt(x, y)->Waypoint;
 		if (oldWp > -1)
@@ -4820,6 +4822,8 @@ namespace LuaFunctions
 
 	static void place_celltag(int y, int x, std::string id)
 	{
+		if (!MapFormat::CanPackCell(x, y))
+			return;
 		FString key;
 		key.Format("%d", x * 1000 + y);
 		if (CINIExt::CurrentDocument->KeyExists("CellTags", key))

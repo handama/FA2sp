@@ -623,6 +623,10 @@ DEFINE_HOOK(466DDE, CIsoView_OnLButtonUp_DragOthers, 7)
 
 DEFINE_HOOK(466E00, CIsoView_OnLButtonUp_DragFacing, 7)
 {
+    const int objectType = static_cast<int>(R->EAX());
+    if (objectType >= 3 && objectType <= 5
+        && !CIsoViewExt::CheckPackedCell(R->EBX(), R->EDI()))
+        return 0x467682;
 	if (nLButtonUpFlags == MK_CONTROL)
 	{
 		auto Map = &CMapData::Instance();
@@ -1764,6 +1768,91 @@ DEFINE_HOOK(45BFA6, CIsoView_OnMouseMove_Waypoint_Delete, 6)
 	return 0;
 }
 
+namespace
+{
+    bool CanPlaceMorePlayerLocations()
+    {
+        auto& map = CMapData::Instance();
+        return ExtConfigs::Vera20kPlayerLocations && map.FieldDataAllocated && map.IsMultiOnly()
+            && map.MapWidthPlusHeight <= MapFormat::Vera20kMaxSpan;
+    }
+
+    bool ConfirmMorePlayerLocation(int nextId, int currentLimit)
+    {
+        if (nextId >= 0 && !MapFormat::PromotesExistingWaypoints(nextId, currentLimit))
+            return true;
+
+        const auto window = CFinalSunDlg::Instance->GetSafeHwnd();
+        const auto title = Translations::TranslateOrDefault("StartpointsObList", "Player locations");
+        if (nextId < 0)
+        {
+            ::MessageBoxA(window, Translations::TranslateOrDefault("Vera20k.NoFreePlayerLocation",
+                "Waypoints 0 through 119 are all in use."), title, MB_OK | MB_ICONINFORMATION);
+            return false;
+        }
+        auto message = Translations::TranslateOrDefault("Vera20k.ConfirmPlayerLocation",
+            "Place waypoint %1 as a player location? Existing waypoints with lower IDs will also become player locations.");
+        message.ReplaceNumString(1, STDHelpers::IntToString(nextId));
+        return ::MessageBoxA(window, message, title, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+    }
+}
+
+void CIsoViewExt::SelectMorePlayerLocation()
+{
+    auto& command = CIsoView::CurrentCommand();
+    command.Command = FACurrentCommand::Nothing;
+    if (!CanPlaceMorePlayerLocations())
+    {
+        SetStatusBarText(Translations::TranslateOrDefault("Vera20k.MapSizeLimit",
+            "VERA20k requires the map width plus height to be at most 1024."));
+        return;
+    }
+
+    command.Command = PlaceMorePlayerLocationCommand;
+    command.Type = 0;
+    command.Param = 0;
+}
+
+bool CIsoViewExt::CheckPackedCell(int x, int y)
+{
+    if (MapFormat::CanPackCell(x, y))
+        return true;
+
+	MessageBeep(MB_ICONWARNING);
+    SetStatusBarText(Translations::TranslateOrDefault("Vera20k.PackedCellLimit",
+        "The low coordinate of a packed cell number must be below 1000."));
+    return false;
+}
+
+void CIsoViewExt::PlaceMorePlayerLocation(int x, int y)
+{
+    auto& map = CMapData::Instance();
+    if (!CanPlaceMorePlayerLocations() || !map.IsCoordInMap(x, y))
+        return;
+
+    if (!CheckPackedCell(x, y))
+        return;
+    if (map.GetCellAt(x, y)->Waypoint >= 0)
+    {
+        SetStatusBarText(Translations::TranslateOrDefault("Vera20k.OccupiedWaypointCell",
+            "This cell already has a waypoint."));
+        return;
+    }
+
+    auto& document = CINIExt::CurrentDocument();
+    const auto cells = CMapDataExt::ReadPlayerWaypointCells(document);
+    const int nextId = MapFormat::FirstUnusedPlayerStart(cells);
+    if (!ConfirmMorePlayerLocation(nextId, CMapDataExt::GetPlayerWaypointLimit()))
+        return;
+
+    CMapDataExt::MakeObjectRecord(ObjectRecord::Waypoint | ObjectRecord::MaxPlayers);
+    document.WriteString("Waypoints", STDHelpers::IntToString(nextId),
+        STDHelpers::IntToString(x * MapFormat::PackedCellBase + y));
+    document.WriteString("Basic", "MaxPlayers", STDHelpers::IntToString(nextId + 1));
+    map.UpdateFieldWaypointData(false);
+    CIsoView::GetInstance()->RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+}
+
 DEFINE_HOOK(45BFE1, CIsoView_OnMouseMove_Waypoint_Add, 8)
 {
 	GET(int, pos, EAX);
@@ -1775,13 +1864,11 @@ DEFINE_HOOK(45BFE1, CIsoView_OnMouseMove_Waypoint_Add, 8)
 	}
 	else
 	{
-		int i = 8;
-		ppmfc::CString key = "8";
+		int id = CMapDataExt::FirstOrdinaryWaypoint();
+		ppmfc::CString key;
+		key.Format("%d", id);
 		while (CINIExt::CurrentDocument->KeyExists("Waypoints", key))
-		{
-			i++;
-			key.Format("%d", i);
-		}
+			key.Format("%d", ++id);
 		CMapData::Instance->SetWaypointData(key, pos);
 	}
 	return 0x45C1A6;
@@ -1790,7 +1877,7 @@ DEFINE_HOOK(45BFE1, CIsoView_OnMouseMove_Waypoint_Add, 8)
 DEFINE_HOOK(523A23, CWaypointID_GetFreeWaypoint, 6)
 {
 	if (CMapData::Instance->IsMultiOnly())
-		R->ECX(8);
+		R->ECX(CMapDataExt::FirstOrdinaryWaypoint());
 	return 0;
 }
 
@@ -1809,19 +1896,10 @@ DEFINE_HOOK(45C0CF, CIsoView_OnMouseMove_Waypoint_AddPlayerLocation, 6)
 		{
 			if (CINIExt::CurrentDocument->KeyExists("Waypoints", key))
 			{
-				auto &&value = pSection->GetString(key);
-				int x = atoi(value) / 1000;
-				int y = atoi(value) % 1000;
+				const int packedCell = pSection->GetInteger(key);
 				CINIExt::CurrentDocument->DeleteKey(pSection, key);
 				CMapData::Instance->UpdateFieldWaypointData(false);
-
-				if (CMapData::Instance->IsMultiOnly())
-				{
-					int k, l;
-					for (k = -1; k < 2; k++)
-						for (l = -1; l < 2; l++)
-							CMapData::Instance->UpdateMapPreviewAt(x + k, y + l);
-				}
+				CMapDataExt::RedrawWaypointAt(packedCell);
 			}
 		}
 	};

@@ -4,6 +4,7 @@
 #include <CFinalSunDlg.h>
 #include "../../Ext/CFinalSunDlg/Body.h"
 #include "../../Ext/CMapData/Body.h"
+#include "../../Ext/CIsoView/Body.h"
 #include "../../Miscs/SaveMap.h"
 #include "../Common.h"
 #include "../../Miscs/DialogStyle.h"
@@ -471,6 +472,12 @@ BOOL CALLBACK CFA2spOptions::DlgProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
                             else if (opt.Type == ExtConfigs::SpecialOptionType::ReloadObjectBrowser)
                             {
                                 ((CViewObjectsExt*)(m_parent->MyViewFrame.pViewObjects))->Redraw();
+                                if (opt.Value == &ExtConfigs::Vera20kPlayerLocations)
+                                {
+                                    if (!*opt.Value && CIsoView::CurrentCommand->Command == CIsoViewExt::PlaceMorePlayerLocationCommand)
+                                        CIsoView::CurrentCommand->Command = FACurrentCommand::Nothing;
+                                    CMapDataExt::RedrawPlayerWaypoints();
+                                }
                             }
                             else if (opt.Type == ExtConfigs::SpecialOptionType::ReloadObjectViewer)
                             {

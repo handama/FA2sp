@@ -107,6 +107,7 @@ public:
 	static bool DrawCelltagTranslucent;
     static CPoint Waypoint_Text_ExtraOffset;
     static bool ExtWaypoints;
+    static bool Vera20kPlayerLocations;
     static bool ExtFacings;
     static bool ExtTilts;
     static bool ExtFacings_Drag;

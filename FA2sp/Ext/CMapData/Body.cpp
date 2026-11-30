@@ -201,10 +201,7 @@ int CMapDataExt::GetXPlusYLimit(int mapWidthPlusHeight)
 		std::abort(); // Such a map would overflow the overlay buffers
 	}
 
-	if (mapWidthPlusHeight >= 1024)
-		return 2048;
-
-	return mapWidthPlusHeight >= 512 ? 1024 : 512;
+	return MapFormat::OverlayStride(mapWidthPlusHeight);
 }
 
 std::vector<WORD> CMapDataExt::NewOverlay;
@@ -1106,10 +1103,10 @@ void CMapDataExt::AddCellTagExt(const char* lpTag, int dwPos)
     {
         for (int gy = Y - pIsoView->BrushSizeY / 2; gy <= Y + pIsoView->BrushSizeY / 2; gy++)
         {
-            if (!CMapDataExt::IsCoordInFullMap(gx, gy))
+            if (!CMapDataExt::IsCoordInFullMap(gx, gy) || !CIsoViewExt::CheckPackedCell(gx, gy))
                 continue;
 
-			int intKey = gx * 1000 + gy;
+			int intKey = gx * MapFormat::PackedCellBase + gy;
 			CINIExt::CurrentDocument->WriteString("CellTags", std::to_string(intKey).c_str(), lpTag);
         }
     }
@@ -2631,34 +2628,90 @@ int CMapDataExt::GetBuildingTypeIndex(const FString& ID)
 	return itr->second;
 }
 
+MapFormat::PlayerStartCells CMapDataExt::ReadPlayerWaypointCells(CINI& ini)
+{
+	MapFormat::PlayerStartCells cells{};
+	if (auto* section = ini.GetSection("Waypoints"))
+	{
+		FString key;
+		for (int id = 0; id < MapFormat::Vera20kMaxPlayerStarts; ++id)
+		{
+			key.Format("%d", id);
+			cells[id] = std::max(0, section->GetInteger(key));
+		}
+	}
+	return cells;
+}
+
+int CMapDataExt::GetPlayerWaypointLimit()
+{
+	if (!ExtConfigs::Vera20kPlayerLocations
+		|| CMapData::Instance->MapWidthPlusHeight > MapFormat::Vera20kMaxSpan)
+		return MapFormat::OriginalPlayerStarts;
+	return MapFormat::PlayerStartLimit(CINIExt::CurrentDocument->GetInteger("Basic", "MaxPlayers"));
+}
+
+int CMapDataExt::FirstOrdinaryWaypoint()
+{
+	return std::max(MapFormat::OriginalPlayerStarts, GetPlayerWaypointLimit());
+}
+
+void CMapDataExt::RedrawWaypointAt(int packedCell)
+{
+	auto& map = CMapData::Instance();
+	if (packedCell <= 0 || !map.FieldDataAllocated || !map.IsMultiOnly())
+		return;
+
+	const int x = packedCell / MapFormat::PackedCellBase;
+	const int y = packedCell % MapFormat::PackedCellBase;
+	if (!map.IsCoordInMap(x, y))
+		return;
+
+	for (int dx = -1; dx <= 1; ++dx)
+		for (int dy = -1; dy <= 1; ++dy)
+			if (map.IsCoordInMap(x + dx, y + dy))
+				map.UpdateMapPreviewAt(x + dx, y + dy);
+}
+
+void CMapDataExt::RedrawPlayerWaypoints(const MapFormat::PlayerStartCells* previous)
+{
+	if (!CMapData::Instance->FieldDataAllocated || !CMapData::Instance->IsMultiOnly() || SkipUpdateMinimap)
+		return;
+
+	if (previous)
+		for (const int cell : *previous)
+			RedrawWaypointAt(cell);
+	for (const int cell : ReadPlayerWaypointCells(CINIExt::CurrentDocument()))
+		RedrawWaypointAt(cell);
+
+	// Update() also changes the floating minimap's window state.
+	if (const auto window = CFinalSunDlg::Instance->MyViewFrame.Minimap.GetSafeHwnd())
+		::InvalidateRect(window, nullptr, FALSE);
+}
+
 int CMapDataExt::GetPlayerLocationCountAtCell(int x, int y)
 {
 	auto pThis = GetExtension();
 	if (!pThis->IsMultiOnly())
 		return 0;
+	const int span = pThis->MapWidthPlusHeight;
 	int count = 0;
-	for (int i = 0; i < 8; ++i)
+	int limit = 0;
+	for (int wx = std::max(0, x - 2); wx <= std::min(span - 1, x + 1); ++wx)
 	{
-		FString key;
-		key.Format("%d", i);
-		if (CINIExt::CurrentDocument->KeyExists("Waypoints", key))
+		for (int wy = std::max(0, y - 2); wy <= std::min(span - 1, y + 1); ++wy)
 		{
-			auto value = CINIExt::CurrentDocument->GetInteger("Waypoints", key);
-			if (value >= 0)
-			{
-				int wx = value / 1000;
-				int wy = value % 1000;
-				for (int lx = wx - 1; lx < wx + 3; ++lx)
-				{
-					for (int ly = wy - 1; ly < wy + 3; ++ly)
-					{
-						if (lx == x && ly == y)
-						{
-							count++;
-						}
-					}
-				}
-			}
+			const int index = pThis->GetCellAt(wx, wy)->Waypoint;
+			if (index < 0)
+				continue;
+			const auto key = CINIExt::CurrentDocument->GetKeyAt("Waypoints", index);
+			if (key.IsEmpty())
+				continue;
+			if (limit == 0)
+				limit = GetPlayerWaypointLimit();
+			const int id = atoi(key);
+			if (id >= 0 && id < limit)
+				++count;
 		}
 	}
 	return count;
@@ -2853,6 +2906,13 @@ void ObjectRecord::record(int recordType, bool exactObjects)
 		recordedFlages |= RecordType::Waypoint;
 		recordIniMap("Waypoints", WaypointList);
 	}
+	if (recordType & RecordType::MaxPlayers)
+	{
+		recordedFlages |= RecordType::MaxPlayers;
+		MaxPlayersValue.reset();
+		if (ini.KeyExists("Basic", "MaxPlayers"))
+			MaxPlayersValue = ini.GetString("Basic", "MaxPlayers");
+	}
 	if (recordType & RecordType::Celltag)
 	{
 		recordedFlages |= RecordType::Celltag;
@@ -2996,6 +3056,12 @@ void ObjectRecord::appendRecord(int recordType)
 	{
 		recordedFlages |= RecordType::Waypoint;
 		recordIniMap("Waypoints", WaypointList);
+	}
+	if (recordType & RecordType::MaxPlayers && !(recordedFlages & RecordType::MaxPlayers))
+	{
+		recordedFlages |= RecordType::MaxPlayers;
+		if (ini.KeyExists("Basic", "MaxPlayers"))
+			MaxPlayersValue = ini.GetString("Basic", "MaxPlayers");
 	}
 	if (recordType & RecordType::Celltag && !(recordedFlages & RecordType::Celltag))
 	{
@@ -3171,32 +3237,19 @@ void ObjectRecord::recover()
 		recoverIniValue("Tubes", TunnelList);
 		map->UpdateFieldTubeData(false);
 	}
+	if (recordFlags & RecordType::MaxPlayers)
+	{
+		if (MaxPlayersValue)
+			CINIExt::CurrentDocument->WriteString("Basic", "MaxPlayers", *MaxPlayersValue);
+		else
+			CINIExt::CurrentDocument->DeleteKey("Basic", "MaxPlayers");
+	}
 	if (recordFlags & RecordType::Waypoint)
 	{
-		std::map<int, FString> oriWps;
-		if (map->IsMultiOnly())
-			if (auto pSection = CINIExt::CurrentDocument->GetSection("Waypoints"))
-				for (const auto& data : pSection->GetEntities())
-					oriWps[atoi(data.first)] = data.second;
+		const auto previous = CMapDataExt::ReadPlayerWaypointCells(ini);
 		recoverIniMap("Waypoints", WaypointList);
-		if (map->IsMultiOnly())
-		{
-			for (int i = 0; i < map->CellDataCount; ++i)
-				map->CellDatas[i].Waypoint = -1;
-			for (const auto& data : oriWps)
-			{
-				if (data.first < 8)
-				{
-					int x = atoi(data.second) / 1000;
-					int y = atoi(data.second) % 1000;
-					int k, l;
-					for (k = -1; k < 2; k++)
-						for (l = -1; l < 2; l++)
-							map->UpdateMapPreviewAt(x + k, y + l);
-				}
-			}
-		}
 		map->UpdateFieldWaypointData(false);
+		CMapDataExt::RedrawPlayerWaypoints(&previous);
 	}
 	if (recordFlags & RecordType::Celltag)
 	{

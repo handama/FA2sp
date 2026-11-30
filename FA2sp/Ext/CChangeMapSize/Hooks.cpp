@@ -57,12 +57,9 @@ DEFINE_HOOK(499D56, CMapD_OnBNChangeMapSizeClicked_ValidCheck, 7)
         || cms.INT_Width + cms.INT_Height > CMapDataExt::MAX_MAP_WIDTH_PLUS_HEIGHT
         ) return 0x499E30;
 
-	CMapData::Instance->ResizeMap(
-		cms.INT_Left,
-		cms.INT_Top,
-		cms.INT_Width,
-		cms.INT_Height
-	);
+	MapRect rect{ cms.INT_Left, cms.INT_Top, cms.INT_Width, cms.INT_Height };
+	if (!CMapDataExt::GetExtension()->ResizeMapExt(&rect))
+		return 0x499E30;
 	CFinalSunDlg::Instance->MyViewFrame.pIsoView->RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
 	CFinalSunDlg::Instance->MyViewFrame.Minimap.Update();
 	pThis->CString_Width.Format("%d", cms.INT_Width);

@@ -159,6 +159,9 @@
     <ClInclude Include="FA2sp\Ext\CMapData\Body.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="FA2sp\Ext\CMapData\MapFormat.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="FA2sp\Ext\CFinalSunApp\Body.h">
       <Filter>头文件</Filter>
     </ClInclude>

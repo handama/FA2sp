@@ -3004,6 +3004,9 @@ void CViewObjectsExt::Redraw_PlayerLocation()
             FA2sp::Buffer.Format("Player %d", i);
             this->InsertString(FA2sp::Buffer, 23 + i, hPlayerLocation);
         }
+
+        if (ExtConfigs::Vera20kPlayerLocations)
+            this->InsertTranslatedString("StartpointsMore", Const_MorePlayerLocations, hPlayerLocation);
     }
 }
 
@@ -3626,7 +3629,7 @@ void CViewObjectsExt::DeleteCelltag(int X, int Y)
     {
         for (int gy = Y - pIsoView->BrushSizeY / 2; gy <= Y + pIsoView->BrushSizeY / 2; gy++)
         {
-            if (!CMapDataExt::IsCoordInFullMap(gx, gy))
+            if (!CMapDataExt::IsCoordInFullMap(gx, gy) || !MapFormat::CanPackCell(gx, gy))
                 continue;
 
             int nIndex = CMapData::Instance->GetCoordIndex(gx, gy);
@@ -4607,6 +4610,12 @@ bool CViewObjectsExt::UpdateEngine(int nData)
     InitializeOnUpdateEngine();
     if (nData >= 0)
         CViewObjectsExt::NeedChangeTreeViewSelect = true;
+
+    if (nData == Const_MorePlayerLocations)
+    {
+        CIsoViewExt::SelectMorePlayerLocation();
+        return true;
+    }
 
     do
     {

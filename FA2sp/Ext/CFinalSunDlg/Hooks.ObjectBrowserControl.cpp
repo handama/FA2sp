@@ -622,6 +622,16 @@ DEFINE_HOOK(461766, CIsoView_OnLButtonDown_PropertyBrush, 5)
     GET(const int, X, EDI);
     GET(const int, Y, ESI);
 
+    if (CIsoView::CurrentCommand->Command == CIsoViewExt::PlaceMorePlayerLocationCommand)
+    {
+        CIsoViewExt::PlaceMorePlayerLocation(X, Y);
+        return 0x466860;
+    }
+
+    if (CIsoView::CurrentCommand->Command == FACurrentCommand::WaypointHandle
+        && CIsoView::CurrentCommand->Type != 1 && !CIsoViewExt::CheckPackedCell(X, Y))
+        return 0x466860;
+
     if (CIsoViewExt::EnableLiveDistanceRuler)
     {
         if (CIsoViewExt::LiveDistanceRuler.empty() || 
@@ -1203,10 +1213,10 @@ DEFINE_HOOK(461766, CIsoView_OnLButtonDown_PropertyBrush, 5)
                     {
                         for (int gy = m.Y - pIsoView->BrushSizeY / 2; gy <= m.Y + pIsoView->BrushSizeY / 2; gy++)
                         {
-                            if (!CMapDataExt::IsCoordInFullMap(gx, gy))
+                            if (!CMapDataExt::IsCoordInFullMap(gx, gy) || !CIsoViewExt::CheckPackedCell(gx, gy))
                                 continue;
-                
-                            int intKey = gx * 1000 + gy;
+
+                            int intKey = gx * MapFormat::PackedCellBase + gy;
                             CINIExt::CurrentDocument->WriteString("CellTags", std::to_string(intKey).c_str(), CIsoView::CurrentCommand->ObjectID);
                         }
                     }         
@@ -1539,7 +1549,16 @@ DEFINE_HOOK(45BF73, CIsoView_OnMouseMove_PropertyBrush, 9)
         return 0x45CD6D;
     }
 
-    return CIsoView::CurrentCommand->Command == FACurrentCommand::WaypointHandle ? 0x45BF7C : 0x45C168;
+    if (CIsoView::CurrentCommand->Command == CIsoViewExt::PlaceMorePlayerLocationCommand)
+        return 0x45CD6D;
+
+    if (CIsoView::CurrentCommand->Command == FACurrentCommand::WaypointHandle)
+    {
+        if (CIsoView::CurrentCommand->Type != 1 && !CIsoViewExt::CheckPackedCell(X, Y))
+            return 0x45CD6D;
+        return 0x45BF7C;
+    }
+    return 0x45C168;
 }
 
 //DEFINE_HOOK(51AFB8, ObjectBrowserControl_OnSelectedChanged, 6)

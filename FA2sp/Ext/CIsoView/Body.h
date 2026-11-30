@@ -529,6 +529,11 @@ public:
     static MouseCommandRecord LastMouseCommand;
 	static void ChangeBrushSize_OnMouseMove();
 
+    static constexpr int PlaceMorePlayerLocationCommand = 0x28;
+    static void SelectMorePlayerLocation();
+    static void PlaceMorePlayerLocation(int x, int y);
+    static bool CheckPackedCell(int x, int y);
+
     static void BackupCurrentCommand();
     static bool RestoreCurrentCommand();
 

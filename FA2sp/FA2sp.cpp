@@ -98,6 +98,7 @@ int ExtConfigs::DisplayColor_Celltag;
 bool ExtConfigs::ForceNeutralSpecialColor;
 bool ExtConfigs::DrawCelltagTranslucent;
 bool ExtConfigs::ExtWaypoints;
+bool ExtConfigs::Vera20kPlayerLocations;
 bool ExtConfigs::ExtFacings;
 bool ExtConfigs::ExtTilts;
 bool ExtConfigs::ExtFacings_Drag;
@@ -370,6 +371,7 @@ void FA2sp::ExtConfigsInitialize()
 
 	ExtConfigs::DrawCelltagTranslucent = CINI::FAData->GetBool("ExtConfigs", "DrawCelltagTranslucent");
 	ExtConfigs::ExtWaypoints = CINI::FAData->GetBool("ExtConfigs", "ExtWaypoints");
+	ExtConfigs::Vera20kPlayerLocations = CINI::FAData->GetBool("ExtConfigs", "Vera20kPlayerLocations");
 	ExtConfigs::ExtFacings = CINI::FAData->GetBool("ExtConfigs", "ExtFacings");
 	ExtConfigs::ExtTilts = CINI::FAData->GetBool("ExtConfigs", "ExtTilts");
 	ExtConfigs::ExtFacings_Drag = CINI::FAData->GetBool("ExtConfigs", "ExtFacings.Drag");
@@ -1284,6 +1286,12 @@ void ExtConfigs::UpdateOptionTranslations()
 		.IniKey = "ExtWaypoints",
 		.Value = &ExtConfigs::ExtWaypoints,
 		.Type = ExtConfigs::SpecialOptionType::None});
+
+	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
+		.DisplayName = Translations::TranslateOrDefault("Options.Vera20kPlayerLocations", "Enable 120 player locations (VERA20k)"),
+		.IniKey = "Vera20kPlayerLocations",
+		.Value = &ExtConfigs::Vera20kPlayerLocations,
+		.Type = ExtConfigs::SpecialOptionType::ReloadObjectBrowser});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
 		.DisplayName = Translations::TranslateOrDefault("Options.ExtVariables", "Enable infinite local variables (Phobos B22+)"),

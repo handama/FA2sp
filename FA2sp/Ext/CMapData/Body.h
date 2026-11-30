@@ -1,5 +1,7 @@
 #pragma once
 
+#include "MapFormat.h"
+
 #include <CMapData.h>
 
 #include <unordered_map>
@@ -635,6 +637,7 @@ public:
         Measurements = 0x00000800,
         GeometricAnnotation = 0x00001000,
         LocalSize = 0x00002000,
+        MaxPlayers = 0x00004000,
     };
     int recordFlags = 0;
     int recordedFlages = 0;
@@ -649,6 +652,7 @@ public:
     FMap<std::vector<FString>> BasenodeList;
     std::vector<FString> TunnelList;
     FMap<FString> WaypointList;
+    std::optional<FString> MaxPlayersValue;
     FMap<FString> CelltagList;
     FMap<FString> AnnotationList;
     FMap<FString> GeometricAnnotationList;
@@ -996,6 +1000,11 @@ public:
     static void UpdateFieldAircraftData_RedrawMinimap();
 
     static int GetPlayerLocationCountAtCell(int x, int y);
+    static MapFormat::PlayerStartCells ReadPlayerWaypointCells(CINI& ini);
+    static int GetPlayerWaypointLimit();
+    static int FirstOrdinaryWaypoint();
+    static void RedrawWaypointAt(int packedCell);
+    static void RedrawPlayerWaypoints(const MapFormat::PlayerStartCells* previous = nullptr);
     static int GetBuildingTypeIndex(const FString& ID);
 	static CustomTile* GetCustomTile(int tileIndex);
 	static int GetCustomTileSet(int tileIndex);

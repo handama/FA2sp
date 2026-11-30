@@ -8,6 +8,40 @@
 
 bool CMapDataExt::ResizeMapExt(MapRect* const pRect)
 {
+	const int x_move = pRect->Width - Size.Width + pRect->Top - pRect->Left;
+	const int y_move = pRect->Top + pRect->Left;
+	if (pRect->Width + pRect->Height > MapFormat::PackedCellBase)
+	{
+		const auto conflicts = [&](int x, int y) {
+			x += x_move;
+			y += y_move;
+			return y >= MapFormat::PackedCellBase && x > 0 && x + y > pRect->Width
+				&& x + y <= pRect->Width + 2 * pRect->Height && std::abs(x - y) < pRect->Width;
+		};
+		const auto sectionConflicts = [&](const char* name, bool coordinateInKey) {
+			if (auto* section = INI.GetSection(name))
+			{
+				for (const auto& [key, value] : section->GetEntities())
+				{
+					const int cell = atoi(coordinateInKey ? key : value);
+					if (cell > 0 && conflicts(cell / MapFormat::PackedCellBase, cell % MapFormat::PackedCellBase))
+						return true;
+				}
+			}
+			return false;
+		};
+		if (sectionConflicts("Waypoints", false) || sectionConflicts("CellTags", true)
+			|| std::any_of(TerrainDatas.begin(), TerrainDatas.end(),
+				[&](const auto& terrain) { return !terrain.Flag && conflicts(terrain.Y, terrain.X); }))
+		{
+			::MessageBoxA(CFinalSunDlg::Instance->GetSafeHwnd(),
+				Translations::TranslateOrDefault("Vera20k.ResizePackedCell",
+					"Resizing would move a waypoint, terrain object or cell tag to a cell whose low coordinate is 1000 or higher."),
+				Translations::TranslateOrDefault("Error", "Error"), MB_OK | MB_ICONWARNING);
+			return false;
+		}
+	}
+
 	CMeasurementToolbox::CancelPendingMeasurements();
 	TempValueHolder tmp(CIsoViewExt::SkipMapScreenConvert, true);
 	std::vector<FString> BuildingList;
@@ -18,8 +52,6 @@ bool CMapDataExt::ResizeMapExt(MapRect* const pRect)
 	FMap<FString> CelltagList;
 	CellData* oldCellDatas = CellDatas;
 
-	int ow = Size.Width;
-	int oh = Size.Height;
 	int os = MapWidthPlusHeight;
 
 	auto recordIniValue = [this](const char* lpName, std::vector<FString>& list)
@@ -83,16 +115,7 @@ bool CMapDataExt::ResizeMapExt(MapRect* const pRect)
 	IsoPackData = NULL;
 	IsoPackDataCount = 0;
 
-	int x_move = 0;
-	int y_move = 0;
-
-	x_move += (pRect->Width - ow);
-	x_move += pRect->Top;
-	y_move += pRect->Top;
-	x_move += -pRect->Left;
-	y_move += pRect->Left;
-
-	// copy tiles now
+	// Copy tiles at the offset checked above.
 	for (int x = 0; x < os; x++)
 	{
 		for (int y = 0; y < os; y++)

@@ -184,68 +184,70 @@ DEFINE_HOOK(42B2EA, CFinalSunDlg_SaveMap_SkipStringDTOR, C)
     return 0x42B30F;
 }
 
+static int GetSavedPlayerWaypointLimit(CINI& ini)
+{
+    const int declared = ini.GetInteger("Basic", "MaxPlayers");
+    return ExtConfigs::Vera20kPlayerLocations || declared > MapFormat::OriginalPlayerStarts
+        ? MapFormat::PlayerStartLimit(declared) : MapFormat::OriginalPlayerStarts;
+}
+
+static void UpdatePlayerStartHeader(CINIExt& ini)
+{
+    auto& map = CMapData::Instance();
+    if (!map.IsMultiOnly())
+        return;
+
+    const auto cells = CMapDataExt::ReadPlayerWaypointCells(ini);
+    const int limit = GetSavedPlayerWaypointLimit(ini);
+    int count = 0;
+    FString key;
+    FString value;
+    for (int id = 0; id < limit; ++id)
+    {
+        const int cell = cells[id];
+        const int x = cell / MapFormat::PackedCellBase;
+        const int y = cell % MapFormat::PackedCellBase;
+        if (!map.IsCoordInMap(x, y))
+            continue;
+
+        key.Format("Waypoint%d", ++count);
+        value.Format("%d,%d", (7680 * (y - x) / 256 + 15360) / 60,
+            3840 * (x + y + 1) / 256 / 30);
+        ini.WriteString("Header", key, value);
+    }
+
+    for (int i = count + 1; i <= MapFormat::Vera20kMaxPlayerStarts; ++i)
+    {
+        key.Format("Waypoint%d", i);
+        ini.DeleteKey("Header", key);
+    }
+    ini.WriteString("Header", "NumberStartingPoints", STDHelpers::IntToString(count));
+
+    struct GetHeaderRect
+    {
+        static void Get(int& startx, int& starty, int& width, int& height)
+        {
+            JMP_STD(0x523DD0);
+        }
+    };
+    int startx, starty, width, height;
+    GetHeaderRect::Get(startx, starty, width, height);
+    ini.WriteString("Header", "StartX", STDHelpers::IntToString(startx));
+    ini.WriteString("Header", "StartY", STDHelpers::IntToString(starty));
+    ini.WriteString("Header", "Width", STDHelpers::IntToString(width));
+    ini.WriteString("Header", "Height", STDHelpers::IntToString(height));
+}
+
 bool SaveMapExt::SaveMapSilent(FString filepath, bool panic)
 {
     auto ini = &CINIExt::CurrentDocument;
     FString buffer;
-    FString buffer2;
 
     int previewOption = 1;
     if (!panic)
     {
         SaveMapExt::StopTimer();
         CIsoViewExt::SetStatusBarText(Translations::TranslateOrDefault("SavingMap", "Saving map..."));
-        struct GetHeaderRect
-        {
-            static void Get(int& startx, int& starty, int& width, int& height)
-            {
-                JMP_STD(0x523DD0);
-            }
-        };
-        if (CMapData::Instance->IsMultiOnly())
-        {
-            // Create [Header]
-            int i;
-            int wp_count = 0;
-            int xw[8] = { 0,0,0,0,0,0,0,0 };
-            int yw[8] = { 0,0,0,0,0,0,0,0 };
-            for (i = 0; i < 8; i++)
-            {
-                buffer.Format("%d", i);
-                if (ini->KeyExists("Waypoints", buffer))
-                {
-                    auto value = ini->GetString("Waypoints", buffer);
-                    int x = atoi(value) / 1000;
-                    int y = atoi(value) % 1000;
-                    xw[wp_count] = (7680 * (y - x) / 256 + 15360) / 60;
-                    yw[wp_count] = 3840 * (x + y + 1) / 256 / 30;
-                    wp_count++;
-                }
-            }
-
-            buffer.Format("%d", wp_count);
-            ini->WriteString("Header", "NumberStartingPoints", buffer);
-
-            for (i = 0; i < 8; i++)
-            {
-                buffer.Format("Waypoint%d", i + 1);
-                buffer2.Format("%d,%d", xw[i], yw[i]);
-                ini->WriteString("Header", buffer, buffer2);
-            }
-
-            int startx, starty, width, height;
-            GetHeaderRect::Get(startx, starty, width, height);
-
-            buffer.Format("%d", height);
-            ini->WriteString("Header", "Height", buffer);
-            buffer.Format("%d", width);
-            ini->WriteString("Header", "Width", buffer);
-            buffer.Format("%d", startx);
-            ini->WriteString("Header", "StartX", buffer);
-            buffer.Format("%d", starty);
-            ini->WriteString("Header", "StartY", buffer);
-        }
-
         previewOption = ini->GetInteger("FA2spVersionControl", "LastPreviewOption", 2);
     }
 
@@ -268,7 +270,10 @@ bool SaveMapExt::SaveMapSilent(FString filepath, bool panic)
 bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, int previewOption, bool showDialog, bool panic)
 {
     if (!panic)
+    {
         SaveMapExt::ResetTimer();
+        UpdatePlayerStartHeader(*reinterpret_cast<CINIExt*>(pINI));
+    }
 
     if (SaveMapExt::IsAutoSaving)
         previewOption = 1;
@@ -407,6 +412,7 @@ bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, 
             pINI->WriteString("Preview", "Size", pSize);
 
             std::vector<MapCoord> PlayerLocations;
+            const int playerLimit = GetSavedPlayerWaypointLimit(*pINI);
 
             for (auto& cell : CMapDataExt::CellDataExts)
             {
@@ -424,7 +430,7 @@ bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, 
                 {
                     auto pSection = CINIExt::CurrentDocument->GetSection("Waypoints");
                     auto& pWP = *pSection->GetKeyAt(cell.Waypoint);
-                    if (atoi(pWP) < 8)
+                    if (const int id = atoi(pWP); id >= 0 && id < playerLimit)
                     {
                         bool found = false;
                         MapCoord pl;

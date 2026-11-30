@@ -1259,6 +1259,26 @@ DEFINE_HOOK(4A98B0, CMapData_DeleteAircraft, 7)
 	return 0x4AA0AF;
 }
 
+DEFINE_HOOK(4B17A0, CMapData_SetTerrainData_PackedCellLimit, 7)
+{
+	GET(CMapData*, map, ECX);
+	GET_STACK(int, index, 0x8);
+	if (map->MapWidthPlusHeight > 0 && index >= 0
+		&& !CIsoViewExt::CheckPackedCell(map->GetXFromCoordIndex(index), map->GetYFromCoordIndex(index)))
+		return 0x4B1B43; // ret 0xC, before the native prologue.
+	return 0;
+}
+
+DEFINE_HOOK(4AFA90, CMapData_AddCellTag_PackedCellLimit, 7)
+{
+	GET(CMapData*, map, ECX);
+	GET_STACK(int, index, 0x8);
+	if (map->MapWidthPlusHeight > 0 && index >= 0
+		&& !CIsoViewExt::CheckPackedCell(map->GetXFromCoordIndex(index), map->GetYFromCoordIndex(index)))
+		return 0x4AFD60; // ret 8, before the native prologue.
+	return 0;
+}
+
 DEFINE_HOOK(4A67D0, CMapData_UpdateWaypoints, 6)
 {
 	GET(CMapData*, pThis, ECX);
@@ -1276,23 +1296,15 @@ DEFINE_HOOK(4A67D0, CMapData_UpdateWaypoints, 6)
 			int i = 0;
 			for (const auto& data : pSection->GetEntities())
 			{
-				int x =  atoi(data.second) / 1000;
-				int y =  atoi(data.second) % 1000;
-				int pos = pThis->GetCoordIndex(x, y);
-				if (pos >= 0 && pos < pThis->CellDataCount)
-					pThis->CellDatas[pos].Waypoint = i;
-
-				if (pThis->IsMultiOnly())
-				{
-					int k, l;
-					for (k = -1; k < 2; k++)
-						for (l = -1; l < 2; l++)
-							if (CMapDataExt::IsInMapPreviewRect(x + k, y + l))
-								pThis->UpdateMapPreviewAt(x + k, y + l);
-				}
-				i++;
+				const int packedCell = atoi(data.second);
+				const int x = packedCell / MapFormat::PackedCellBase;
+				const int y = packedCell % MapFormat::PackedCellBase;
+				if (pThis->IsCoordInMap(x, y) && i <= SHRT_MAX)
+					pThis->CellDatas[pThis->GetCoordIndex(x, y)].Waypoint = i;
+				++i;
 			}
 		}
+		CMapDataExt::RedrawPlayerWaypoints();
 	}
 	return 0x4A6FA3;
 }
@@ -1306,19 +1318,10 @@ DEFINE_HOOK(4A7CB0, CMapData_DeleteWaypoints, 7)
 		if (index < pSection->GetEntities().size())
 		{
 			auto& value = *pSection->GetValueAt(index);
-			int x = atoi(value) / 1000;
-			int y = atoi(value) % 1000;
+			const int packedCell = atoi(value);
 			CINIExt::CurrentDocument->DeleteKey(pSection, *pSection->GetKeyAt(index));
 			pThis->UpdateFieldWaypointData(false);
-
-			if (pThis->IsMultiOnly())
-			{
-				int k, l;
-				for (k = -1; k < 2; k++)
-					for (l = -1; l < 2; l++)
-						if (CMapDataExt::IsInMapPreviewRect(x + k, y + l))
-							pThis->UpdateMapPreviewAt(x + k, y + l);
-			}
+			CMapDataExt::RedrawWaypointAt(packedCell);
 		}
 	}
 	
@@ -1420,6 +1423,16 @@ DEFINE_HOOK(4A2872, CMapData_UpdateMapPreviewAt_OverlayColor, 7)
 	}
 
 	return 0;
+}
+
+DEFINE_HOOK(4A2927, CMapData_UpdateMapPreviewAt_PlayerLocation, 5)
+{
+	const int waypoint = static_cast<int>(R->EAX());
+	// The overwritten short jump is relative to the host code, so resume at
+	// the selected branch explicitly instead of replaying it in the trampoline.
+	const bool isStart = waypoint < CMapDataExt::GetPlayerWaypointLimit()
+		&& (waypoint >= 0 || !ExtConfigs::Vera20kPlayerLocations);
+	return isStart ? 0x4A293A : 0x4A292C;
 }
 
 DEFINE_HOOK(4A28B1, CMapData_UpdateMapPreviewAt_Terrain, 7)

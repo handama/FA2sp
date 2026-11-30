@@ -3,6 +3,7 @@
 #include <Helpers/Macro.h>
 
 #include "../../Logger.h"
+#include "../../FA2sp.h"
 
 #include "../../Algorithms/base64.h"
 #include "../../Algorithms/lcw.h"
@@ -64,7 +65,10 @@ void CMapDataExt::PackExt(bool UpdatePreview, bool Description)
 		INI.DeleteSection("IsoMapPack5");
 		INI.DeleteSection("Digest");
 
-		bool needNewIniFormat = INI.GetInteger("Basic", "NewINIFormat", 4) > 4;
+		const bool preferVera20kFormat = ExtConfigs::Vera20kPlayerLocations
+			&& MapWidthPlusHeight <= MapFormat::Vera20kMaxSpan;
+		bool needNewIniFormat = !preferVera20kFormat
+			&& INI.GetInteger("Basic", "NewINIFormat", 4) > 4;
 		if (!needNewIniFormat)
 		{
 			for (const auto& cellExt : CellDataExts)
@@ -199,10 +203,9 @@ DEFINE_HOOK(49EF81, CMapData_UnPack_OverlayData, 8)
 	CMapDataExt::NewOverlay = std::vector<WORD>(CMapDataExt::X_PLUS_Y_LIMIT * CMapDataExt::X_PLUS_Y_LIMIT, 0xFFFF);
 	CMapDataExt::NewOverlayData = std::vector<BYTE>(CMapDataExt::X_PLUS_Y_LIMIT * CMapDataExt::X_PLUS_Y_LIMIT, 0);
 
-	int mapINIformat = pThis->INI.GetInteger("Basic", "NewINIFormat", 4);
-	bool needNewIniFormat = mapINIformat > 4;
-	if (needNewIniFormat)
-		CMapDataExt::NewINIFormat = mapINIformat;
+	const int mapINIformat = pThis->INI.GetInteger("Basic", "NewINIFormat", 4);
+	const bool needNewIniFormat = mapINIformat > 4;
+	CMapDataExt::NewINIFormat = needNewIniFormat ? mapINIformat : 4;
 
 	std::string ovr = "";
 	if (auto pSection = pThis->INI.GetSection("OverlayPack"))
@@ -213,18 +216,13 @@ DEFINE_HOOK(49EF81, CMapData_UnPack_OverlayData, 8)
 		}
 		ovr = base64::decode(ovr.data());
 		ovr = lcw::decompress(ovr.data(), ovr.size());
-		if (needNewIniFormat)
-		{
-			memcpy(pThis->NewOverlay.data(), ovr.data(), std::min(pThis->NewOverlay.size() * 2, ovr.size()));
-		}
-		else
-		{
-			for (size_t i = 0; i < std::min(pThis->NewOverlay.size(), ovr.size()); ++i) 
-			{
-				BYTE overlay = static_cast<BYTE>(ovr[i]);
-				pThis->NewOverlay[i] = static_cast<WORD>(overlay == 0xFF ? 0xFFFF : overlay);
-			}
-		}
+		MapFormat::ReadOverlayPlane(ovr, needNewIniFormat ? 2u : 1u,
+			CMapDataExt::X_PLUS_Y_LIMIT, pThis->NewOverlay,
+			[needNewIniFormat](const unsigned char* cell) -> WORD {
+				if (needNewIniFormat)
+					return WORD(cell[0] | (cell[1] << 8));
+				return cell[0] == 0xFF ? 0xFFFF : cell[0];
+			});
 	}
 	ovr = "";
 	if (auto pSection = pThis->INI.GetSection("OverlayDataPack"))
@@ -235,7 +233,8 @@ DEFINE_HOOK(49EF81, CMapData_UnPack_OverlayData, 8)
 		}
 		ovr = base64::decode(ovr.data());
 		ovr = lcw::decompress(ovr.data(), ovr.size());
-		memcpy(pThis->NewOverlayData.data(), ovr.data(), std::min(pThis->NewOverlayData.size(), ovr.size()));
+		MapFormat::ReadOverlayPlane(ovr, 1, CMapDataExt::X_PLUS_Y_LIMIT,
+			pThis->NewOverlayData, [](const unsigned char* cell) { return cell[0]; });
 	}
 
 	return 0x49F440;

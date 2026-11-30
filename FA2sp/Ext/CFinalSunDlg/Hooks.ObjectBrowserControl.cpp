@@ -574,34 +574,7 @@ DEFINE_HOOK(4347B8, CFinalSunDlg_OnEditUndo, 6)
         // drop any pending AutoConnect preview first: it writes live onto the
         // map and holds a stale start state, which would corrupt the undo
         CViewObjectsExt::AutoConnect_Cancel();
-        // also remove the undone batch (AutoConnect or manual single segment)
-        // from the cross-batch avoidance history
         CViewObjectsExt::AutoConnect_UndoLastBatch();
-        if (!CViewObjectsExt::CliffConnectionCoordRecords.empty())
-        {
-            CViewObjectsExt::CliffConnectionCoord = CViewObjectsExt::CliffConnectionCoordRecords.back();
-            CViewObjectsExt::CliffConnectionCoordRecords.pop_back();
-            if (CViewObjectsExt::CliffConnectionCoordRecords.empty())
-                CViewObjectsExt::PlaceConnectedTile_Start = true;
-        }
-        if (!CViewObjectsExt::LastPlacedCTRecords.empty())
-        {
-            CViewObjectsExt::LastPlacedCT = CViewObjectsExt::LastPlacedCTRecords.back();
-            CViewObjectsExt::LastPlacedCTRecords.pop_back();
-        }
-        if (!CViewObjectsExt::LastCTTileRecords.empty())
-        {
-            CViewObjectsExt::LastCTTile = CViewObjectsExt::LastCTTileRecords.back();
-            CViewObjectsExt::LastCTTileRecords.pop_back();
-        }
-        if (!CViewObjectsExt::LastHeightRecords.empty())
-        {
-            CViewObjectsExt::CliffConnectionHeight = CViewObjectsExt::LastHeightRecords.back();
-            CViewObjectsExt::LastHeightRecords.pop_back();
-            CViewObjectsExt::NextCTHeightOffset = 0;
-            CViewObjectsExt::HeightChanged = false;
-        }
-        CViewObjectsExt::LastSuccessfulIndex = -1;
     }
     
     return 0;

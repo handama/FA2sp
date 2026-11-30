@@ -4093,7 +4093,7 @@ bool CMapDataExt::CellCannotDrag(int x, int y)
 
 bool CMapDataExt::IsHiddenCell(CellData* pCell)
 {
-    return pCell->Flag.IsHiddenCell || (*CTileTypeClass::Instance)[pCell->TileIndex > TileDataCount ? 0 : pCell->TileIndex].IsHidden;
+    return pCell->Flag.IsHiddenCell || (*CTileTypeClass::Instance)[pCell->TileIndex >= TileDataCount ? 0 : pCell->TileIndex].IsHidden;
 }
 
 void CMapDataExt::RaiseVertices(int X, int Y, bool raise, bool IgnoreMorphable, bool steep)

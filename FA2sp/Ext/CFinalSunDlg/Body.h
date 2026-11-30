@@ -109,56 +109,56 @@ class ConnectedTiles
 
         bool Opposite;
 
-        bool GetNextSide(bool opposite)
+        bool GetNextSide(bool opposite) const
         {
             if (opposite)
                 return Side0;
             else
                 return Side1;
         }
-        bool GetNextSide()
+        bool GetNextSide() const
         {
             if (Opposite)
                 return Side0;
             else
                 return Side1;
         }
-        int GetNextDirection(bool opposite)
+        int GetNextDirection(bool opposite) const
         {
             if (opposite)
                 return Direction0;
             else
                 return Direction1;
         }
-        int GetThisDirection(bool opposite)
+        int GetThisDirection(bool opposite) const
         {
             if (opposite)
                 return Direction1;
             else
                 return Direction0;
         }
-        int GetNextDirection()
+        int GetNextDirection() const
         {
             if (Opposite)
                 return Direction0;
             else
                 return Direction1;
         }
-        MapCoord GetNextConnectionPoint(bool opposite)
+        MapCoord GetNextConnectionPoint(bool opposite) const
         {
             if (opposite)
                 return ConnectionPoint0;
             else
                 return ConnectionPoint1;
         }
-        int GetNextHeightOffset(bool opposite)
+        int GetNextHeightOffset(bool opposite) const
         {
             if (opposite)
                 return -HeightAdjust;
             else
                 return HeightAdjust;
         }
-        int GetNextHeightOffset()
+        int GetNextHeightOffset() const
         {
             if (Opposite)
                 return -HeightAdjust;
@@ -181,7 +181,7 @@ public:
     int ToSetPress[10];
     // AutoConnect planning parameters (defaults per Type, INI-overridable)
     double AutoWeaveAmplitude;      // soft lateral limit base; hard limit = 2x
-    bool AutoSingleVariantPenalty;  // penalize consecutive identical 1-variant pieces
+    bool AutoSingleVariantPenalty;  // prefer varied shapes and variants when auto-placing
     int AutoBacktrackSteps;         // segments to drop when planning dead-ends
 };
 struct ConnectedTileInfo
@@ -365,7 +365,6 @@ public:
 
 
     static MapCoord CliffConnectionCoord;
-    static std::vector<MapCoord> CliffConnectionCoordRecords;
     static int CliffConnectionTile;
     static int CliffConnectionHeight;
     static int CliffConnectionHeightAdjust;
@@ -393,15 +392,12 @@ public:
     }
 
     static std::vector<ConnectedTileSet> ConnectedTileSets;
-    static std::vector<ConnectedTiles> LastPlacedCTRecords;
     static ConnectedTiles LastPlacedCT;
     static ConnectedTiles ThisPlacedCT;
     static int LastTempPlacedCTIndex;
     static int LastTempFacing;
 
     static int LastCTTile;
-    static std::vector<int> LastCTTileRecords;
-    static std::vector<int> LastHeightRecords;
 
     //static CINI ConnectedTileDrawer;
 
@@ -502,7 +498,7 @@ public:
     static void PlaceConnectedTile_OnLButtonDown(int X, int Y);
     // AutoConnect (virtual placement) session entry points
     static void AutoConnect_UpdatePreview(int X, int Y);
-    static bool AutoConnect_OnClick(int X, int Y);
+    static void AutoConnect_OnClick(int X, int Y);
     static void AutoConnect_Cancel();
     static void AutoConnect_UndoLastBatch();
     static void AutoConnect_ResetHistory();

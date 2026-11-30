@@ -4582,7 +4582,6 @@ void CViewObjectsExt::InitializeOnUpdateEngine()
     CViewObjectsExt::CliffConnectionHeight = -1;
     CViewObjectsExt::LastCTTile = -1;
     CViewObjectsExt::CliffConnectionTile = -1;
-    CViewObjectsExt::CliffConnectionCoordRecords.clear();
     CViewObjectsExt::LastPlacedCT.Index = -1;
     CViewObjectsExt::ThisPlacedCT.Index = -1;
     CViewObjectsExt::LastTempPlacedCTIndex = -1;
@@ -4590,9 +4589,6 @@ void CViewObjectsExt::InitializeOnUpdateEngine()
     CViewObjectsExt::LastSuccessfulIndex = -1;
     CViewObjectsExt::NextCTHeightOffset = 0;
     CViewObjectsExt::HeightChanged = false;
-    CViewObjectsExt::LastPlacedCTRecords.clear();
-    CViewObjectsExt::LastCTTileRecords.clear();
-    CViewObjectsExt::LastHeightRecords.clear();
     CViewObjectsExt::LastPlacedCT.HeightAdjust = 0;
     CViewObjectsExt::CliffConnectionHeightAdjust = 0;
     if (CIsoView::CurrentCommand->Command != 0x17 && CIsoView::CurrentCommand->Command != 0x25)

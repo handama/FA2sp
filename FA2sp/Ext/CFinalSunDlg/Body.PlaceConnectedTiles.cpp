@@ -13,12 +13,18 @@
 #include "../CMapData/Body.h"
 #include "../../Miscs/MultiSelection.h"
 
+#include <cmath>
+#include <limits>
+#include <optional>
+#include <queue>
+#include <tuple>
+#include <utility>
+
 std::unordered_map<int, ConnectedTileInfo> CViewObjectsExt::TreeView_ConnectedTileMap;
 std::vector<ConnectedTileSet> CViewObjectsExt::ConnectedTileSets;
 int CViewObjectsExt::CurrentConnectedTileType;
 
 MapCoord CViewObjectsExt::CliffConnectionCoord = { -1, -1 };
-std::vector<MapCoord> CViewObjectsExt::CliffConnectionCoordRecords;
 int CViewObjectsExt::CliffConnectionTile;
 // -1 marks "no connection point yet". It must NOT be confused with the connection
 // point coordinate: on the map border a placement legitimately leaves the
@@ -30,7 +36,6 @@ int CViewObjectsExt::CliffConnectionHeightAdjust;
 ConnectedTiles CViewObjectsExt::LastPlacedCT;
 int CViewObjectsExt::LastTempPlacedCTIndex;
 int CViewObjectsExt::LastTempFacing;
-std::vector<ConnectedTiles> CViewObjectsExt::LastPlacedCTRecords;
 ConnectedTiles CViewObjectsExt::ThisPlacedCT;
 int CViewObjectsExt::LastCTTile;
 int CViewObjectsExt::LastSuccessfulIndex;
@@ -42,8 +47,6 @@ bool CViewObjectsExt::PlaceConnectedTile_Start = false;
 bool CViewObjectsExt::PlaceConnectedTile_AutoConnect = false;
 bool CViewObjectsExt::HeightChanged;
 bool CViewObjectsExt::IsInPlaceCliff_OnMouseMove;
-std::vector<int> CViewObjectsExt::LastCTTileRecords;
-std::vector<int> CViewObjectsExt::LastHeightRecords;
 
 // ===================== AutoConnect virtual placement =====================
 // While planning a path, tile writes are redirected into an in-memory segment
@@ -73,133 +76,224 @@ namespace AutoConnect
         int LastTempFacing;
     };
 
-    struct Segment
+    struct TileWrites
     {
-        std::map<int, CellData> Cells;                  // dwpos -> new cell value (tile body)
-        std::map<int, CellData> FixCells;               // dwpos -> junction patch cell value
-        std::map<int, std::pair<int, int>> Overlays;    // dwpos -> {overlay, overlayData}
-        SegmentState Before;
+        std::map<int, CellData> Cells;
+        std::map<int, CellData> FixCells;
+        std::map<int, std::pair<int, int>> Overlays;
+
+        bool Empty() const { return Cells.empty() && FixCells.empty() && Overlays.empty(); }
     };
 
-    // one committed placement batch: an AutoConnect path or a manual single
-    // segment (the result of one left-click commit)
+    enum TerrainFamily : unsigned char { Other = 0, Cliff = 1, Shore = 2 };
+
+    static constexpr int FirstLongShoreOffset = 40; // shore41 and shore42 use zero-based tile offsets.
+    static constexpr int LongShoreSpacing = 10;
+
+    struct TileTraits
+    {
+        unsigned char Families = Other;
+        signed char LongShore = -1;
+    };
+
+    static std::vector<TileTraits> g_TileTraits;
+
+    static TileTraits TraitsOf(int tile)
+    {
+        return tile >= 0 && tile < g_TileTraits.size() ? g_TileTraits[tile] : TileTraits{};
+    }
+
+    struct PieceHistory
+    {
+        std::array<int, 4> Shapes{ -1, -1, -1, -1 };
+        std::array<int, 4> Variants{ -1, -1, -1, -1 };
+        struct ShorePositions
+        {
+            int First = -1;
+            int Last = -1;
+        };
+        std::array<ShorePositions, 2> LongShores{};
+        int ShoreCount = 0;
+
+        bool AllowsShore(int tile) const
+        {
+            const auto kind = TraitsOf(tile).LongShore;
+            return kind < 0 || LongShores[kind].Last < 0 || ShoreCount - LongShores[kind].Last > LongShoreSpacing;
+        }
+
+        bool AllowsShoreClosure() const
+        {
+            return std::none_of(LongShores.begin(), LongShores.end(), [&](const auto& positions) {
+                // The first and last occurrences are adjacent around the seam.
+                return positions.First != positions.Last
+                    && ShoreCount - 1 - positions.Last + positions.First < LongShoreSpacing;
+            });
+        }
+
+        void Push(const SegmentState& state, bool writesTerrain)
+        {
+            std::shift_right(Shapes.begin(), Shapes.end(), 1);
+            std::shift_right(Variants.begin(), Variants.end(), 1);
+            Shapes.front() = state.LastCT.Index;
+            Variants.front() = state.LastCTTile;
+
+            // Overlay IDs can have the same number as a terrain tile.
+            const auto traits = writesTerrain ? TraitsOf(state.LastCTTile) : TileTraits{};
+            if (traits.Families & Shore)
+            {
+                if (traits.LongShore >= 0)
+                {
+                    auto& positions = LongShores[traits.LongShore];
+                    if (positions.First < 0)
+                        positions.First = ShoreCount;
+                    positions.Last = ShoreCount;
+                }
+                ++ShoreCount;
+            }
+        }
+
+        static int RepeatCost(const std::array<int, 4>& recent, int piece)
+        {
+            int cost = 0;
+            for (size_t i = 0; i < recent.size(); ++i)
+                if (recent[i] == piece)
+                    cost += static_cast<int>(recent.size() - i);
+            return cost;
+        }
+    };
+
+    struct Segment : TileWrites
+    {
+        SegmentState After;
+        PieceHistory Recent;
+    };
+
     struct CommittedBatch
     {
-        std::map<int, CellData> Cells;                  // tile bodies
-        std::map<int, CellData> FixCells;               // junction patches
-        std::map<int, std::pair<int, int>> Overlays;    // overlays
+        TileWrites Writes;
+        SegmentState Before;
+        PieceHistory Recent;
     };
+
+    enum class PreviewMode { None, Path, Single, Closure };
 
     struct Session
     {
-        bool Active = false;                // start point confirmed, target expected
-        bool Previewing = false;            // preview currently applied to the map
+        bool Active = false;
+        bool Previewing = false;
+        bool Closed = false;
         MapCoord Start;
         MapCoord Target;
-        int LastPreviewPos = -1;            // dedupe mousemove replanning
+        MapCoord FlowStart;
+        PreviewMode LastMode = PreviewMode::None;
+        int LastPreviewPos = -1;
         SegmentState SessionBefore;
+        std::optional<Segment> First;
         std::vector<Segment> Segments;
-        std::map<int, CellData> MergedCells;            // tile bodies of all accepted segments
-        std::map<int, CellData> MergedFixCells;         // junction patches of all accepted segments
-        std::map<int, CellData> OldCells;               // real values before preview applied
-        std::map<int, std::pair<int, int>> OldOverlays; // real {overlay, overlayData} before preview applied
+        TileWrites Merged;
+        TileWrites Original;
 
-        // Persisted across chained AutoConnect batches within one placement
-        // flow. Used so later batches also avoid cells already committed by
-        // earlier batches.
-        std::vector<CommittedBatch> CommittedBatches;           // per-batch history (for undo)
-        std::map<int, CellData> CommittedCells;                 // aggregate tile bodies of all committed batches
-        std::map<int, CellData> CommittedFixCells;              // aggregate junction patches of all committed batches
-        std::map<int, std::pair<int, int>> CommittedOverlays;   // aggregate overlays of all committed batches
-        CommittedBatch PendingManualBatch;                      // scratch buffer for a single manual placement
+        std::vector<CommittedBatch> CommittedBatches;
+        TileWrites Committed;
     };
 
-    Session g_Session;
-    bool g_VirtualPlacing = false;
-    Segment* g_pCurrentSegment = nullptr;
-    CommittedBatch* g_pCurrentManualBatch = nullptr;
+    static Session g_Session;
 
-    // ===================== Closure (head-to-tail) planning =====================
-    // The connection state of a placed tile is fully described by the triple
-    // (LastPlacedCT.Index, LastPlacedCT.Opposite, CliffConnectionCoord). If the
-    // last tile of a closing path ends with the same triple as the flow's very
-    // first tile, the loop is closed: the next tile would land exactly on the
-    // first tile, i.e. the first and the last tile fully overlap.
-    bool ClosureFirstRecorded = false;              // the first tile has been captured
-    bool ClosureFirstPending = true;                // the flow's real first tile is not locked yet; virtual plans only stage it
-    MapCoord ClosureFlowStart{ -1, -1 };            // flow start anchor P
-    int ClosureFirstIndex = -1;                     // first tile triple: tile index
-    bool ClosureFirstOpposite = false;              // first tile triple: opposite
-    MapCoord ClosureFirstCoord{ -1, -1 };           // first tile triple: anchor after it
-    int ClosureFirstVariant = -1;                   // concrete tile of the first placement
-    std::map<int, CellData> ClosureFirstCellData;   // cells written by the first placement
-    std::map<int, std::pair<int, int>> ClosureFirstOverlays; // overlays of the first placement
+    static unsigned CoordSeed(MapCoord point)
+    {
+        unsigned value = static_cast<unsigned>(point.X) * 2654435761u
+            ^ static_cast<unsigned>(point.Y) * 2246822519u;
+        value ^= value >> 16;
+        return value * 3266489917u;
+    }
 
-    // closure search runtime state
-    MapCoord ClosureCursor{ -1, -1 };
-    MapCoord ClosureRealCursor{ -1, -1 };  // the real mouse cursor; survives DFS mutation of ClosureCursor
-    int ClosureTargetIndex = -1;
-    bool ClosureTargetOpposite = false;
-    MapCoord ClosureTargetCoord{ -1, -1 };
-    int ClosureMaxSteps = 0;
-    std::set<int> ClosureFirstBodyCells;    // positions of the first tile's body cells only
-    int g_ClosureBudget = 0;                // remaining placement attempts for the whole closure search
+    static unsigned RouteSeed(MapCoord start, MapCoord target)
+    {
+        return CoordSeed(start) ^ (CoordSeed(target) * 2654435761u);
+    }
+    static TileWrites* g_ManualWrites = nullptr;
 
-    // ---- tuning knobs (adjust freely) ----
-    int ClosureMaxBacktrack = 10;           // max k: how many base-plan segments may be dropped; -1 = unlimited
-    double ClosurePruneStep = 4.0;          // per-tile anchor advance assumed for distance pruning (hard upper bound)
-    int ClosureBudgetLimit = 10000;         // max virtual placements per PlanClosure call
-    int ClosureBaseRetries = 3;             // how many times to re-roll the base plan after a failed closure search; 0 = single base
-    int ClosureSectorWidth = 1;             // candidate direction sector around the ideal one; 0 = ideal direction only
-    int ClosureBeamWidth = 6;               // beam width: best states kept per layer; 1 = pure greedy
+    struct PlacementTrial
+    {
+        TileWrites& Writes;
+        const PieceHistory& Recent;
+        int ForcedShape;
+        int SeamVariant;
+        std::vector<int> Shapes;
+        bool OutsideMap = false;
+    };
 
-    // forced-choice hooks for the closure search. Normal mode behaves exactly
-    // like the original random pick; the search drives the enumeration through
-    // these so every tile choice can be tried deterministically.
-    int g_ForcedIndex = -1;         // force one of the random tile choices
-    int g_ForcedVariant = -1;       // force the concrete tile variant
-    bool g_ForcedHonored = false;   // the forced index was actually applied
-    int g_EnumCount = 0;            // candidates exposed by the last random point
-    int g_EnumList[2] = { -1, -1 };
-    int g_EnumPicked = -1;          // candidate the last random point returned
-    bool g_ClosurePlanActive = false; // the current preview is a closure plan
+    static PlacementTrial* g_Trial = nullptr;
 
-    // pick from a candidate list, honouring the forced index and exposing the
-    // alternatives so the closure search can enumerate all choices
+    struct ScopedTrial
+    {
+        explicit ScopedTrial(PlacementTrial& trial) : Previous(std::exchange(g_Trial, &trial)) {}
+        ~ScopedTrial() { g_Trial = Previous; }
+        PlacementTrial* Previous;
+    };
+
     static int PickIndex(std::vector<int>& choices)
     {
-        g_EnumCount = (int)choices.size();
-        for (int i = 0; i < 2 && i < (int)choices.size(); ++i)
-            g_EnumList[i] = choices[i];
-        if (g_ForcedIndex >= 0)
+        if (!g_Trial)
+            return STDHelpers::RandomSelectInt(choices);
+
+        for (int choice : choices)
+            if (std::find(g_Trial->Shapes.begin(), g_Trial->Shapes.end(), choice) == g_Trial->Shapes.end())
+                g_Trial->Shapes.push_back(choice);
+        auto forced = std::find(choices.begin(), choices.end(), g_Trial->ForcedShape);
+        return forced != choices.end() ? *forced : choices.front();
+    }
+
+    static bool PickVariant(std::vector<int>& tiles, int index, int facing, bool place)
+    {
+        std::erase_if(tiles, [](int tile) {
+            return tile < 0 || tile >= CMapDataExt::TileDataCount
+                || !CMapDataExt::TileData[tile].TileBlockDatas || CMapDataExt::TileData[tile].TileBlockCount == 0;
+        });
+        if (tiles.empty())
+            return false;
+        auto& variant = CViewObjectsExt::CliffConnectionTile;
+        auto& previewIndex = CViewObjectsExt::LastTempPlacedCTIndex;
+        auto& previewFacing = CViewObjectsExt::LastTempFacing;
+        if (g_Trial)
         {
-            for (int c : choices)
+            const auto seam = std::find(tiles.begin(), tiles.end(), g_Trial->SeamVariant);
+            if (seam != tiles.end())
+                variant = *seam;
+            else
             {
-                if (c == g_ForcedIndex)
+                const auto anchor = CViewObjectsExt::CliffConnectionCoord;
+                unsigned order = static_cast<unsigned>(anchor.X) * 31u + static_cast<unsigned>(anchor.Y) * 17u;
+                if (g_Session.LastMode == PreviewMode::Path)
+                    order ^= CoordSeed(g_Session.Target);
+                const auto first = order % tiles.size();
+                variant = tiles[first];
+                const auto& recent = g_Trial->Recent;
+                const auto costOf = [&](int tile) {
+                    return std::pair{ !recent.AllowsShore(tile), PieceHistory::RepeatCost(recent.Variants, tile) };
+                };
+                auto cost = costOf(variant);
+                for (size_t i = 1; i < tiles.size() && (cost.first || cost.second != 0); ++i)
                 {
-                    g_ForcedHonored = true;
-                    g_EnumPicked = c;
-                    return c;
+                    const int candidate = tiles[(first + i) % tiles.size()];
+                    const auto nextCost = costOf(candidate);
+                    if (nextCost < cost)
+                    {
+                        variant = candidate;
+                        cost = nextCost;
+                    }
                 }
             }
         }
-        int picked = STDHelpers::RandomSelectInt(choices);
-        g_EnumPicked = picked;
-        return picked;
-    }
-
-    // pick the concrete tile variant, honouring the forced variant
-    static int PickVariant(std::vector<int>& tiles, int index)
-    {
-        if (g_ForcedVariant >= 0)
+        else if (!place || index != previewIndex || facing != previewFacing
+            || std::find(tiles.begin(), tiles.end(), variant) == tiles.end())
         {
-            for (int t : tiles)
-            {
-                if (t == g_ForcedVariant)
-                    return t;
-            }
+            variant = STDHelpers::RandomSelectInt(tiles, true, index);
         }
-        return STDHelpers::RandomSelectInt(tiles, true, index);
+
+        previewIndex = place ? -1 : index;
+        previewFacing = place ? -1 : facing;
+        return true;
     }
 
     static void CaptureState(SegmentState& s)
@@ -240,95 +334,154 @@ namespace AutoConnect
         CViewObjectsExt::LastTempFacing = s.LastTempFacing;
     }
 
-    static void MergeCommittedBatch(const CommittedBatch& batch)
+    static void MergeWrites(TileWrites& destination, const TileWrites& writes)
     {
-        auto& S = g_Session;
-        for (auto& [pos, cd] : batch.Cells)
-            S.CommittedCells[pos] = cd;
-        for (auto& [pos, cd] : batch.FixCells)
-            S.CommittedFixCells[pos] = cd;
-        for (auto& [pos, ov] : batch.Overlays)
-            S.CommittedOverlays[pos] = ov;
+        destination.Cells.insert(writes.Cells.begin(), writes.Cells.end());
+        destination.FixCells.insert(writes.FixCells.begin(), writes.FixCells.end());
+        destination.Overlays.insert(writes.Overlays.begin(), writes.Overlays.end());
     }
 
     static void ClearCommitted()
     {
-        auto& S = g_Session;
-        S.CommittedBatches.clear();
-        S.CommittedCells.clear();
-        S.CommittedFixCells.clear();
-        S.CommittedOverlays.clear();
-        S.PendingManualBatch = CommittedBatch{};
-        g_pCurrentManualBatch = nullptr;
+        auto& session = g_Session;
+        session.CommittedBatches.clear();
+        session.Committed = {};
+        session.First.reset();
     }
 
-    static void RebuildCommitted()
+    static PieceHistory RecentPieces(const Session& session)
     {
-        auto& S = g_Session;
-        S.CommittedCells.clear();
-        S.CommittedFixCells.clear();
-        S.CommittedOverlays.clear();
-        for (auto& batch : S.CommittedBatches)
-            MergeCommittedBatch(batch);
+        return session.CommittedBatches.empty() ? PieceHistory{} : session.CommittedBatches.back().Recent;
     }
 
-    static bool PopLastCommittedBatch()
+    static void RecordBatch(CommittedBatch batch)
     {
-        auto& S = g_Session;
-        if (S.CommittedBatches.empty())
-            return false;
-        S.CommittedBatches.pop_back();
-        RebuildCommitted();
-        return true;
+        MergeWrites(g_Session.Committed, batch.Writes);
+        g_Session.CommittedBatches.push_back(std::move(batch));
+    }
+
+    static TerrainFamily FamilyOf(int type)
+    {
+        switch (type)
+        {
+        case CViewObjectsExt::Cliff:
+        case CViewObjectsExt::CityCliff:
+        case CViewObjectsExt::IceCliff:
+            return Cliff;
+        case CViewObjectsExt::Shore:
+        case CViewObjectsExt::PaveShore:
+        case CViewObjectsExt::SpecialPaveShore:
+            return Shore;
+        default:
+            return Other;
+        }
+    }
+
+    static void IndexTerrainFamilies()
+    {
+        const int tileCount = CMapDataExt::TileDataCount;
+        g_TileTraits.clear();
+        if (tileCount <= 0 || !CMapDataExt::TileData)
+            return;
+        g_TileTraits.resize(tileCount);
+
+        std::map<int, unsigned char> familyBySet;
+        if (CMapData::CliffSet > 0)
+            familyBySet[CMapData::CliffSet] |= Cliff;
+        if (TheaterInfo::CurrentInfoHasCliff2)
+        {
+            familyBySet[CMapData::Cliff2] |= Cliff;
+            familyBySet[CMapData::CliffWaters2] |= Cliff;
+        }
+        if (CMapDataExt::ShorePieces > 0)
+            familyBySet[CMapDataExt::ShorePieces] |= Shore;
+        if (CMapDataExt::AutoShore_ShoreTileSet > 0)
+            familyBySet[CMapDataExt::AutoShore_ShoreTileSet] |= Shore;
+        for (int set : CMapDataExt::ShoreTileSets)
+            familyBySet[set] |= Shore;
+        if (auto theater = CINI::CurrentTheater())
+        {
+            for (size_t set = 0; set + 1 < CMapDataExt::TileSet_starts.size(); ++set)
+            {
+                FString section;
+                section.Format("TileSet%04d", static_cast<int>(set));
+                auto name = theater->GetString(section, "SetName");
+                name.MakeLower();
+                if (name.Find("cliff") != -1)
+                    familyBySet[static_cast<int>(set)] |= Cliff;
+            }
+        }
+
+        for (int tile = 0; tile < tileCount; ++tile)
+        {
+            const auto& data = CMapDataExt::TileData[tile];
+            if (const auto family = familyBySet.find(data.TileSet); family != familyBySet.end())
+                g_TileTraits[tile].Families = family->second;
+        }
+        for (const auto& set : CViewObjectsExt::ConnectedTileSets)
+        {
+            const auto family = FamilyOf(set.Type);
+            if (!set.Allowed || family == Other)
+                continue;
+            for (const auto& shape : set.ConnectedTile)
+            {
+                for (int index : shape.TileIndices)
+                {
+                    const int tile = set.StartTile + index;
+                    if (index >= 0 && tile >= 0 && tile < tileCount)
+                    {
+                        auto& traits = g_TileTraits[tile];
+                        traits.Families |= family;
+                        if (set.Type == CViewObjectsExt::Shore && index >= FirstLongShoreOffset && index <= FirstLongShoreOffset + 1)
+                            traits.LongShore = static_cast<signed char>(index - FirstLongShoreOffset);
+                    }
+                }
+            }
+        }
+    }
+
+    static int CellPosition(int x, int y)
+    {
+        if (g_Trial && !CMapDataExt::IsCoordInFullMap(x, y))
+            return -1;
+        return CMapData::Instance->GetCoordIndex(x, y);
     }
 }
 
-// single interception point for every connected-tile cell write inside
-// PlaceConnectedTile_OnMouseMove: in virtual mode the write goes to the
-// current trial segment buffer, otherwise it behaves exactly like before.
-// isFix marks junction patch writes (dwposFix series); they are collected
-// separately so their overlap can be checked independently.
+// A trial records terrain writes without touching the map.
 static void AutoConnect_WriteCell(std::map<int, CellData>& tmpCellDatas, CellData* cellDatas,
     int dwpos, int tileIndex, int tileSubIndex, int newHeight, bool isFix = false)
 {
-    const auto pickAlt = [tileIndex]() {
-        return CMapDataExt::IsBridgeTerrainTile(tileIndex) ? 0
-            : STDHelpers::RandomSelectInt(0, CMapDataExt::TileData[tileIndex].AltTypeCount + 1);
-    };
-    if (newHeight > 14) newHeight = 14;
-    if (newHeight < 0) newHeight = 0;
-
-    if (AutoConnect::g_VirtualPlacing && AutoConnect::g_pCurrentSegment)
+    if (dwpos < 0 || dwpos >= CMapData::Instance->CellDataCount)
     {
-        CellData v = (dwpos >= 0 && dwpos < CMapData::Instance->CellDataCount)
-            ? cellDatas[dwpos] : *CMapDataExt::TryGetCellAt(dwpos); 
-        v.TileIndex = tileIndex;
-        v.TileSubIndex = tileSubIndex;
-        v.Flag.AltIndex = pickAlt();
-        v.Height = newHeight;
-        if (isFix)
-            AutoConnect::g_pCurrentSegment->FixCells[dwpos] = v;
-        else
-            AutoConnect::g_pCurrentSegment->Cells[dwpos] = v;
+        if (AutoConnect::g_Trial)
+            AutoConnect::g_Trial->OutsideMap = true;
         return;
     }
 
-    if (dwpos < 0 || dwpos >= CMapData::Instance->CellDataCount)
+    const int altCount = CMapDataExt::IsBridgeTerrainTile(tileIndex) ? 0
+        : CMapDataExt::TileData[tileIndex].AltTypeCount;
+    auto writeTerrain = [&](CellData& cell, int alt) {
+        cell.TileIndex = tileIndex;
+        cell.TileSubIndex = tileSubIndex;
+        cell.Flag.AltIndex = alt;
+        cell.Height = std::clamp(newHeight, 0, 14);
+    };
+
+    if (auto trial = AutoConnect::g_Trial)
+    {
+        auto value = cellDatas[dwpos];
+        // Keep the decorative alternate stable across different probes of the same tile.
+        const auto hash = static_cast<unsigned>(dwpos) * 2654435761u + static_cast<unsigned>(tileIndex);
+        writeTerrain(value, (hash >> 12) % (altCount + 1));
+        (isFix ? trial->Writes.FixCells : trial->Writes.Cells)[dwpos] = value;
         return;
+    }
 
     tmpCellDatas[dwpos] = cellDatas[dwpos];
-    cellDatas[dwpos].TileIndex = tileIndex;
-    cellDatas[dwpos].TileSubIndex = tileSubIndex;
-    cellDatas[dwpos].Flag.AltIndex = pickAlt();
-    cellDatas[dwpos].Height = newHeight;
-
-    if (AutoConnect::g_pCurrentManualBatch)
-    {
-        if (isFix)
-            AutoConnect::g_pCurrentManualBatch->FixCells[dwpos] = cellDatas[dwpos];
-        else
-            AutoConnect::g_pCurrentManualBatch->Cells[dwpos] = cellDatas[dwpos];
-    }
+    writeTerrain(cellDatas[dwpos], altCount > 0 ? STDHelpers::RandomSelectInt(0, altCount + 1) : 0);
+    if (auto writes = AutoConnect::g_ManualWrites)
+        (isFix ? writes->FixCells : writes->Cells)[dwpos] = cellDatas[dwpos];
 }
 
 void CViewObjectsExt::ConnectedTile_Initialize()
@@ -336,6 +489,7 @@ void CViewObjectsExt::ConnectedTile_Initialize()
     TreeView_ConnectedTileMap.clear();
     CurrentConnectedTileType = -1;
     ConnectedTileSets.clear();
+    AutoConnect::g_Session = {};
     auto thisTheater = CINIExt::CurrentDocument().GetString("Map", "Theater");
     if (CMapDataExt::TileData)
     {
@@ -350,7 +504,8 @@ void CViewObjectsExt::ConnectedTile_Initialize()
         {
             for (auto& pair : pSection->GetEntities())
             {
-                ConnectedTileSet cts;
+                ConnectedTileSet cts{};
+                cts.Type = -1;
                 if (auto pSection2 = ini.GetSection(pair.second))
                 {
                     cts.StartTile = ini.GetInteger(pair.second, "StartTile");
@@ -507,6 +662,7 @@ void CViewObjectsExt::ConnectedTile_Initialize()
             }
         }
     }
+    AutoConnect::IndexTerrainFamilies();
 }
 
 void CViewObjectsExt::Redraw_ConnectedTile(CViewObjectsExt* pThis)
@@ -777,7 +933,6 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
     bool forceFront = false;
     bool forceBack = false;
 
-    ConnectedTileSet tileSet;
     bool UrbanCliff = false;
     bool IceCliff = false;
     bool cityRoad = false;
@@ -788,6 +943,11 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
     int dwposFix = -1;
     int dwposFix2 = -1;
     std::map <int, CellData> tmpCellDatas;
+    if (!CMapDataExt::TileData)
+    {
+        handleExit();
+        return;
+    }
     auto thisTile = CMapDataExt::TileData[0];
 
     MapCoord cursor;
@@ -842,39 +1002,46 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
         return;
     }
 
-    int ctIndex = CIsoView::CurrentCommand->Type;
-    CurrentConnectedTileType = TreeView_ConnectedTileMap[ctIndex].Index;
-    tileSet = CViewObjectsExt::ConnectedTileSets[CurrentConnectedTileType];
+    const int ctIndex = CIsoView::CurrentCommand->Type;
+    const auto selection = TreeView_ConnectedTileMap.find(ctIndex);
+    if (selection == TreeView_ConnectedTileMap.end()
+        || selection->second.Index < 0 || selection->second.Index >= ConnectedTileSets.size())
+    {
+        handleExit();
+        return;
+    }
+    CurrentConnectedTileType = selection->second.Index;
+    const auto& tileSet = ConnectedTileSets[CurrentConnectedTileType];
 
     switch (tileSet.Type)
     {
     case ConnectedTileSetTypes::Cliff:
-        if (TreeView_ConnectedTileMap[ctIndex].Front && CViewObjectsExt::LastPlacedCT.Index == -1)
+        if (selection->second.Front && CViewObjectsExt::LastPlacedCT.Index == -1)
         {
             forceFront = true;
         }
-        else if (!TreeView_ConnectedTileMap[ctIndex].Front && CViewObjectsExt::LastPlacedCT.Index == -1)
+        else if (!selection->second.Front && CViewObjectsExt::LastPlacedCT.Index == -1)
         {
             forceBack = true;
         }
         break;
     case ConnectedTileSetTypes::CityCliff:
-        if (TreeView_ConnectedTileMap[ctIndex].Front && CViewObjectsExt::LastPlacedCT.Index == -1)
+        if (selection->second.Front && CViewObjectsExt::LastPlacedCT.Index == -1)
         {
             forceFront = true;
         }
-        else if (!TreeView_ConnectedTileMap[ctIndex].Front && CViewObjectsExt::LastPlacedCT.Index == -1)
+        else if (!selection->second.Front && CViewObjectsExt::LastPlacedCT.Index == -1)
         {
             forceBack = true;
         }
         UrbanCliff = true;
         break;
     case ConnectedTileSetTypes::IceCliff:
-        if (TreeView_ConnectedTileMap[ctIndex].Front && CViewObjectsExt::LastPlacedCT.Index == -1)
+        if (selection->second.Front && CViewObjectsExt::LastPlacedCT.Index == -1)
         {
             forceFront = true;
         }
-        else if (!TreeView_ConnectedTileMap[ctIndex].Front && CViewObjectsExt::LastPlacedCT.Index == -1)
+        else if (!selection->second.Front && CViewObjectsExt::LastPlacedCT.Index == -1)
         {
             forceBack = true;
         }
@@ -891,7 +1058,7 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
         railRoad = true;
         break;
     case ConnectedTileSetTypes::Shore:
-        if (TreeView_ConnectedTileMap[ctIndex].Front)
+        if (selection->second.Front)
         {
             forceFront = true;
         }
@@ -902,7 +1069,7 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
         break;
     case ConnectedTileSetTypes::PaveShore:
     case ConnectedTileSetTypes::SpecialPaveShore:
-        if (TreeView_ConnectedTileMap[ctIndex].Front)
+        if (selection->second.Front)
         {
             forceFront = true;
         }
@@ -932,7 +1099,7 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
             return;
         }
 
-        if (place && !AutoConnect::g_VirtualPlacing)
+        if (place && !AutoConnect::g_Trial)
         {
             mapData.SaveUndoRedoData(true, CViewObjectsExt::CliffConnectionCoord.X - 4, CViewObjectsExt::CliffConnectionCoord.Y - 4,
                 CViewObjectsExt::CliffConnectionCoord.X + 4, CViewObjectsExt::CliffConnectionCoord.Y + 4);
@@ -1037,7 +1204,8 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                         {
                             if (distance > LargeDistance)
                             {
-                                if (place && !AutoConnect::g_VirtualPlacing)
+                                if (place && !AutoConnect::g_Trial
+                                    && std::find(backCornet2.begin(), backCornet2.end(), ThisPlacedCT.Index) != backCornet2.end())
                                     index = CViewObjectsExt::ThisPlacedCT.Index;
                                 else
                                     index = AutoConnect::PickIndex(backCornet2);
@@ -1714,7 +1882,8 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                         {
                             if (distance > LargeDistance)
                             {
-                                if (place && !AutoConnect::g_VirtualPlacing)
+                                if (place && !AutoConnect::g_Trial
+                                    && std::find(backCornet2.begin(), backCornet2.end(), ThisPlacedCT.Index) != backCornet2.end())
                                     index = CViewObjectsExt::ThisPlacedCT.Index;
                                 else
                                     index = AutoConnect::PickIndex(backCornet2);
@@ -2280,20 +2449,10 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
         }
 
         CViewObjectsExt::ThisPlacedCT = tileSet.ConnectedTile[index];
-        if (!place)
+        if (!AutoConnect::PickVariant(cliffConnectionTiles, index, facing, place))
         {
-            CViewObjectsExt::LastTempPlacedCTIndex = index;
-            CViewObjectsExt::LastTempFacing = facing;
-            CViewObjectsExt::CliffConnectionTile = AutoConnect::PickVariant(cliffConnectionTiles, index);
-        }
-        else
-        {
-            if (index != CViewObjectsExt::LastTempPlacedCTIndex || facing != CViewObjectsExt::LastTempFacing)
-            {
-                CViewObjectsExt::CliffConnectionTile = AutoConnect::PickVariant(cliffConnectionTiles, index);
-            }
-            CViewObjectsExt::LastTempPlacedCTIndex = -1;
-            CViewObjectsExt::LastTempFacing = -1;
+            handleExit();
+            return;
         }
 
         if (opposite)
@@ -2334,7 +2493,9 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
 
             offsetX += 1;
             offsetY += 1;
-            dwposFix2 = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX;
+            dwposFix2 = AutoConnect::CellPosition(
+                CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX,
+                CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY);
             if (opposite)
             {
                 if (index == 6)
@@ -2343,11 +2504,13 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                     offsetY += 1;
                 }
 
-                dwposFix2 = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX;
+                dwposFix2 = AutoConnect::CellPosition(
+                    CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX,
+                    CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY);
             }
 
             if (dwposFix2 < 0 || dwposFix2 >= mapData.CellDataCount)
-                dwposFix2 = 0;
+                dwposFix2 = AutoConnect::g_Trial ? -1 : 0;
 
             auto thisTileFix = CMapDataExt::TileData[idxFix];
             AutoConnect_WriteCell(tmpCellDatas, cellDatas, dwposFix2, idxFix, 0,
@@ -2377,7 +2540,9 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
 
             offsetX += 1;
             offsetY += 1;
-            dwposFix2 = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX;
+            dwposFix2 = AutoConnect::CellPosition(
+                CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX,
+                CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY);
             if (opposite)
             {
                 if (index == 6)
@@ -2386,10 +2551,12 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                     offsetY += 1;
                 }
 
-                dwposFix2 = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX;
+                dwposFix2 = AutoConnect::CellPosition(
+                    CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX,
+                    CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY);
             }
             if (dwposFix2 < 0 || dwposFix2 >= mapData.CellDataCount)
-                dwposFix2 = 0;
+                dwposFix2 = AutoConnect::g_Trial ? -1 : 0;
 
             auto thisTileFix = CMapDataExt::TileData[idxFix];
             AutoConnect_WriteCell(tmpCellDatas, cellDatas, dwposFix2, idxFix, 0,
@@ -2422,7 +2589,9 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
             int idxFix = tileSet.ConnectedTile[20].TileIndices[0] + tileSet.StartTile;
             if (index == 6)
                 offsetY -= 1;
-            dwposFix = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX;
+            dwposFix = AutoConnect::CellPosition(
+                CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX,
+                CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY);
             if (opposite)
             {
                 if (index == 6)
@@ -2431,10 +2600,12 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                     offsetY += 1;
                 }
 
-                dwposFix = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX;
+                dwposFix = AutoConnect::CellPosition(
+                    CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX,
+                    CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY);
             }
             if (dwposFix < 0 || dwposFix >= mapData.CellDataCount)
-                dwposFix = 0;
+                dwposFix = AutoConnect::g_Trial ? -1 : 0;
 
             auto thisTileFix = CMapDataExt::TileData[idxFix];
             AutoConnect_WriteCell(tmpCellDatas, cellDatas, dwposFix, idxFix, 0,
@@ -2448,15 +2619,19 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
             int offsetY = 0;
             int idxFix = tileSet.ConnectedTile[20].TileIndices[0] + tileSet.StartTile;
             offsetY -= 1;
-            dwposFix = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX;
+            dwposFix = AutoConnect::CellPosition(
+                CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX,
+                CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY);
             if (opposite)
             {
                 offsetX -= 1;
                 offsetY += 1;
-                dwposFix = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX;
+                dwposFix = AutoConnect::CellPosition(
+                    CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX,
+                    CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY);
             }
             if (dwposFix < 0 || dwposFix >= mapData.CellDataCount)
-                dwposFix = 0;
+                dwposFix = AutoConnect::g_Trial ? -1 : 0;
 
             auto thisTileFix = CMapDataExt::TileData[idxFix];
             AutoConnect_WriteCell(tmpCellDatas, cellDatas, dwposFix, idxFix, 0,
@@ -2492,14 +2667,18 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                 offsetY -= 1;
             }
 
-            dwposFix = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX;
+            dwposFix = AutoConnect::CellPosition(
+                CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX,
+                CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY);
 
             if (opposite)
             {
-                dwposFix = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX;
+                dwposFix = AutoConnect::CellPosition(
+                    CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX,
+                    CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY);
             }
             if (dwposFix < 0 || dwposFix >= mapData.CellDataCount)
-                dwposFix = 0;
+                dwposFix = AutoConnect::g_Trial ? -1 : 0;
             auto thisTileFix = CMapDataExt::TileData[idxFix];
             AutoConnect_WriteCell(tmpCellDatas, cellDatas, dwposFix, idxFix, 0,
                 CViewObjectsExt::CliffConnectionHeight + (thisTileFix.TileBlockCount == 0 ? 0 : thisTileFix.TileBlockDatas[0].Height), true);
@@ -2539,14 +2718,18 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                 offsetY -= 1;
             }
 
-            dwposFix = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX;
+            dwposFix = AutoConnect::CellPosition(
+                CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX,
+                CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY);
 
             if (opposite)
             {
-                dwposFix = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX;
+                dwposFix = AutoConnect::CellPosition(
+                    CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX,
+                    CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY);
             }
             if (dwposFix < 0 || dwposFix >= mapData.CellDataCount)
-                dwposFix = 0;
+                dwposFix = AutoConnect::g_Trial ? -1 : 0;
             auto thisTileFix = CMapDataExt::TileData[idxFix];
             AutoConnect_WriteCell(tmpCellDatas, cellDatas, dwposFix, idxFix, 0,
                 CViewObjectsExt::CliffConnectionHeight + (thisTileFix.TileBlockCount == 0 ? 0 : thisTileFix.TileBlockDatas[0].Height), true);
@@ -2606,15 +2789,19 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
             }
 
 
-            dwposFix2 = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX;
+            dwposFix2 = AutoConnect::CellPosition(
+                CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX,
+                CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY);
 
             if (opposite)
             {
-                dwposFix2 = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX;
+                dwposFix2 = AutoConnect::CellPosition(
+                    CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX,
+                    CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY);
 
             }
             if (dwposFix2 < 0 || dwposFix2 >= mapData.CellDataCount)
-                dwposFix2 = 0;
+                dwposFix2 = AutoConnect::g_Trial ? -1 : 0;
 
             auto thisTileFix = CMapDataExt::TileData[idxFix];
             AutoConnect_WriteCell(tmpCellDatas, cellDatas, dwposFix2, idxFix, 0,
@@ -2652,15 +2839,19 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                 offsetX += 1;
             }
 
-            dwposFix2 = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX;
+            dwposFix2 = AutoConnect::CellPosition(
+                CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX,
+                CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY);
 
             if (opposite)
             {
-                dwposFix2 = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX;
+                dwposFix2 = AutoConnect::CellPosition(
+                    CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX,
+                    CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY);
 
             }
             if (dwposFix2 < 0 || dwposFix2 >= mapData.CellDataCount)
-                dwposFix2 = 0;
+                dwposFix2 = AutoConnect::g_Trial ? -1 : 0;
 
             auto thisTileFix = CMapDataExt::TileData[idxFix];
             AutoConnect_WriteCell(tmpCellDatas, cellDatas, dwposFix2, idxFix, 0,
@@ -2720,7 +2911,9 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                 offsetY += 1;
             }
 
-            dwposFix2 = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX;
+            dwposFix2 = AutoConnect::CellPosition(
+                CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX,
+                CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY);
             if (opposite)
             {
                 if (index == 1)
@@ -2736,10 +2929,12 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                 {
                     offsetX -= 1;
                 }
-                dwposFix2 = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX;
+                dwposFix2 = AutoConnect::CellPosition(
+                    CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX,
+                    CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY);
             }
             if (dwposFix2 < 0 || dwposFix2 >= mapData.CellDataCount)
-                dwposFix2 = 0;
+                dwposFix2 = AutoConnect::g_Trial ? -1 : 0;
             auto thisTileFix = CMapDataExt::TileData[idxFix];
             AutoConnect_WriteCell(tmpCellDatas, cellDatas, dwposFix2, idxFix, 0,
                 CViewObjectsExt::CliffConnectionHeight + (thisTileFix.TileBlockCount == 0 ? 0 : thisTileFix.TileBlockDatas[0].Height), true);
@@ -2772,14 +2967,18 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
             {
                 offsetX += 1;
             }
-            dwposFix2 = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX;
+            dwposFix2 = AutoConnect::CellPosition(
+                CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX,
+                CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY);
 
             if (opposite)
             {
-                dwposFix2 = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX;
+                dwposFix2 = AutoConnect::CellPosition(
+                    CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX,
+                    CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY);
             }
             if (dwposFix2 < 0 || dwposFix2 >= mapData.CellDataCount)
-                dwposFix2 = 0;
+                dwposFix2 = AutoConnect::g_Trial ? -1 : 0;
 
             auto thisTileFix = CMapDataExt::TileData[idxFix];
             AutoConnect_WriteCell(tmpCellDatas, cellDatas, dwposFix2, idxFix, 0,
@@ -2818,14 +3017,18 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                 offsetY += 2;
             }
 
-            dwposFix2 = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX;
+            dwposFix2 = AutoConnect::CellPosition(
+                CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + offsetX,
+                CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + offsetY);
 
             if (opposite)
             {
-                dwposFix2 = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX;
+                dwposFix2 = AutoConnect::CellPosition(
+                    CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.X + offsetPlaceX + offsetX,
+                    CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint0.Y + offsetPlaceY + offsetY);
             }
             if (dwposFix2 < 0 || dwposFix2 >= mapData.CellDataCount)
-                dwposFix2 = 0;
+                dwposFix2 = AutoConnect::g_Trial ? -1 : 0;
 
             auto thisTileFix = CMapDataExt::TileData[idxFix];
             AutoConnect_WriteCell(tmpCellDatas, cellDatas, dwposFix2, idxFix, 0,
@@ -3105,7 +3308,9 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
 
             if (index < 0)
             {
-                if (getOppositeDirection(CViewObjectsExt::LastPlacedCT.GetNextDirection()) != tileSet.ConnectedTile[CViewObjectsExt::LastSuccessfulIndex].GetThisDirection(CViewObjectsExt::LastSuccessfulOpposite))
+                if (LastSuccessfulIndex < 0 || LastSuccessfulIndex >= tileSet.ConnectedTile.size()
+                    || getOppositeDirection(LastPlacedCT.GetNextDirection())
+                        != tileSet.ConnectedTile[LastSuccessfulIndex].GetThisDirection(LastSuccessfulOpposite))
                 {
                     handleExit();
                     return;
@@ -3199,20 +3404,10 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
 
 
         CViewObjectsExt::ThisPlacedCT = tileSet.ConnectedTile[index];
-        if (!place)
+        if (!AutoConnect::PickVariant(cliffConnectionTiles, index, facing, place))
         {
-            CViewObjectsExt::LastTempPlacedCTIndex = index;
-            CViewObjectsExt::LastTempFacing = facing;
-            CViewObjectsExt::CliffConnectionTile = AutoConnect::PickVariant(cliffConnectionTiles, index);
-        }
-        else
-        {
-            if (index != CViewObjectsExt::LastTempPlacedCTIndex || facing != CViewObjectsExt::LastTempFacing)
-            {
-                CViewObjectsExt::CliffConnectionTile = AutoConnect::PickVariant(cliffConnectionTiles, index);
-            }
-            CViewObjectsExt::LastTempPlacedCTIndex = -1;
-            CViewObjectsExt::LastTempFacing = -1;
+            handleExit();
+            return;
         }
 
 
@@ -3281,7 +3476,30 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
             return -1;
         };
 
-        auto getSuitableBendy1357 = [&tileSet, &getOppositeDirection, &opposite, &distance, &SmallDistance, &LargeDistance](bool lastSide, int lastDirection, int direction)
+        auto pickShoreBend = [&](int shortBend, bool shortOpposite)
+        {
+            constexpr int shore41 = 24;
+            constexpr int shore42 = 25;
+            opposite = shortOpposite;
+            if (tileSet.ConnectedTile.size() <= shore41)
+                return -1;
+            if (shortBend != 7 || distance < SmallDistance)
+                return shortBend;
+
+            const bool hasLonger = distance > LargeDistance && tileSet.ConnectedTile.size() > shore42;
+            int bend = hasLonger ? shore42 : shore41;
+            if (AutoConnect::g_Trial)
+            {
+                std::vector<int> choices{ shortBend, shore41 };
+                if (hasLonger)
+                    choices.push_back(shore42);
+                bend = AutoConnect::PickIndex(choices);
+            }
+            opposite = shortOpposite != (bend != shortBend);
+            return bend;
+        };
+
+        auto getSuitableBendy1357 = [&](bool lastSide, int lastDirection, int direction)
         {
             if (direction == 1 || direction == 5)
                 for (int i = 0; i < 24; i++)
@@ -3294,49 +3512,13 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                         || (direction == 1 && i == 12)
                         || (direction == 5 && i == 18))
                         && tileSet.ConnectedTile[i].Direction0 == getOppositeDirection(lastDirection) && tileSet.ConnectedTile[i].Side0 == lastSide)
-                    {
-                        if (tileSet.ConnectedTile.size() < 25)
-                            return -1;
-
-                        opposite = false;
-
-                        if (direction == 5 && i == 7 && distance >= SmallDistance)
-                        {
-                            opposite = true;
-                            i = 24;
-                        }
-                        if (direction == 5 && i == 24 && distance > LargeDistance)
-                        {
-                            opposite = true;
-                            i = 25;
-                        }
-
-                        return i;
-                    }
+                        return pickShoreBend(i, false);
                     else if (((direction == 5 && i == 3)
                         || (direction == 1 && i == 7)
                         || (direction == 5 && i == 12)
                         || (direction == 1 && i == 18))
                         && tileSet.ConnectedTile[i].Direction1 == getOppositeDirection(lastDirection) && tileSet.ConnectedTile[i].Side1 == lastSide)
-                    {
-                        if (tileSet.ConnectedTile.size() < 25)
-                            return -1;
-
-                        opposite = true;
-
-                        if (direction == 1 && i == 7 && distance >= SmallDistance)
-                        {
-                            opposite = false;
-                            i = 24;
-                        }
-                        if (direction == 1 && i == 24 && distance > LargeDistance)
-                        {
-                            opposite = false;
-                            i = 25;
-                        }
-
-                        return i;
-                    }
+                        return pickShoreBend(i, true);
 
                 }
             if (direction == 3 || direction == 7)
@@ -3492,7 +3674,9 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
 
             if (index < 0)
             {
-                if (getOppositeDirection(CViewObjectsExt::LastPlacedCT.GetNextDirection()) != tileSet.ConnectedTile[CViewObjectsExt::LastSuccessfulIndex].GetThisDirection(CViewObjectsExt::LastSuccessfulOpposite))
+                if (LastSuccessfulIndex < 0 || LastSuccessfulIndex >= tileSet.ConnectedTile.size()
+                    || getOppositeDirection(LastPlacedCT.GetNextDirection())
+                        != tileSet.ConnectedTile[LastSuccessfulIndex].GetThisDirection(LastSuccessfulOpposite))
                 {
                     handleExit();
                     return;
@@ -3564,20 +3748,10 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
         }
 
         CViewObjectsExt::ThisPlacedCT = tileSet.ConnectedTile[index];
-        if (!place)
+        if (!AutoConnect::PickVariant(cliffConnectionTiles, index, facing, place))
         {
-            CViewObjectsExt::LastTempPlacedCTIndex = index;
-            CViewObjectsExt::LastTempFacing = facing;
-            CViewObjectsExt::CliffConnectionTile = AutoConnect::PickVariant(cliffConnectionTiles, index);
-        }
-        else
-        {
-            if (index != CViewObjectsExt::LastTempPlacedCTIndex || facing != CViewObjectsExt::LastTempFacing)
-            {
-                CViewObjectsExt::CliffConnectionTile = AutoConnect::PickVariant(cliffConnectionTiles, index);
-            }
-            CViewObjectsExt::LastTempPlacedCTIndex = -1;
-            CViewObjectsExt::LastTempFacing = -1;
+            handleExit();
+            return;
         }
 
 
@@ -3713,7 +3887,9 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
 
             if (index < 0)
             {
-                if (getOppositeDirection(CViewObjectsExt::LastPlacedCT.GetNextDirection()) != tileSet.ConnectedTile[CViewObjectsExt::LastSuccessfulIndex].GetThisDirection(CViewObjectsExt::LastSuccessfulOpposite))
+                if (LastSuccessfulIndex < 0 || LastSuccessfulIndex >= tileSet.ConnectedTile.size()
+                    || getOppositeDirection(LastPlacedCT.GetNextDirection())
+                        != tileSet.ConnectedTile[LastSuccessfulIndex].GetThisDirection(LastSuccessfulOpposite))
                 {
                     handleExit();
                     return;
@@ -3788,20 +3964,10 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
         }
 
         CViewObjectsExt::ThisPlacedCT = tileSet.ConnectedTile[index];
-        if (!place)
+        if (!AutoConnect::PickVariant(cliffConnectionTiles, index, facing, place))
         {
-            CViewObjectsExt::LastTempPlacedCTIndex = index;
-            CViewObjectsExt::LastTempFacing = facing;
-            CViewObjectsExt::CliffConnectionTile = AutoConnect::PickVariant(cliffConnectionTiles, index);
-        }
-        else
-        {
-            if (index != CViewObjectsExt::LastTempPlacedCTIndex || facing != CViewObjectsExt::LastTempFacing)
-            {
-                CViewObjectsExt::CliffConnectionTile = AutoConnect::PickVariant(cliffConnectionTiles, index);
-            }
-            CViewObjectsExt::LastTempPlacedCTIndex = -1;
-            CViewObjectsExt::LastTempFacing = -1;
+            handleExit();
+            return;
         }
 
 
@@ -3947,7 +4113,9 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
 
             if (index < 0)
             {
-                if (getOppositeDirection(CViewObjectsExt::LastPlacedCT.GetNextDirection()) != tileSet.ConnectedTile[CViewObjectsExt::LastSuccessfulIndex].GetThisDirection(CViewObjectsExt::LastSuccessfulOpposite))
+                if (LastSuccessfulIndex < 0 || LastSuccessfulIndex >= tileSet.ConnectedTile.size()
+                    || getOppositeDirection(LastPlacedCT.GetNextDirection())
+                        != tileSet.ConnectedTile[LastSuccessfulIndex].GetThisDirection(LastSuccessfulOpposite))
                 {
                     handleExit();
                     return;
@@ -4022,20 +4190,10 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
         }
 
         CViewObjectsExt::ThisPlacedCT = tileSet.ConnectedTile[index];
-        if (!place)
+        if (!AutoConnect::PickVariant(cliffConnectionTiles, index, facing, place))
         {
-            CViewObjectsExt::LastTempPlacedCTIndex = index;
-            CViewObjectsExt::LastTempFacing = facing;
-            CViewObjectsExt::CliffConnectionTile = AutoConnect::PickVariant(cliffConnectionTiles, index);
-        }
-        else
-        {
-            if (index != CViewObjectsExt::LastTempPlacedCTIndex || facing != CViewObjectsExt::LastTempFacing)
-            {
-                CViewObjectsExt::CliffConnectionTile = AutoConnect::PickVariant(cliffConnectionTiles, index);
-            }
-            CViewObjectsExt::LastTempPlacedCTIndex = -1;
-            CViewObjectsExt::LastTempFacing = -1;
+            handleExit();
+            return;
         }
 
 
@@ -4123,7 +4281,9 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
 
         if (index < 0)
         {
-            if (getOppositeDirection(CViewObjectsExt::LastPlacedCT.GetNextDirection()) != tileSet.ConnectedTile[CViewObjectsExt::LastSuccessfulIndex].GetThisDirection(CViewObjectsExt::LastSuccessfulOpposite))
+            if (LastSuccessfulIndex < 0 || LastSuccessfulIndex >= tileSet.ConnectedTile.size()
+                || getOppositeDirection(LastPlacedCT.GetNextDirection())
+                    != tileSet.ConnectedTile[LastSuccessfulIndex].GetThisDirection(LastSuccessfulOpposite))
             {
                 handleExit();
                 return;
@@ -4210,18 +4370,26 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
             (!ExtConfigs::ExtOverlays && CViewObjectsExt::CliffConnectionTile < 256)
             || (ExtConfigs::ExtOverlays && CViewObjectsExt::CliffConnectionTile < 65536))
         {
+            const int originX = CliffConnectionCoord.X - ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX;
+            const int originY = CliffConnectionCoord.Y - ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY;
+            auto addOverlay = [&](int x, int y)
+            {
+                const int pos = AutoConnect::CellPosition(originX + x, originY + y);
+                if (pos >= 0 && pos < mapData.CellDataCount)
+                {
+                    tmpOverlayDatas[pos] = mapData.GetCellAt(pos)->OverlayData;
+                    tmpOverlays[pos] = CMapDataExt::CellDataExts[pos].NewOverlay;
+                }
+                else if (AutoConnect::g_Trial)
+                    AutoConnect::g_Trial->OutsideMap = true;
+            };
             int repeat = 1;
             if (facing == 0 && index == 2)
             {
                 repeat = std::max(abs(CViewObjectsExt::CliffConnectionCoord.X - cursor.X), 1);
                 for (int i = 0; i < repeat; ++i)
                 {
-                    int pos = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX - i;
-                    if (pos >= 0 && pos < CMapData::Instance->CellDataCount)
-                    {
-                        tmpOverlayDatas[pos] = CMapData::Instance->GetCellAt(pos)->OverlayData;
-                        tmpOverlays[pos] = CMapDataExt::CellDataExts[pos].NewOverlay;
-                    }
+                    addOverlay(-i, 0);
                 }
             }
             else if (facing == 4 && index == 2)
@@ -4229,12 +4397,7 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                 repeat = std::max(abs(CViewObjectsExt::CliffConnectionCoord.X - cursor.X), 1);
                 for (int i = 0; i < repeat; ++i)
                 {
-                    int pos = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + i;
-                    if (pos >= 0 && pos < CMapData::Instance->CellDataCount)
-                    {
-                        tmpOverlayDatas[pos] = CMapData::Instance->GetCellAt(pos)->OverlayData;
-                        tmpOverlays[pos] = CMapDataExt::CellDataExts[pos].NewOverlay;
-                    }
+                    addOverlay(i, 0);
                 }
             }
             else if (facing == 2 && index == 3)
@@ -4242,12 +4405,7 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                 repeat = std::max(abs(CViewObjectsExt::CliffConnectionCoord.Y - cursor.Y), 1);
                 for (int i = 0; i < repeat; ++i)
                 {
-                    int pos = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + i) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX;
-                    if (pos >= 0 && pos < CMapData::Instance->CellDataCount)
-                    {
-                        tmpOverlayDatas[pos] = CMapData::Instance->GetCellAt(pos)->OverlayData;
-                        tmpOverlays[pos] = CMapDataExt::CellDataExts[pos].NewOverlay;
-                    }
+                    addOverlay(0, i);
                 }
             }
             else if (facing == 6 && index == 3)
@@ -4255,12 +4413,7 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                 repeat = std::max(abs(CViewObjectsExt::CliffConnectionCoord.Y - cursor.Y), 1);
                 for (int i = 0; i < repeat; ++i)
                 {
-                    int pos = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY - i) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX;
-                    if (pos >= 0 && pos < CMapData::Instance->CellDataCount)
-                    {
-                        tmpOverlayDatas[pos] = CMapData::Instance->GetCellAt(pos)->OverlayData;
-                        tmpOverlays[pos] = CMapDataExt::CellDataExts[pos].NewOverlay;
-                    }
+                    addOverlay(0, -i);
                 }
             }
             else if (facing == 1 && index == 1)
@@ -4269,12 +4422,7 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                     - (cursor.X - cursor.Y)) / 2), 1);
                 for (int i = 0; i < repeat; ++i)
                 {
-                    int pos = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + i) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX - i;
-                    if (pos >= 0 && pos < CMapData::Instance->CellDataCount)
-                    {
-                        tmpOverlayDatas[pos] = CMapData::Instance->GetCellAt(pos)->OverlayData;
-                        tmpOverlays[pos] = CMapDataExt::CellDataExts[pos].NewOverlay;
-                    }
+                    addOverlay(-i, i);
                 }
             }
             else if (facing == 5 && index == 1)
@@ -4283,12 +4431,7 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                     - (cursor.X - cursor.Y)) / 2), 1);
                 for (int i = 0; i < repeat; ++i)
                 {
-                    int pos = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY - i) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + i;
-                    if (pos >= 0 && pos < CMapData::Instance->CellDataCount)
-                    {
-                        tmpOverlayDatas[pos] = CMapData::Instance->GetCellAt(pos)->OverlayData;
-                        tmpOverlays[pos] = CMapDataExt::CellDataExts[pos].NewOverlay;
-                    }
+                    addOverlay(i, -i);
                 }
             }
             else if (facing == 7 && index == 0)
@@ -4297,12 +4440,7 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                     - (cursor.X + cursor.Y)) / 2), 1);
                 for (int i = 0; i < repeat; ++i)
                 {
-                    int pos = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY - i) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX - i;
-                    if (pos >= 0 && pos < CMapData::Instance->CellDataCount)
-                    {
-                        tmpOverlayDatas[pos] = CMapData::Instance->GetCellAt(pos)->OverlayData;
-                        tmpOverlays[pos] = CMapDataExt::CellDataExts[pos].NewOverlay;
-                    }
+                    addOverlay(-i, -i);
                 }
             }
             else if (facing == 3 && index == 0)
@@ -4311,25 +4449,15 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                     - (cursor.X + cursor.Y)) / 2), 1);
                 for (int i = 0; i < repeat; ++i)
                 {
-                    int pos = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY + i) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX + i;
-                    if (pos >= 0 && pos < CMapData::Instance->CellDataCount)
-                    {
-                        tmpOverlayDatas[pos] = CMapData::Instance->GetCellAt(pos)->OverlayData;
-                        tmpOverlays[pos] = CMapDataExt::CellDataExts[pos].NewOverlay;
-                    }
+                    addOverlay(i, i);
                 }
             }
             else
             {
-                int pos = (CliffConnectionCoord.Y - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.Y + offsetPlaceY) * mapData.MapWidthPlusHeight + CliffConnectionCoord.X - CViewObjectsExt::ThisPlacedCT.ConnectionPoint1.X + offsetPlaceX;
-                if (pos >= 0 && pos < CMapData::Instance->CellDataCount)
-                {
-                    tmpOverlayDatas[pos] = CMapData::Instance->GetCellAt(pos)->OverlayData;
-                    tmpOverlays[pos] = CMapDataExt::CellDataExts[pos].NewOverlay;
-                }
+                addOverlay(0, 0);
             }
 
-            if (place && !AutoConnect::g_VirtualPlacing)
+            if (place && !AutoConnect::g_Trial)
             {
                 int l = CMapData::Instance->MapWidthPlusHeight; int t = CMapData::Instance->MapWidthPlusHeight; int r = 0; int b = 0;
                 for (const auto& [pos, _] : tmpOverlays)
@@ -4350,12 +4478,12 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                 );
             }
 
-            if (AutoConnect::g_VirtualPlacing && AutoConnect::g_pCurrentSegment)
+            if (auto trial = AutoConnect::g_Trial)
             {
                 // virtual placement: collect overlay writes into the trial segment
                 for (const auto& [pos, _] : tmpOverlays)
                 {
-                    AutoConnect::g_pCurrentSegment->Overlays[pos] = { CViewObjectsExt::CliffConnectionTile, 0 };
+                    trial->Writes.Overlays[pos] = { CViewObjectsExt::CliffConnectionTile, 0 };
                 }
             }
             else
@@ -4364,27 +4492,20 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                 {
                     CMapDataExt::GetExtension()->SetNewOverlayAt(pos, CViewObjectsExt::CliffConnectionTile);
                     CMapData::Instance->SetOverlayDataAt(pos, 0);
-                    if (AutoConnect::g_pCurrentManualBatch)
-                        AutoConnect::g_pCurrentManualBatch->Overlays[pos] = { CViewObjectsExt::CliffConnectionTile, 0 };
+                    if (AutoConnect::g_ManualWrites)
+                        AutoConnect::g_ManualWrites->Overlays[pos] = { CViewObjectsExt::CliffConnectionTile, 0 };
                 }
             }
 
             offsetConnectX *= repeat;
             offsetConnectY *= repeat;
-            if (!AutoConnect::g_VirtualPlacing)
+            if (!AutoConnect::g_Trial)
                 ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
 
             if (place)
             {
                 if (CViewObjectsExt::PlaceConnectedTile_Start)
                     CViewObjectsExt::PlaceConnectedTile_Start = false;
-                if (!AutoConnect::g_VirtualPlacing)
-                {
-                    CViewObjectsExt::LastPlacedCTRecords.push_back(CViewObjectsExt::LastPlacedCT);
-                    CViewObjectsExt::CliffConnectionCoordRecords.push_back(CViewObjectsExt::CliffConnectionCoord);
-                    CViewObjectsExt::LastCTTileRecords.push_back(CViewObjectsExt::CliffConnectionTile);
-                    CViewObjectsExt::LastHeightRecords.push_back(CViewObjectsExt::CliffConnectionHeight);
-                }
                 CViewObjectsExt::LastCTTile = CViewObjectsExt::CliffConnectionTile;
 
                 CViewObjectsExt::LastPlacedCT = CViewObjectsExt::ThisPlacedCT;
@@ -4402,32 +4523,6 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                     CViewObjectsExt::CliffConnectionCoord.Y += offsetConnectY + offsetPlaceY + CViewObjectsExt::LastPlacedCT.ConnectionPoint1.Y;
                 }
 
-                if (!AutoConnect::g_VirtualPlacing && AutoConnect::ClosureFirstPending)
-                {
-                    // a real manual placement locks the flow's first tile,
-                    // overriding any staged virtual plan
-                    AutoConnect::ClosureFirstRecorded = true;
-                    AutoConnect::ClosureFirstPending = false;
-                    AutoConnect::ClosureFirstIndex = CViewObjectsExt::LastPlacedCT.Index;
-                    AutoConnect::ClosureFirstOpposite = CViewObjectsExt::LastPlacedCT.Opposite;
-                    AutoConnect::ClosureFirstCoord = CViewObjectsExt::CliffConnectionCoord;
-                    AutoConnect::ClosureFirstVariant = CViewObjectsExt::CliffConnectionTile;
-                    if (AutoConnect::g_pCurrentManualBatch)
-                    {
-                        AutoConnect::ClosureFirstCellData.clear();
-                        AutoConnect::ClosureFirstOverlays.clear();
-                        AutoConnect::ClosureFirstBodyCells.clear();
-                        for (auto& [pos, cd] : AutoConnect::g_pCurrentManualBatch->Cells)
-                        {
-                            AutoConnect::ClosureFirstCellData[pos] = cd;
-                            AutoConnect::ClosureFirstBodyCells.insert(pos);
-                        }
-                        for (auto& [pos, cd] : AutoConnect::g_pCurrentManualBatch->FixCells)
-                            AutoConnect::ClosureFirstCellData[pos] = cd;
-                        for (auto& [pos, ov] : AutoConnect::g_pCurrentManualBatch->Overlays)
-                            AutoConnect::ClosureFirstOverlays[pos] = ov;
-                    }
-                }
             }
             else
             {
@@ -4495,7 +4590,7 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
     }
 
 
-    if (place && !AutoConnect::g_VirtualPlacing
+    if (place && !AutoConnect::g_Trial
         && tileSet.Type != ConnectedTileSetTypes::Cliff && tileSet.Type != ConnectedTileSetTypes::CityCliff && tileSet.Type != ConnectedTileSetTypes::IceCliff)
     {
         if (MultiPlaceDirection == 0)
@@ -4560,6 +4655,8 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
                         AutoConnect_WriteCell(tmpCellDatas, cellDatas, dwpos, CViewObjectsExt::CliffConnectionTile, subPos,
                             CViewObjectsExt::CliffConnectionHeight + thisTile.TileBlockDatas[subPos].Height + CViewObjectsExt::CliffConnectionHeightAdjust);
                     }
+                    else if (AutoConnect::g_Trial)
+                        AutoConnect::g_Trial->OutsideMap = true;
                 }
                 subPos++;
 
@@ -4568,7 +4665,7 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
             }
         }
     }
-    if (!AutoConnect::g_VirtualPlacing)
+    if (!AutoConnect::g_Trial)
         ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
 
     if (!place)
@@ -4635,7 +4732,7 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
             CViewObjectsExt::PlaceConnectedTile_Start = false;
         subPos = 0;
         int idx = 0;
-        if (!AutoConnect::g_VirtualPlacing)
+        if (!AutoConnect::g_Trial)
         {
             if (dwposFix > -1)
             {
@@ -4677,13 +4774,6 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
         }
 
 
-        if (!AutoConnect::g_VirtualPlacing)
-        {
-            CViewObjectsExt::LastPlacedCTRecords.push_back(CViewObjectsExt::LastPlacedCT);
-            CViewObjectsExt::CliffConnectionCoordRecords.push_back(CViewObjectsExt::CliffConnectionCoord);
-            CViewObjectsExt::LastCTTileRecords.push_back(CViewObjectsExt::CliffConnectionTile);
-            CViewObjectsExt::LastHeightRecords.push_back(CViewObjectsExt::CliffConnectionHeight);
-        }
         CViewObjectsExt::LastCTTile = CViewObjectsExt::CliffConnectionTile;
 
         CViewObjectsExt::LastPlacedCT = CViewObjectsExt::ThisPlacedCT;
@@ -4705,32 +4795,6 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
             CViewObjectsExt::CliffConnectionCoord.Y += offsetConnectY + offsetPlaceY + CViewObjectsExt::LastPlacedCT.ConnectionPoint1.Y;
         }
 
-        if (!AutoConnect::g_VirtualPlacing && AutoConnect::ClosureFirstPending)
-        {
-            // a real manual placement locks the flow's first tile,
-            // overriding any staged virtual plan
-            AutoConnect::ClosureFirstRecorded = true;
-            AutoConnect::ClosureFirstPending = false;
-            AutoConnect::ClosureFirstIndex = CViewObjectsExt::LastPlacedCT.Index;
-            AutoConnect::ClosureFirstOpposite = CViewObjectsExt::LastPlacedCT.Opposite;
-            AutoConnect::ClosureFirstCoord = CViewObjectsExt::CliffConnectionCoord;
-            AutoConnect::ClosureFirstVariant = CViewObjectsExt::CliffConnectionTile;
-            if (AutoConnect::g_pCurrentManualBatch)
-            {
-                AutoConnect::ClosureFirstCellData.clear();
-                AutoConnect::ClosureFirstOverlays.clear();
-                AutoConnect::ClosureFirstBodyCells.clear();
-                for (auto& [pos, cd] : AutoConnect::g_pCurrentManualBatch->Cells)
-                {
-                    AutoConnect::ClosureFirstCellData[pos] = cd;
-                    AutoConnect::ClosureFirstBodyCells.insert(pos);
-                }
-                for (auto& [pos, cd] : AutoConnect::g_pCurrentManualBatch->FixCells)
-                    AutoConnect::ClosureFirstCellData[pos] = cd;
-                for (auto& [pos, ov] : AutoConnect::g_pCurrentManualBatch->Overlays)
-                    AutoConnect::ClosureFirstOverlays[pos] = ov;
-            }
-        }
     }
     CViewObjectsExt::IsInPlaceCliff_OnMouseMove = false;
     return;
@@ -4738,1035 +4802,1141 @@ void CViewObjectsExt::PlaceConnectedTile_OnMouseMove(int X, int Y, bool place)
 
 namespace AutoConnect
 {
-    // 8-direction unit vectors matching CMapDataExt::GetFacing
-    // 0:(-1,0) 1:(-1,1) 2:(0,1) 3:(1,1) 4:(1,0) 5:(1,-1) 6:(0,-1) 7:(-1,-1)
-    static const int DirX[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
-    static const int DirY[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
+    static constexpr int DirX[] = { -1, -1, 0, 1, 1, 1, 0, -1 };
+    static constexpr int DirY[] = { 0, 1, 1, 1, 0, -1, -1, -1 };
+    static constexpr double ClosureRadius = 3.0;
+    static constexpr double TargetRadius = 2.0;
 
-    static double Dist(const MapCoord& a, const MapCoord& b)
+    static double Dist(MapCoord a, MapCoord b)
     {
-        double dx = (double)(b.X - a.X);
-        double dy = (double)(b.Y - a.Y);
+        const double dx = a.X - b.X;
+        const double dy = a.Y - b.Y;
         return sqrt(dx * dx + dy * dy);
     }
 
-    // signed lateral offset of p from the start->target line, in cells
-    static double LateralOffset(const MapCoord& start, const MapCoord& target, const MapCoord& p)
+    static double LateralOffset(MapCoord start, MapCoord target, MapCoord point)
     {
-        double ex = (double)(target.X - start.X);
-        double ey = (double)(target.Y - start.Y);
-        double len = sqrt(ex * ex + ey * ey);
-        if (len < 0.001)
-            return 0.0;
-        // cross product / length
-        return ((double)(p.X - start.X) * ey - (double)(p.Y - start.Y) * ex) / len;
+        const double dx = target.X - start.X;
+        const double dy = target.Y - start.Y;
+        const double length = sqrt(dx * dx + dy * dy);
+        return length > 0.0 ? (dx * (point.Y - start.Y) - dy * (point.X - start.X)) / length : 0.0;
     }
 
-    // the connected-tile set currently selected in the object browser, or null
-    static ConnectedTileSet* GetCurrentTileSet()
+    static const ConnectedTileSet* GetCurrentTileSet()
     {
-        if (CIsoView::CurrentCommand->Command != 0x1E)
+        const auto& selections = CViewObjectsExt::TreeView_ConnectedTileMap;
+        const auto& sets = CViewObjectsExt::ConnectedTileSets;
+        const auto info = selections.find(CIsoView::CurrentCommand->Type);
+        if (info == selections.end() || info->second.Index < 0 || info->second.Index >= sets.size())
             return nullptr;
-        int ctIndex = CIsoView::CurrentCommand->Type;
-        auto it = CViewObjectsExt::TreeView_ConnectedTileMap.find(ctIndex);
-        if (it == CViewObjectsExt::TreeView_ConnectedTileMap.end())
-            return nullptr;
-        auto& info = it->second;
-        if (info.Index < 0 || info.Index >= (int)CViewObjectsExt::ConnectedTileSets.size())
-            return nullptr;
-        return &CViewObjectsExt::ConnectedTileSets[info.Index];
+        return &sets[info->second.Index];
     }
 
-    static bool IsFourDirectionType()
+    struct PlanOptions
     {
-        auto pSet = GetCurrentTileSet();
-        if (!pSet)
+        TerrainFamily Family;
+        bool FourDirections;
+        bool Rail;
+        bool Vary;
+        double Weave;
+        int Backtrack;
+    };
+
+    static PlanOptions OptionsFor(const ConnectedTileSet& set)
+    {
+        return { FamilyOf(set.Type), set.Type == CViewObjectsExt::Highway
+            || set.Type == CViewObjectsExt::PaveShore || set.Type == CViewObjectsExt::SpecialPaveShore,
+            set.Type == CViewObjectsExt::RailRoad, set.AutoSingleVariantPenalty, set.AutoWeaveAmplitude, set.AutoBacktrackSteps };
+    }
+
+    static bool Occupies(const TileWrites& writes, int pos)
+    {
+        return writes.Cells.contains(pos) || writes.FixCells.contains(pos) || writes.Overlays.contains(pos);
+    }
+
+    static const CellData* WrittenTerrain(const TileWrites& writes, int pos)
+    {
+        const auto body = writes.Cells.find(pos);
+        if (body != writes.Cells.end())
+            return &body->second;
+        const auto fix = writes.FixCells.find(pos);
+        return fix != writes.FixCells.end() ? &fix->second : nullptr;
+    }
+
+    static bool SameTerrain(const CellData& a, const CellData& b)
+    {
+        return a.TileIndex == b.TileIndex && a.TileIndexHiPart == b.TileIndexHiPart
+            && a.TileSubIndex == b.TileSubIndex && a.Height == b.Height;
+    }
+
+    static bool SameEndpoint(const SegmentState& a, const SegmentState& b)
+    {
+        return a.Anchor == b.Anchor && a.Height == b.Height && a.LastCT.Index == b.LastCT.Index
+            && a.LastCT.Opposite == b.LastCT.Opposite && a.LastCT.GetNextDirection() == b.LastCT.GetNextDirection()
+            && a.LastCT.GetNextSide() == b.LastCT.GetNextSide();
+    }
+
+    static bool SameFootprint(const std::map<int, CellData>& a, const std::map<int, CellData>& b)
+    {
+        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(),
+            [](const auto& left, const auto& right) {
+                return left.first == right.first && SameTerrain(left.second, right.second);
+            });
+    }
+
+    static bool PrepareSeam(Segment& seam, const Segment& first)
+    {
+        if (!SameEndpoint(seam.After, first.After) || seam.After.LastCTTile != first.After.LastCTTile
+            || !SameFootprint(seam.Cells, first.Cells) || seam.Overlays != first.Overlays)
             return false;
-        return pSet->Type == CViewObjectsExt::ConnectedTileSetTypes::Highway
-            || pSet->Type == CViewObjectsExt::ConnectedTileSetTypes::PaveShore
-            || pSet->Type == CViewObjectsExt::ConnectedTileSetTypes::SpecialPaveShore;
+
+        // Reuse the original first piece, including its decorative alternates.
+        for (auto& [pos, cell] : seam.Cells)
+            cell = first.Cells.at(pos);
+        for (auto& [pos, cell] : seam.FixCells)
+            if (auto original = WrittenTerrain(first, pos))
+                cell = *original;
+        return true;
     }
 
-    static bool IsRailRoadType()
+    static bool OccupiedTerrain(const Session& session, const CellData& cell, int pos, TerrainFamily family)
     {
-        auto pSet = GetCurrentTileSet();
-        return pSet && pSet->Type == CViewObjectsExt::ConnectedTileSetTypes::RailRoad;
+        return Occupies(session.Committed, pos) || (TraitsOf(cell.TileIndex).Families & family);
     }
 
-    // build ordered direction candidates for the next segment; the ordering
-    // implements the weaving behaviour: near the start->target line the path
-    // keeps drifting to its current side, past the soft limit it starts
-    // turning back, and past the hard limit returning is forced
-    static std::vector<int> BuildCandidates(const MapCoord& start, const MapCoord& anchor,
-        const MapCoord& target, bool fourDir, int lastDir, int lastDirRun,
-        int lastVel, double soft, double hard)
+    static bool BlockedAt(const Session& session, MapCoord point, TerrainFamily family)
     {
-        std::vector<int> candidates;
+        if (!CMapDataExt::IsCoordInFullMap(point))
+            return true;
+        auto& map = CMapData::Instance();
+        const int pos = map.GetCoordIndex(point.X, point.Y);
+        return pos < 0 || pos >= map.CellDataCount || CMapDataExt::IsHiddenCell(&map.CellDatas[pos])
+            || OccupiedTerrain(session, map.CellDatas[pos], pos, family);
+    }
 
-        int ideal, s1, s2; // s1/s2: the two off-axis side options
-        if (fourDir)
+    static bool CrossesObstacle(const Session& session, MapCoord target, TerrainFamily family, int endMargin = 0)
+    {
+        const int dx = target.X - session.Start.X;
+        const int dy = target.Y - session.Start.Y;
+        const int steps = std::max(abs(dx), abs(dy));
+        for (int i = 3; i <= steps - endMargin; ++i)
         {
-            // 4-direction tile sets: only axis directions produce valid pieces;
-            // wobble alternates between the axis direction and its perpendiculars
-            ideal = CMapDataExt::GetFacing4(anchor, target); // 0/2/4/6
-            s1 = (ideal + 2) % 8;
-            s2 = (ideal + 6) % 8;
+            const double t = static_cast<double>(i) / steps;
+            const MapCoord point{ session.Start.X + static_cast<int>(std::lround(dx * t)),
+                session.Start.Y + static_cast<int>(std::lround(dy * t)) };
+            if (BlockedAt(session, point, family))
+                return true;
         }
-        else
-        {
-            ideal = CMapDataExt::GetFacing(anchor, target);
-            s1 = (ideal + 1) % 8;
-            s2 = (ideal + 7) % 8;
-        }
+        return false;
+    }
 
-        // probe which side option reduces the lateral offset from the line
-        double lat = LateralOffset(start, target, anchor);
-        double lat1 = LateralOffset(start, target, { anchor.X + DirX[s1], anchor.Y + DirY[s1] });
-        double lat2 = LateralOffset(start, target, { anchor.X + DirX[s2], anchor.Y + DirY[s2] });
-        int home = (fabs(lat1) <= fabs(lat2)) ? s1 : s2; // back towards the line
-        int away = (home == s1) ? s2 : s1;
+    static bool FitsMap(const Session& session, const Segment& segment, TerrainFamily family,
+        const Segment* seam, const auto& earlierOccupies)
+    {
+        const auto& map = CMapData::Instance();
+        auto allowed = [&](int pos, bool overlay)
+        {
+            if (pos < 0 || pos >= map.CellDataCount)
+                return false;
+            auto& cell = map.CellDatas[pos];
+            if (CMapDataExt::IsHiddenCell(&cell))
+                return false;
 
-        double alat = fabs(lat);
-        if (alat >= hard)
-        {
-            // too far off the line: steer back
-            candidates.push_back(home);
-            candidates.push_back(ideal);
-        }
-        else if (alat >= soft)
-        {
-            // begin the turn back, but not always immediately
-            if (STDHelpers::RandomSelectInt(0, 9) < 7)
+            if (seam)
             {
-                candidates.push_back(home);
-                candidates.push_back(ideal);
-                candidates.push_back(away);
-            }
-            else
-            {
-                candidates.push_back(ideal);
-                candidates.push_back(home);
-                candidates.push_back(away);
-            }
-        }
-        else
-        {
-            // near the line: keep drifting through it in the current lateral
-            // direction so the path weaves back and forth; flip every now and
-            // then so the weave never settles into a repeating pattern
-            int lead;
-            if (lastVel > 0)
-                lead = (lat1 > lat2) ? s1 : s2;
-            else if (lastVel < 0)
-                lead = (lat1 > lat2) ? s2 : s1;
-            else
-                lead = (STDHelpers::RandomSelectInt(0, 1) == 0) ? s1 : s2;
-            if (STDHelpers::RandomSelectInt(0, 9) < 2)
-                lead = (lead == s1) ? s2 : s1; // occasional pattern break
-
-            if (STDHelpers::RandomSelectInt(0, 9) < 6)
-            {
-                candidates.push_back(lead);
-                candidates.push_back(ideal);
-            }
-            else
-            {
-                candidates.push_back(ideal);
-                candidates.push_back(lead);
-            }
-            candidates.push_back((lead == s1) ? s2 : s1);
-        }
-
-        // repeat penalty: if the last two segments went the same way, deprioritize it
-        if (lastDir >= 0 && lastDirRun >= 2)
-        {
-            for (size_t i = 0; i < candidates.size(); ++i)
-            {
-                if (candidates[i] == lastDir && i < candidates.size() - 1)
+                if (!overlay)
                 {
-                    candidates.erase(candidates.begin() + i);
-                    candidates.push_back(lastDir);
-                    break;
+                    if (const auto first = WrittenTerrain(*seam, pos))
+                        return SameTerrain(cell, *first);
+                }
+                else if (const auto first = seam->Overlays.find(pos); first != seam->Overlays.end())
+                {
+                    return first->second == std::pair<int, int>(CMapDataExt::CellDataExts[pos].NewOverlay, cell.OverlayData);
                 }
             }
+
+            return !earlierOccupies(pos) && !OccupiedTerrain(session, cell, pos, family);
+        };
+        for (const auto& [pos, _] : segment.Cells)
+            if (!allowed(pos, false))
+                return false;
+        for (const auto& [pos, _] : segment.FixCells)
+            if (!allowed(pos, false))
+                return false;
+        for (const auto& [pos, _] : segment.Overlays)
+            if (!allowed(pos, true))
+                return false;
+        return true;
+    }
+
+    static bool RunTrial(const SegmentState& before, MapCoord cursor, PlacementTrial& trial, Segment& segment, int& budget)
+    {
+        if (budget <= 0)
+            return false;
+        --budget;
+        RestoreState(before);
+        {
+            ScopedTrial scope(trial);
+            CViewObjectsExt::PlaceConnectedTile_OnMouseMove(cursor.X, cursor.Y, true);
         }
+        if (trial.OutsideMap || segment.Empty() || CViewObjectsExt::CliffConnectionCoord == before.Anchor)
+            return false;
+        CaptureState(segment.After);
+        return true;
+    }
+
+    static std::vector<Segment> Probe(const SegmentState& before, const PieceHistory& recent,
+        MapCoord cursor, const Segment* first, int& budget)
+    {
+        std::vector<Segment> candidates;
+        if (cursor == before.Anchor || !CMapDataExt::IsCoordInFullMap(cursor))
+            return candidates;
+
+        auto probe = [&](int shape, std::vector<int>* alternatives)
+        {
+            Segment segment;
+            PlacementTrial trial{ segment, recent, shape, -1 };
+            const bool placed = RunTrial(before, cursor, trial, segment, budget);
+            if (alternatives)
+                *alternatives = std::move(trial.Shapes);
+            if (!placed || (shape >= 0 && segment.After.LastCT.Index != shape))
+                return;
+
+            if (first && SameEndpoint(segment.After, first->After) && segment.After.LastCTTile != first->After.LastCTTile)
+            {
+                Segment seam;
+                PlacementTrial seamTrial{ seam, recent, shape, first->After.LastCTTile };
+                if (RunTrial(before, cursor, seamTrial, seam, budget) && seam.After.LastCTTile == first->After.LastCTTile)
+                    candidates.push_back(std::move(seam));
+            }
+            candidates.push_back(std::move(segment));
+        };
+
+        std::vector<int> alternatives;
+        probe(-1, &alternatives);
+        const int shape = candidates.empty() ? -1 : candidates.back().After.LastCT.Index;
+        for (int alternate : alternatives)
+            if (alternate != shape && budget > 0)
+                probe(alternate, nullptr);
         return candidates;
     }
 
-    // try to place one virtual segment towards 'dir'; returns true when the
-    // segment was accepted (cells collected, anchor advanced); forbiddenSingleCT
-    // rejects a segment that would repeat the given 1-variant tile
-    static bool TrySegment(int dir, const MapCoord& target, int segLenMin, int segLenMax,
-        Session& S, int forbiddenSingleCT = -1, double weaveAmplitude = 3.0,
-        bool allowDetour = false)
+    enum class DirectionSearch { Forward, ExceptReverse, Full };
+
+    static int FacingAwayFrom(MapCoord point, MapCoord target)
     {
-        int ax = CViewObjectsExt::CliffConnectionCoord.X;
-        int ay = CViewObjectsExt::CliffConnectionCoord.Y;
-
-        MapCoord anchor{ ax, ay };
-        double d = Dist(anchor, target);
-        int len = segLenMin + STDHelpers::RandomSelectInt(0, segLenMax - segLenMin);
-        if ((double)len > d)
-            len = (int)d;
-        if (len < 1)
-            len = 1;
-
-        MapCoord vt{ ax + DirX[dir] * len, ay + DirY[dir] * len };
-        if (!CMapDataExt::IsCoordInFullMap(vt.X, vt.Y))
-        {
-            vt = target; // fall back to a direct shot
-            if (Dist(anchor, vt) < 0.5)
-                return false;
-        }
-
-        Segment seg;
-        CaptureState(seg.Before);
-
-        AutoConnect::g_pCurrentSegment = &seg;
-        AutoConnect::g_VirtualPlacing = true;
-        CViewObjectsExt::PlaceConnectedTile_OnMouseMove(vt.X, vt.Y, true);
-        AutoConnect::g_VirtualPlacing = false;
-        AutoConnect::g_pCurrentSegment = nullptr;
-
-        // rejected inside the placement logic (no suitable tile)?
-        if (CViewObjectsExt::CliffConnectionCoord.X == ax && CViewObjectsExt::CliffConnectionCoord.Y == ay)
-        {
-            RestoreState(seg.Before);
-            return false;
-        }
-
-        MapCoord newAnchor = CViewObjectsExt::CliffConnectionCoord;
-
-        // The placement must actually move in the requested direction. Some
-        // fallback paths (e.g. highway/rail with no reverse tile) otherwise
-        // "succeed" by continuing straight in the old direction, which makes
-        // AutoConnect run away from the target before turning around.
-        int deltaX = newAnchor.X - ax;
-        int deltaY = newAnchor.Y - ay;
-        if (deltaX * DirX[dir] + deltaY * DirY[dir] < 0)
-        {
-            RestoreState(seg.Before);
-            return false;
-        }
-
-        // Also detect the highway/rail "no suitable bend" fallback: if the
-        // previous tile continues in one direction but we asked for another,
-        // and the placed tile is the same index, it actually just repeated the
-        // old straight instead of turning.
-        if (seg.Before.LastCT.Index >= 0)
-        {
-            int currentDir = seg.Before.LastCT.GetNextDirection();
-            if (currentDir != dir && CViewObjectsExt::LastPlacedCT.Index == seg.Before.LastCT.Index)
-            {
-                RestoreState(seg.Before);
-                return false;
-            }
-        }
-
-        // must make progress towards the target; detour segments may temporarily
-        // move away from it, but only by a bounded amount so the path cannot
-        // run arbitrarily far in the wrong direction
-        double newDist = Dist(newAnchor, target);
-        if (newDist >= d)
-        {
-            if (!allowDetour || newDist >= d + 3.0)
-            {
-                RestoreState(seg.Before);
-                return false;
-            }
-        }
-
-        // visual repetition guard: a 1-variant piece may not follow itself
-        if (forbiddenSingleCT != -1)
-        {
-            auto& placedCT = CViewObjectsExt::LastPlacedCT;
-            if (placedCT.TileIndices.size() == 1 && placedCT.TileIndices[0] == forbiddenSingleCT)
-            {
-                RestoreState(seg.Before);
-                return false;
-            }
-        }
-
-        // spindle corridor: the allowed lateral offset from the start->target
-        // line is widest halfway and tight near both ends, so the path weaves
-        // around the line instead of bulging to one side; scaled by the tile
-        // set's weave amplitude
-        double traveled = Dist(S.Start, anchor);
-        double allowed = std::min(weaveAmplitude * 2.0, weaveAmplitude * 0.8 + 0.12 * std::min(traveled, d));
-        double lateral = fabs(LateralOffset(S.Start, target, newAnchor));
-        if (lateral > allowed && !allowDetour)
-        {
-            RestoreState(seg.Before);
-            return false;
-        }
-
-        // overlap check across both the current batch and previously committed
-        // batches: neither tile bodies nor junction patches may land on a cell
-        // an earlier segment already wrote.
-        auto cellTaken = [&](int pos)
-        {
-            return S.MergedCells.find(pos) != S.MergedCells.end()
-                || S.MergedFixCells.find(pos) != S.MergedFixCells.end()
-                || S.CommittedCells.find(pos) != S.CommittedCells.end()
-                || S.CommittedFixCells.find(pos) != S.CommittedFixCells.end();
-        };
-        for (auto& [pos, _] : seg.Cells)
-        {
-            if (cellTaken(pos))
-            {
-                RestoreState(seg.Before);
-                return false;
-            }
-        }
-        for (auto& [pos, _] : seg.FixCells)
-        {
-            if (seg.Cells.find(pos) != seg.Cells.end() || cellTaken(pos))
-            {
-                RestoreState(seg.Before);
-                return false;
-            }
-        }
-        for (auto& [pos, _] : seg.Overlays)
-        {
-            bool taken = false;
-            for (auto& prevSeg : S.Segments)
-            {
-                if (prevSeg.Overlays.find(pos) != prevSeg.Overlays.end())
-                {
-                    taken = true;
-                    break;
-                }
-            }
-            if (!taken && S.CommittedOverlays.find(pos) != S.CommittedOverlays.end())
-                taken = true;
-            if (taken)
-            {
-                RestoreState(seg.Before);
-                return false;
-            }
-        }
-
-        // accepted
-        if (seg.Before.PlaceStart && !ClosureFirstRecorded)
-        {
-            // capture the flow's very first tile: its connection triple plus
-            // the exact cells it wrote, so a closing path can land on it
-            ClosureFirstRecorded = true;
-            ClosureFirstIndex = CViewObjectsExt::LastPlacedCT.Index;
-            ClosureFirstOpposite = CViewObjectsExt::LastPlacedCT.Opposite;
-            ClosureFirstCoord = CViewObjectsExt::CliffConnectionCoord;
-            ClosureFirstVariant = CViewObjectsExt::CliffConnectionTile;
-            ClosureFirstCellData.clear();
-            ClosureFirstOverlays.clear();
-            ClosureFirstBodyCells.clear();
-            for (auto& [pos, cd] : seg.Cells)
-            {
-                ClosureFirstCellData[pos] = cd;
-                ClosureFirstBodyCells.insert(pos);
-            }
-            for (auto& [pos, cd] : seg.FixCells)
-                ClosureFirstCellData[pos] = cd;
-            for (auto& [pos, ov] : seg.Overlays)
-                ClosureFirstOverlays[pos] = ov;
-        }
-        for (auto& [pos, cd] : seg.Cells)
-            S.MergedCells[pos] = cd;
-        for (auto& [pos, cd] : seg.FixCells)
-            S.MergedFixCells[pos] = cd;
-        S.Segments.push_back(std::move(seg));
-        return true;
+        return (CMapDataExt::GetFacing(point, target) + 4) % 8;
     }
 
-    // plan a fresh path from the session start point to (X, Y)
-    static void PlanSession(int X, int Y)
+    static std::vector<MapCoord> ProbeCursors(MapCoord anchor, MapCoord target, const PlanOptions& options, DirectionSearch search)
     {
-        g_ClosurePlanActive = false;
-        auto& S = g_Session;
-        S.Target = { X, Y };
-        S.Segments.clear();
-        S.MergedCells.clear();
-        S.MergedFixCells.clear();
+        const int stride = options.FourDirections ? 2 : 1;
+        const int ideal = options.FourDirections ? CMapDataExt::GetFacing4(anchor, target)
+            : CMapDataExt::GetFacing(anchor, target);
+        const int lengths[] = { options.Rail ? 1 : 2, options.FourDirections ? 4 : 5, options.Rail ? 6 : 10 };
 
-        // restart planning from the session start state
-        RestoreState(S.SessionBefore);
-
-        // The plan is rebuilt from scratch on every mouse move, and the first
-        // tile is re-rolled each time. Any previously captured "first tile"
-        // data belongs to a discarded plan, so drop it while this plan still
-        // starts the flow (later chained batches keep the flow's first tile).
-        if (CViewObjectsExt::PlaceConnectedTile_Start)
+        std::vector<MapCoord> cursors;
+        cursors.reserve(search == DirectionSearch::Forward ? 10 : 25);
+        auto add = [&](MapCoord point)
         {
-            ClosureFirstRecorded = false;
-            ClosureFirstCellData.clear();
-            ClosureFirstOverlays.clear();
-            ClosureFirstBodyCells.clear();
-        }
+            if (point != anchor && std::find(cursors.begin(), cursors.end(), point) == cursors.end())
+                cursors.push_back(point);
+        };
+        if (Dist(anchor, target) <= lengths[2])
+            add(target);
 
-        bool fourDir = IsFourDirectionType();
-        bool rail = IsRailRoadType();
-
-        // per-type planning parameters (INI-overridable)
-        auto pSet = GetCurrentTileSet();
-        double amp = pSet ? pSet->AutoWeaveAmplitude : 3.0;
-        bool singlePenalty = !pSet || pSet->AutoSingleVariantPenalty;
-        int backtrackSteps = pSet ? pSet->AutoBacktrackSteps : 5;
-
-        int segLenMin = 4, segLenMax = 8;
-        if (fourDir) { segLenMin = 3; segLenMax = 5; }     // short runs make the wobble visible
-        else if (rail) { segLenMin = 4; segLenMax = 6; }
-
-        double d0 = Dist(S.Start, S.Target);
-        int maxIter = (int)(d0 * 3.0) + 64;
-
-        int lastDir = -1;
-        if (CViewObjectsExt::LastPlacedCT.Index >= 0)
-            lastDir = CViewObjectsExt::LastPlacedCT.GetNextDirection();
-        int lastDirRun = 0;
-        int lastVel = 0;              // lateral drift direction of the last segment
-        int lastSingleCT = -1;        // tile index when the last segment placed a 1-variant piece
-        int backtrackBudget = 3;      // total backtrack attempts per plan
-        int detourBudget = 8;         // temporary non-progress/corridor-recovery segments allowed for U-turns/detours
-
-        // weave amplitude: tight for short paths, wider for long ones
-        double soft = std::clamp(amp * 0.5 + d0 * 0.02, amp * 0.5, amp);
-        double hard = soft * 2.0;
-
-        for (int iter = 0; iter < maxIter; ++iter)
+        const int offsets[] = { 0, 1, -1, 2, -2, 3, -3, 4 };
+        const int directions = search == DirectionSearch::Forward ? 3
+            : 8 / stride - (search == DirectionSearch::ExceptReverse ? 1 : 0);
+        for (int i = 0; i < directions; ++i)
         {
-            MapCoord anchor = CViewObjectsExt::CliffConnectionCoord;
-            double d = Dist(anchor, S.Target);
-            if (d <= 2.0)
-                break;
-
-            // forced straight convergence near the target
-            bool forceStraight = (d <= 8.0);
-
-            std::vector<int> candidates;
-            if (forceStraight)
+            const int direction = (ideal + offsets[i] * stride + 8) % 8;
+            // In four-direction mode +2 is the reverse direction and -2 is equivalent.
+            for (int length : lengths)
             {
-                if (fourDir)
-                    candidates.push_back(CMapDataExt::GetFacing4(anchor, S.Target));
-                else
-                    candidates.push_back(CMapDataExt::GetFacing(anchor, S.Target));
-            }
-            else
-            {
-                candidates = BuildCandidates(S.Start, anchor, S.Target, fourDir,
-                    lastDir, lastDirRun, lastVel, soft, hard);
-            }
-
-            double latBefore = LateralOffset(S.Start, S.Target, anchor);
-
-            bool accepted = false;
-            int chosenDir = -1;
-            // pass 0 avoids repeating the last 1-variant piece; pass 1 drops
-            // that penalty so reachability always wins over variety
-            for (int pass = 0; pass < 2 && !accepted; ++pass)
-            {
-                int forbidCT = (singlePenalty && pass == 0) ? lastSingleCT : -1;
-                for (int dir : candidates)
+                for (int delta = length; delta > 0; --delta)
                 {
-                    if (TrySegment(dir, S.Target, segLenMin, segLenMax, S, forbidCT, amp))
+                    const MapCoord probe{ anchor.X + DirX[direction] * delta, anchor.Y + DirY[direction] * delta };
+                    if (CMapDataExt::IsCoordInFullMap(probe))
                     {
-                        accepted = true;
-                        chosenDir = dir;
+                        add(probe);
                         break;
                     }
                 }
             }
-
-            if (!accepted && detourBudget > 0)
-            {
-                // normal forward progress is impossible (e.g. target is behind us).
-                // allow a short detour: try the current heading and side directions
-                // with relaxed distance/corridor checks so the path can loop back.
-                std::vector<int> detourCandidates;
-                auto addDir = [&detourCandidates](int dir)
-                {
-                    for (int c : detourCandidates)
-                    {
-                        if (c == dir)
-                            return;
-                    }
-                    detourCandidates.push_back(dir);
-                };
-                int ideal = fourDir
-                    ? CMapDataExt::GetFacing4(anchor, S.Target)
-                    : CMapDataExt::GetFacing(anchor, S.Target);
-                // Walk along the shorter arc from the current heading to the
-                // target direction, trying the target-side first. This makes the
-                // detour turn toward the target as soon as possible instead of
-                // continuing straight in the old direction.
-                if (lastDir >= 0 && lastDir != ideal)
-                {
-                    int diff = (ideal - lastDir + 8) % 8;
-                    int revStep = (diff <= 4) ? -1 : 1;
-                    int cur = ideal;
-                    while (cur != lastDir)
-                    {
-                        addDir(cur);
-                        cur = (cur + revStep + 8) % 8;
-                    }
-                }
-                addDir(ideal);
-                if (lastDir >= 0)
-                    addDir(lastDir);
-                // Last resort: any remaining direction.
-                for (int d = 0; d < 8; ++d)
-                    addDir(d);
-
-                for (int dir : detourCandidates)
-                {
-                    if (TrySegment(dir, S.Target, segLenMin, segLenMax, S, -1, amp, true))
-                    {
-                        accepted = true;
-                        chosenDir = dir;
-                        // Only consume detour budget when the segment actually
-                        // moves away from the target. Corridor-recovery segments
-                        // that still make progress should not exhaust the budget.
-                        if (Dist(CViewObjectsExt::CliffConnectionCoord, S.Target) >= d)
-                            detourBudget--;
-                        break;
-                    }
-                }
-            }
-
-            if (!accepted)
-            {
-                // dead end: drop the last few segments and retry from there;
-                // the reroll usually finds a different continuation
-                if (backtrackSteps <= 0 || backtrackBudget <= 0 || S.Segments.empty())
-                    break; // keep the segments placed so far
-
-                int drop = std::min(backtrackSteps, (int)S.Segments.size());
-                auto& keep = S.Segments[S.Segments.size() - drop];
-                RestoreState(keep.Before);
-                S.Segments.resize(S.Segments.size() - drop);
-                if (S.Segments.empty() && CViewObjectsExt::PlaceConnectedTile_Start)
-                {
-                    // the first tile itself was dropped: the next reroll will
-                    // place a new one, so its recorded data must be re-captured
-                    ClosureFirstRecorded = false;
-                    ClosureFirstCellData.clear();
-                    ClosureFirstOverlays.clear();
-                    ClosureFirstBodyCells.clear();
-                }
-
-                S.MergedCells.clear();
-                S.MergedFixCells.clear();
-                for (auto& seg : S.Segments)
-                {
-                    for (auto& [pos, cd] : seg.Cells)
-                        S.MergedCells[pos] = cd;
-                    for (auto& [pos, cd] : seg.FixCells)
-                        S.MergedFixCells[pos] = cd;
-                }
-
-                // weave/repeat trackers start fresh after the backtrack
-                if (CViewObjectsExt::LastPlacedCT.Index >= 0)
-                    lastDir = CViewObjectsExt::LastPlacedCT.GetNextDirection();
-                else
-                    lastDir = -1;
-                lastDirRun = 0;
-                lastVel = 0;
-                detourBudget = 8;
-                auto& placedCT = CViewObjectsExt::LastPlacedCT;
-                lastSingleCT = (placedCT.TileIndices.size() == 1) ? placedCT.TileIndices[0] : -1;
-                backtrackBudget--;
-                continue;
-            }
-
-            // track the lateral drift for the weaving logic
-            double latAfter = LateralOffset(S.Start, S.Target, CViewObjectsExt::CliffConnectionCoord);
-            if (latAfter > latBefore + 0.01)
-                lastVel = 1;
-            else if (latAfter < latBefore - 0.01)
-                lastVel = -1;
-
-            // track the placed piece for the 1-variant repeat penalty
-            auto& placedCT = CViewObjectsExt::LastPlacedCT;
-            lastSingleCT = (placedCT.TileIndices.size() == 1) ? placedCT.TileIndices[0] : -1;
-
-            if (chosenDir == lastDir)
-                lastDirRun++;
-            else
-            {
-                lastDir = chosenDir;
-                lastDirRun = 1;
-            }
         }
+        return cursors;
     }
 
-    // write the planned path onto the map (preview or commit), backing up
-    // the real cell values the first time each position is touched; segments
-    // are replayed in planning order (junction patch first, tile body second)
-    // so the result matches a manual placement sequence exactly
-    static void ApplyToMap(bool backup)
+    static double RepeatScore(const PlanOptions& options, const PieceHistory& recent, const SegmentState& state)
     {
-        auto& S = g_Session;
-        auto& mapData = CMapData::Instance();
-
-        auto writeCell = [&](int pos, const CellData& cd)
-        {
-            if (pos < 0 || pos >= mapData.CellDataCount)
-                return;
-            if (backup)
-                S.OldCells.emplace(pos, mapData.CellDatas[pos]);
-            mapData.CellDatas[pos] = cd;
-        };
-
-        for (auto& seg : S.Segments)
-        {
-            for (auto& [pos, cd] : seg.FixCells)
-                writeCell(pos, cd);
-            for (auto& [pos, cd] : seg.Cells)
-                writeCell(pos, cd);
-        }
-        for (auto& seg : S.Segments)
-        {
-            for (auto& [pos, ov] : seg.Overlays)
-            {
-                if (pos < 0 || pos >= mapData.CellDataCount)
-                    continue;
-                if (backup)
-                {
-                    if (S.OldOverlays.find(pos) == S.OldOverlays.end())
-                    {
-                        S.OldOverlays.emplace(pos, std::make_pair(
-                            (int)CMapDataExt::CellDataExts[pos].NewOverlay,
-                            (int)mapData.CellDatas[pos].OverlayData));
-                    }
-                }
-                CMapDataExt::GetExtension()->SetNewOverlayAt(pos, ov.first);
-                mapData.SetOverlayDataAt(pos, ov.second);
-            }
-        }
+        if (!options.Vary)
+            return 0.0;
+        return 0.58 * PieceHistory::RepeatCost(recent.Shapes, state.LastCT.Index)
+            + 0.28 * PieceHistory::RepeatCost(recent.Variants, state.LastCTTile);
     }
 
-    // revert the preview: restore overlays first, then whole cells
-    static void RevertFromMap()
+    static MapCoord FirstTileEntrance(const Session& session, const PlanOptions& options)
     {
-        auto& S = g_Session;
-        auto& mapData = CMapData::Instance();
+        const auto& first = *session.First;
+        if (first.Cells.empty() || options.FourDirections)
+            return session.FlowStart;
 
-        for (auto& [pos, ov] : S.OldOverlays)
-        {
-            if (pos < 0 || pos >= mapData.CellDataCount)
-                continue;
-            CMapDataExt::GetExtension()->SetNewOverlayAt(pos, ov.first);
-            mapData.SetOverlayDataAt(pos, ov.second);
-        }
-        for (auto& [pos, cd] : S.OldCells)
-        {
-            if (pos < 0 || pos >= mapData.CellDataCount)
-                continue;
-            mapData.CellDatas[pos] = cd;
-        }
+        const auto& [pos, cell] = *first.Cells.begin();
+        auto& map = CMapData::Instance();
+        const int width = CMapDataExt::TileData[cell.TileIndex].Width;
+        if (width <= 0)
+            return session.FlowStart;
+        const auto& piece = first.After.LastCT;
+        const auto port = piece.Opposite ? piece.ConnectionPoint1 : piece.ConnectionPoint0;
+        return { map.GetXFromCoordIndex(pos) - cell.TileSubIndex / width + port.X,
+            map.GetYFromCoordIndex(pos) - cell.TileSubIndex % width + port.Y };
     }
 
-    // ===================== Closure planning =====================
-
-    static bool ClosureTripleMatches()
+    static const SegmentState& TailState(const Session& session)
     {
-        return CViewObjectsExt::LastPlacedCT.Index == ClosureTargetIndex
-            && CViewObjectsExt::LastPlacedCT.Opposite == ClosureTargetOpposite
-            && CViewObjectsExt::CliffConnectionCoord.X == ClosureTargetCoord.X
-            && CViewObjectsExt::CliffConnectionCoord.Y == ClosureTargetCoord.Y;
+        return session.Segments.empty() ? session.SessionBefore : session.Segments.back().After;
     }
 
-    static void RebuildMerged(Session& S)
+    static PieceHistory TailHistory(const Session& session)
     {
-        S.MergedCells.clear();
-        S.MergedFixCells.clear();
-        for (auto& seg : S.Segments)
-        {
-            for (auto& [pos, cd] : seg.Cells)
-                S.MergedCells[pos] = cd;
-            for (auto& [pos, cd] : seg.FixCells)
-                S.MergedFixCells[pos] = cd;
-        }
+        return session.Segments.empty() ? RecentPieces(session) : session.Segments.back().Recent;
     }
 
-    static void MergeSegment(Session& S, const Segment& seg)
+    static void Append(Session& session, Segment segment, bool reuseFirst = false)
     {
-        for (auto& [pos, cd] : seg.Cells)
-            S.MergedCells[pos] = cd;
-        for (auto& [pos, cd] : seg.FixCells)
-            S.MergedFixCells[pos] = cd;
+        segment.Recent = TailHistory(session);
+        if (!reuseFirst)
+            segment.Recent.Push(segment.After, !segment.Cells.empty());
+        MergeWrites(session.Merged, segment);
+        session.Segments.push_back(std::move(segment));
     }
 
-    static void UnmergeSegment(Session& S, const Segment& seg)
+    static void RebuildMerged(Session& session)
     {
-        for (auto& [pos, cd] : seg.Cells)
-            S.MergedCells.erase(pos);
-        for (auto& [pos, cd] : seg.FixCells)
-            S.MergedFixCells.erase(pos);
+        session.Merged = {};
+        for (const auto& segment : session.Segments)
+            MergeWrites(session.Merged, segment);
     }
 
-    // overlap validation for one closure extension step. Only the final step
-    // may overlap the flow's first tile: it is meant to land exactly on it.
-    static bool ValidClosureStep(const Segment& seg, bool finalStep)
+    static constexpr double BaseLateralWeight = 0.35;
+
+    struct SpindleCorridor
     {
-        auto& S = g_Session;
-        auto cellTaken = [&](int pos)
-        {
-            return S.MergedCells.find(pos) != S.MergedCells.end()
-                || S.MergedFixCells.find(pos) != S.MergedFixCells.end()
-                || S.CommittedCells.find(pos) != S.CommittedCells.end()
-                || S.CommittedFixCells.find(pos) != S.CommittedFixCells.end();
-        };
-        auto relaxed = [&](int pos)
-        {
-            return finalStep && (ClosureFirstCellData.find(pos) != ClosureFirstCellData.end()
-                || ClosureFirstOverlays.find(pos) != ClosureFirstOverlays.end());
-        };
+        MapCoord Start;
+        double Length;
+        double DirectionX;
+        double DirectionY;
+        double EndWidth;
+        double MiddleWidth;
 
-        for (auto& [pos, _] : seg.Cells)
-        {
-            if (cellTaken(pos) && !relaxed(pos))
-                return false;
-        }
-        for (auto& [pos, _] : seg.FixCells)
-        {
-            if (cellTaken(pos) && !relaxed(pos))
-                return false;
-        }
-        for (auto& [pos, _] : seg.Overlays)
-        {
-            bool taken = false;
-            for (auto& prevSeg : S.Segments)
-            {
-                if (prevSeg.Overlays.find(pos) != prevSeg.Overlays.end())
-                {
-                    taken = true;
-                    break;
-                }
-            }
-            if (!taken && S.CommittedOverlays.find(pos) != S.CommittedOverlays.end())
-                taken = true;
-            if (taken && !relaxed(pos))
-                return false;
-        }
-        return true;
-    }
+        SpindleCorridor(MapCoord start, MapCoord target, double amplitude)
+            : Start(start), Length(Dist(start, target)),
+              DirectionX((target.X - start.X) / Length), DirectionY((target.Y - start.Y) / Length),
+              EndWidth(std::max(TargetRadius, amplitude * 0.8 + 0.5)),
+              MiddleWidth(std::min(std::max(2.0, amplitude * 2.0) + 0.5, EndWidth + 0.13 * Length))
+        {}
 
-    // make the final closure tile bit-identical to the flow's first tile
-    static void RestoreFirstTileData(Segment& seg)
-    {
-        for (auto& [pos, cd] : seg.Cells)
+        double Along(MapCoord point) const
         {
-            auto it = ClosureFirstCellData.find(pos);
-            if (it != ClosureFirstCellData.end())
-                cd = it->second;
-        }
-        for (auto& [pos, cd] : seg.FixCells)
-        {
-            auto it = ClosureFirstCellData.find(pos);
-            if (it != ClosureFirstCellData.end())
-                cd = it->second;
-        }
-        for (auto& [pos, ov] : seg.Overlays)
-        {
-            auto it = ClosureFirstOverlays.find(pos);
-            if (it != ClosureFirstOverlays.end())
-                ov = it->second;
-        }
-    }
-
-    // the final closure tile must occupy exactly the same cells as the flow's
-    // first tile: that is what "fully overlapping" means. A triple match alone
-    // can leave the footprints shifted (e.g. by the first tile's start
-    // compensation), which would look like a mismatched piece.
-    static bool ClosureFootprintMatches(const Segment& seg)
-    {
-        if (seg.Cells.size() != ClosureFirstBodyCells.size())
-            return false;
-        for (auto& [pos, _] : seg.Cells)
-        {
-            if (ClosureFirstBodyCells.find(pos) == ClosureFirstBodyCells.end())
-                return false;
-        }
-        return true;
-    }
-
-    // one virtual extension placement honouring the current forced-choice state
-    static bool ClosurePlace(Segment& seg, MapCoord anchor0)
-    {
-        if (--g_ClosureBudget < 0)
-            return false;
-        CaptureState(seg.Before);
-        g_EnumCount = 0;
-        g_pCurrentSegment = &seg;
-        g_VirtualPlacing = true;
-        CViewObjectsExt::PlaceConnectedTile_OnMouseMove(ClosureCursor.X, ClosureCursor.Y, true);
-        g_VirtualPlacing = false;
-        g_pCurrentSegment = nullptr;
-        return CViewObjectsExt::CliffConnectionCoord != anchor0;
-    }
-
-    // build the virtual cursor candidates for one step: the real cursor, the
-    // first tile's anchor, and the anchor offset along a narrow sector of
-    // directions around the ideal one (towards the target), at two distances
-    // (near = small/medium tile variants, far = large ones). The placement
-    // logic derives facing and distance from the cursor, so each candidate
-    // makes it pick a different tile/direction. Candidates are ordered by
-    // distance to the target so the search tries the most promising first.
-    static int BuildClosureCursors(MapCoord anchor0, MapCoord* out, int max)
-    {
-        static const int DirX[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
-        static const int DirY[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
-        static const int Lens[2] = { 4, 10 };
-
-        int n = 0;
-        auto add = [&](int x, int y)
-        {
-            if (n >= max)
-                return;
-            for (int i = 0; i < n; ++i)
-            {
-                if (out[i].X == x && out[i].Y == y)
-                    return;
-            }
-            out[n++] = MapCoord{ x, y };
-        };
-
-        int ideal = CMapDataExt::GetFacing(anchor0, ClosureTargetCoord);
-        for (int w = 0; w <= ClosureSectorWidth; ++w)
-        {
-            for (int s = -1; s <= 1; s += 2)
-            {
-                if (w == 0 && s == -1)
-                    continue;
-                int dir = (ideal + w * s + 8) % 8;
-                for (int l = 0; l < 2; ++l)
-                    add(anchor0.X + DirX[dir] * Lens[l], anchor0.Y + DirY[dir] * Lens[l]);
-            }
+            return DirectionX * (point.X - Start.X) + DirectionY * (point.Y - Start.Y);
         }
 
-        add(ClosureRealCursor.X, ClosureRealCursor.Y);
-        add(ClosureTargetCoord.X, ClosureTargetCoord.Y);
-
-        std::sort(out, out + n, [](const MapCoord& a, const MapCoord& b)
+        double Offset(MapCoord point) const
         {
-            return Dist(a, ClosureTargetCoord) < Dist(b, ClosureTargetCoord);
-        });
-        return n;
-    }
+            return DirectionX * (point.Y - Start.Y) - DirectionY * (point.X - Start.X);
+        }
 
-    // one beam state: a complete placement state plus the extension segments
-    // placed so far, with its heuristic score
-    struct ClosureBeamEntry
-    {
-        SegmentState State;
-        std::vector<Segment> Segments;
-        double Score;
-        double G;
+        // Project each anchor onto the stroke to find its local width.
+        double HalfWidthAt(MapCoord point) const
+        {
+            const double progress = std::clamp(Along(point) / Length, 0.0, 1.0);
+            return std::lerp(EndWidth, MiddleWidth, 4.0 * progress * (1.0 - progress));
+        }
+
+        bool Contains(MapCoord point) const
+        {
+            return fabs(Offset(point)) <= HalfWidthAt(point);
+        }
     };
 
-    // beam search: layer by layer, place one tile per state, keep only the
-    // ClosureBeamWidth states closest to the target (heuristic f = 0.7*g + h).
-    // The path may end as soon as a placed tile matches the flow's first tile.
-    // On success S.Segments holds the closing path and the state is at the
-    // seam; on failure the caller must restore the k-round state.
-    static bool ClosureBeamSearch(const SegmentState& kState, int baseCount)
+    // A cell search supplies directions around obstacles. Actual tile footprints are still checked
+    // by the placement trials, including the connection geometry and any junction writes.
+    struct DetourGuide
     {
-        auto& S = g_Session;
+        static constexpr int Unreached = std::numeric_limits<int>::max();
+        MapCoord Corner;
+        int Width;
+        int Height;
+        std::vector<int> Costs;
 
-        std::vector<ClosureBeamEntry> beam;
-        ClosureBeamEntry seed;
-        seed.State = kState;
-        seed.G = 0.0;
-        seed.Score = Dist(kState.Anchor, ClosureTargetCoord);
-        beam.push_back(std::move(seed));
-
-        for (int depth = 0; depth < ClosureMaxSteps; ++depth)
+        DetourGuide(const Session& session, MapCoord target, TerrainFamily family)
         {
-            std::vector<ClosureBeamEntry> next;
-
-            for (auto& entry : beam)
+            const auto start = session.Start;
+            const int extent = CMapData::Instance->MapWidthPlusHeight - 1;
+            const int padding = std::clamp(static_cast<int>(Dist(start, target) * 0.5), 24, 64);
+            Corner = { std::max(0, std::min(start.X, target.X) - padding),
+                std::max(0, std::min(start.Y, target.Y) - padding) };
+            Width = std::min(extent, std::max(start.X, target.X) + padding) - Corner.X + 1;
+            Height = std::min(extent, std::max(start.Y, target.Y) + padding) - Corner.Y + 1;
+            Costs.assign(static_cast<size_t>(Width) * Height, Unreached);
+            std::vector<signed char> passable(Costs.size(), -1);
+            auto canPass = [&](MapCoord point)
             {
-                if (g_ClosureBudget <= 0)
-                    break;
+                const int index = Index(point);
+                if (index < 0)
+                    return false;
+                auto& open = passable[index];
+                if (open < 0)
+                    open = !BlockedAt(session, point, family);
+                return open != 0;
+            };
 
-                RestoreState(entry.State);
-                S.Segments.resize(baseCount);
-                for (auto& seg : entry.Segments)
-                    S.Segments.push_back(seg);
-                RebuildMerged(S);
-
-                MapCoord anchor0 = CViewObjectsExt::CliffConnectionCoord;
-                SegmentState stepBefore;
-                CaptureState(stepBefore);
-
-                if (Dist(anchor0, ClosureTargetCoord) > (ClosureMaxSteps - depth) * ClosurePruneStep)
-                    continue;
-
-                MapCoord cursors[16];
-                int cursorCount = BuildClosureCursors(anchor0, cursors, 16);
-
-                for (int c = 0; c < cursorCount; ++c)
+            auto estimate = [&](MapCoord point)
+            {
+                const int dx = std::max(0, abs(point.X - start.X) - 1);
+                const int dy = std::max(0, abs(point.Y - start.Y) - 1);
+                return 4 * std::max(dx, dy) + 2 * std::min(dx, dy);
+            };
+            using Entry = std::tuple<int, int, int>;
+            std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> pending;
+            for (int dy = -2; dy <= 2; ++dy)
+                for (int dx = -2; dx <= 2; ++dx)
                 {
-                    ClosureCursor = cursors[c];
-
-                    // try one index branch: default, or a forced alternative
-                    auto tryBranch = [&](int forcedIndex, bool requireHonored) -> int
+                    const MapCoord goal{ target.X + dx, target.Y + dy };
+                    if (dx * dx + dy * dy <= TargetRadius * TargetRadius && canPass(goal))
                     {
-                        RestoreState(stepBefore);
-                        Segment seg;
-                        g_ForcedIndex = forcedIndex;
-                        g_ForcedVariant = ClosureFirstVariant;
-                        if (!ClosurePlace(seg, anchor0))
-                            return 0;
-                        if (requireHonored && !g_ForcedHonored)
-                            return 0;
+                        const int index = Index(goal);
+                        Costs[index] = 0;
+                        pending.emplace(estimate(goal), 0, index);
+                    }
+                }
 
-                        if (ClosureTripleMatches())
-                        {
-                            // this tile is the seam: it must overlap the first
-                            // tile exactly
-                            if (!ClosureFootprintMatches(seg))
-                                return 0;
-                            RestoreFirstTileData(seg);
-                            if (!ValidClosureStep(seg, true))
-                                return 0;
-                            MergeSegment(S, seg);
-                            S.Segments.push_back(seg);
-                            return 2;
-                        }
+            int startCost = Unreached;
+            int visited = 0;
+            while (!pending.empty() && visited < 24000)
+            {
+                const auto [priority, cost, index] = pending.top();
+                pending.pop();
+                if (cost != Costs[index])
+                    continue;
+                if (startCost != Unreached && priority > startCost + 72)
+                    break;
+                ++visited;
+                const MapCoord point{ Corner.X + index % Width, Corner.Y + index / Width };
+                if (startCost == Unreached && abs(point.X - start.X) <= 1 && abs(point.Y - start.Y) <= 1)
+                    startCost = cost;
 
-                        if (!ValidClosureStep(seg, false))
-                            return 0;
+                bool neighbors[8];
+                for (int dir = 0; dir < 8; ++dir)
+                    neighbors[dir] = canPass({ point.X + DirX[dir], point.Y + DirY[dir] });
+                const int edgeCost = neighbors[0] && neighbors[2] && neighbors[4] && neighbors[6] ? 0 : 5;
+                for (int dir = 0; dir < 8; ++dir)
+                {
+                    const bool diagonal = dir % 2 != 0;
+                    if (!neighbors[dir] || (diagonal && (!neighbors[dir - 1] || !neighbors[(dir + 1) % 8])))
+                        continue;
+                    const MapCoord neighbor{ point.X + DirX[dir], point.Y + DirY[dir] };
+                    const int next = Index(neighbor);
+                    const int nextCost = cost + (diagonal ? 6 : 4) + edgeCost;
+                    if (nextCost < Costs[next])
+                    {
+                        Costs[next] = nextCost;
+                        pending.emplace(nextCost + estimate(neighbor), nextCost, next);
+                    }
+                }
+            }
+        }
 
-                        ClosureBeamEntry ne;
-                        CaptureState(ne.State);
-                        ne.Segments = entry.Segments;
-                        ne.Segments.push_back(std::move(seg));
-                        double g2 = entry.G + Dist(anchor0, CViewObjectsExt::CliffConnectionCoord);
-                        ne.G = g2;
-                        ne.Score = 0.7 * g2 + Dist(CViewObjectsExt::CliffConnectionCoord, ClosureTargetCoord);
-                        next.push_back(std::move(ne));
-                        return 1;
-                    };
+        int Index(MapCoord point) const
+        {
+            const int x = point.X - Corner.X;
+            const int y = point.Y - Corner.Y;
+            return x >= 0 && x < Width && y >= 0 && y < Height ? y * Width + x : -1;
+        }
 
-                    int r = tryBranch(-1, false);
-                    if (r == 2)
+        double Remaining(MapCoord point) const
+        {
+            const int index = Index(point);
+            if (index >= 0 && Costs[index] != Unreached)
+                return Costs[index] * 0.25;
+            // A connection point can sit alongside its tile's footprint.
+            double cost = std::numeric_limits<double>::infinity();
+            for (int dir = 0; dir < 8; ++dir)
+            {
+                const int neighbor = Index({ point.X + DirX[dir], point.Y + DirY[dir] });
+                if (neighbor >= 0 && Costs[neighbor] != Unreached)
+                    cost = std::min(cost, Costs[neighbor] * 0.25 + 4.0);
+            }
+            return cost;
+        }
+
+        MapCoord Aim(MapCoord point, MapCoord target) const
+        {
+            if (Dist(point, target) <= 6.0)
+                return target;
+            double best = Remaining(point);
+            for (int dir = 0; dir < 8; ++dir)
+            {
+                const MapCoord neighbor{ point.X + DirX[dir], point.Y + DirY[dir] };
+                const double cost = Remaining(neighbor);
+                if (cost < best)
+                {
+                    best = cost;
+                    target = neighbor;
+                }
+            }
+            return target;
+        }
+    };
+
+    static double LateralDrift(const Session& session, const SpindleCorridor& spindle, MapCoord anchor, unsigned seed)
+    {
+        const auto count = session.Segments.size();
+        const auto previous = count >= 2 ? session.Segments[count - 2].After.Anchor : session.Start;
+        const double offset = spindle.Offset(anchor);
+        const double momentum = (offset - spindle.Offset(previous)) / std::max(1.0, Dist(previous, anchor));
+        const double position = offset / spindle.HalfWidthAt(anchor);
+
+        // Let successive tiles carry a turn, with a stronger pull inward near the edge.
+        // Mixing in the goal cell lets adjacent previews take different turns.
+        unsigned roll = CoordSeed(anchor) ^ seed;
+        roll = (roll ^ (roll >> 16)) * 2246822519u;
+        const double variation = 2.0 * ((roll >> 16) / 65535.0) - 1.0;
+        return 0.9 * momentum + 2.0 * variation * fabs(variation) - 1.2 * position * fabs(position);
+    }
+
+    static unsigned ExitDirectionBit(const Segment& segment)
+    {
+        return 1u << (segment.After.LastCT.GetNextDirection() & 7);
+    }
+
+    static bool Advance(Session& session, const PlanOptions& options, int& budget,
+        DirectionSearch search = DirectionSearch::Forward, const SpindleCorridor* spindle = nullptr,
+        unsigned triedStarts = 0, const DetourGuide* guide = nullptr)
+    {
+        const bool single = session.LastMode == PreviewMode::Single;
+        const bool openPath = session.LastMode == PreviewMode::Path;
+        const auto& before = TailState(session);
+        const auto recent = TailHistory(session);
+        const auto target = session.Target;
+        const auto distance = Dist(before.Anchor, target);
+        const double offset = spindle ? spindle->Offset(before.Anchor) : LateralOffset(session.Start, target, before.Anchor);
+        const auto corridor = std::max(fabs(offset), std::max(2.0, options.Weave * 2.0)) + 0.5;
+        const bool variesDirection = spindle && options.Family != Other && search == DirectionSearch::ExceptReverse;
+        const double preferredOffset = options.Weave * 0.45 * sin(Dist(session.Start, before.Anchor) * 0.27);
+        const unsigned blockedStarts = session.Segments.empty() ? triedStarts : 0;
+        const auto aim = guide ? guide->Aim(before.Anchor, target) : target;
+        const auto cursors = single ? std::vector<MapCoord>{ target }
+            : ProbeCursors(before.Anchor, aim, options, blockedStarts ? DirectionSearch::Full : search);
+        const int reverse = openPath && !guide ? FacingAwayFrom(before.Anchor, target) : -1;
+        const int reverseOfStroke = openPath ? FacingAwayFrom(session.Start, target) : -1;
+        const double remaining = guide ? guide->Remaining(before.Anchor) : distance;
+        const unsigned previewSeed = openPath ? RouteSeed(session.Start, target) : 0;
+        const double steering = variesDirection
+            ? std::clamp((spindle->Length - 14.0) / 16.0, 0.0, 1.0)
+                * std::clamp((distance - 8.0) / 9.0, 0.0, 1.0)
+                * std::lerp(0.35, 1.0, std::clamp(spindle->Along(before.Anchor) / 7.0, 0.0, 1.0))
+                * std::min(options.Weave / 3.0, 1.0)
+            : 0.0;
+        const double drift = steering > 0.0 ? LateralDrift(session, *spindle, before.Anchor, previewSeed) : 0.0;
+        double bestScore = std::numeric_limits<double>::max();
+        std::optional<Segment> best;
+        for (const auto cursor : cursors)
+        {
+            if (budget <= 0)
+                break;
+            for (auto& candidate : Probe(before, recent, cursor, nullptr, budget))
+            {
+                if (blockedStarts & ExitDirectionBit(candidate))
+                    continue;
+                if (!candidate.Cells.empty() && !recent.AllowsShore(candidate.After.LastCTTile))
+                    continue;
+                const auto anchor = candidate.After.Anchor;
+                const auto nextDistance = Dist(anchor, target);
+                const auto lateral = spindle ? spindle->Offset(anchor) : LateralOffset(session.Start, target, anchor);
+                const double allowed = spindle ? spindle->HalfWidthAt(anchor) : corridor;
+                if (!single && !guide && fabs(lateral) > allowed)
+                    continue;
+                if (reverse >= 0 && CMapDataExt::GetFacing(before.Anchor, anchor) == reverse)
+                    continue;
+                // The open route may make progress over several placements.
+                if (!single && !guide && !openPath && nextDistance >= distance)
+                    continue;
+                double routeCost = nextDistance + BaseLateralWeight * fabs(lateral - preferredOffset);
+                if (guide)
+                {
+                    const double next = guide->Remaining(anchor);
+                    if (nextDistance > TargetRadius && next >= remaining)
+                        continue;
+                    routeCost = nextDistance <= TargetRadius ? nextDistance : next + 0.12 * nextDistance;
+                    if (nextDistance > TargetRadius)
+                    {
+                        const int exit = candidate.After.LastCT.GetNextDirection() & 7;
+                        const MapCoord ahead{ anchor.X + DirX[exit], anchor.Y + DirY[exit] };
+                        routeCost += 0.30 * std::clamp(guide->Remaining(ahead) - next + 1.0, 0.0, 5.0);
+                    }
+                }
+                else if (steering > 0.0)
+                {
+                    // Score the motion of the tile itself. Distance still pulls the route forward,
+                    // but a long forward tile does not automatically outrank a turn.
+                    const double gain = distance - nextDistance;
+                    const double step = Dist(before.Anchor, anchor);
+                    const double direction = (1.6 * gain + 3.1 * drift * (lateral - offset)) / step;
+                    const double driftCost = distance - 0.30 * gain - direction + 0.12 * fabs(lateral);
+                    routeCost = std::lerp(routeCost, driftCost, steering);
+                }
+                double score = routeCost + RepeatScore(options, recent, candidate.After);
+                if (openPath)
+                {
+                    const unsigned choice = (CoordSeed(anchor)
+                        ^ static_cast<unsigned>(candidate.After.LastCT.Index) * 2246822519u ^ previewSeed) * 3266489917u;
+                    score += (0.65 + 0.45 * steering) * ((choice >> 24) / 255.0);
+                }
+                if (openPath && nextDistance <= TargetRadius && CMapDataExt::IsCoordInFullMap(anchor))
+                {
+                    // Prefer a free exit for the next batch, including when the user wants to close the loop.
+                    const int exit = CMapData::Instance->GetCoordIndex(anchor.X, anchor.Y);
+                    if (Occupies(session.Merged, exit) || Occupies(session.Committed, exit) || Occupies(candidate, exit))
+                        score += 5.0;
+                    if (candidate.After.LastCT.GetNextDirection() == reverseOfStroke)
+                        score += 3.0;
+                }
+                if (score < bestScore && FitsMap(session, candidate, options.Family, nullptr,
+                    [&](int pos) { return Occupies(session.Merged, pos); }))
+                {
+                    bestScore = score;
+                    best = std::move(candidate);
+                }
+            }
+        }
+        if (!best)
+            return false;
+        Append(session, std::move(*best));
+        return true;
+    }
+
+    struct SearchNode
+    {
+        Segment Move;
+        int Parent;
+        double Score;
+    };
+
+    // A bounded search of the unfinished tail. Each branch retains its own footprint.
+    static bool SearchTail(Session& session, const PlanOptions& options, int maxSteps, double detourGoal,
+        const Segment* first, int& budget, const SpindleCorridor* spindle = nullptr, unsigned triedStarts = 0,
+        const DetourGuide* guide = nullptr)
+    {
+        const auto outgoing = first ? (first->After.LastCT.GetThisDirection(first->After.LastCT.Opposite) + 4) % 8 : 0;
+        const auto& startState = TailState(session);
+        const auto origin = startState.Anchor;
+        const auto target = first ? FirstTileEntrance(session, options) : session.Target;
+        const bool openPath = session.LastMode == PreviewMode::Path;
+        const auto search = openPath && !guide ? DirectionSearch::ExceptReverse : DirectionSearch::Full;
+        const unsigned blockedStarts = session.Segments.empty() ? triedStarts : 0;
+        std::vector<SearchNode> nodes;
+        nodes.push_back({ {}, -1, 0.0 });
+        nodes[0].Move.After = startState;
+        nodes[0].Move.Recent = TailHistory(session);
+        std::vector<int> frontier{ 0 };
+        constexpr size_t beamWidth = 8;
+
+        auto appendBranch = [&](int parent, Segment last, bool reuseFirst = false)
+        {
+            std::vector<int> path;
+            for (; parent != 0; parent = nodes[parent].Parent)
+                path.push_back(parent);
+            for (auto it = path.rbegin(); it != path.rend(); ++it)
+                Append(session, std::move(nodes[*it].Move));
+            Append(session, std::move(last), reuseFirst);
+        };
+
+        for (int depth = 0; depth < maxSteps && budget > 0; ++depth)
+        {
+            std::vector<int> next;
+            int reached = -1;
+            for (int parent : frontier)
+            {
+                const auto before = nodes[parent].Move.After;
+                const auto recent = nodes[parent].Move.Recent;
+                auto earlierOccupies = [&](int pos)
+                {
+                    if (Occupies(session.Merged, pos))
                         return true;
-
-                    // alternative branches: the random choice points expose at
-                    // most two candidates; try the one the default run did not
-                    // pick
-                    int picked = g_EnumPicked;
-                    for (int i = 0; i < g_EnumCount && i < 2; ++i)
-                    {
-                        int alt = g_EnumList[i];
-                        if (alt < 0 || alt == picked)
-                            continue;
-                        int r2 = tryBranch(alt, true);
-                        if (r2 == 2)
+                    for (int node = parent; node != 0; node = nodes[node].Parent)
+                        if (Occupies(nodes[node].Move, pos))
                             return true;
+                    return false;
+                };
+
+                const int reverse = openPath && !guide ? FacingAwayFrom(before.Anchor, session.Target) : -1;
+                const unsigned blocked = parent == 0 ? blockedStarts : 0;
+                const auto aim = guide ? guide->Aim(before.Anchor, target) : target;
+                std::vector<int> siblings;
+                for (const auto cursor : ProbeCursors(before.Anchor, aim, options, blocked ? DirectionSearch::Full : search))
+                {
+                    if (budget <= 0)
+                        break;
+                    for (auto& move : Probe(before, recent, cursor, first, budget))
+                    {
+                        if (blocked & ExitDirectionBit(move))
+                            continue;
+                        if (reverse >= 0 && CMapDataExt::GetFacing(before.Anchor, move.After.Anchor) == reverse)
+                            continue;
+                        if (first && PrepareSeam(move, *first))
+                        {
+                            if (recent.AllowsShoreClosure() && FitsMap(session, move, options.Family, first, earlierOccupies))
+                            {
+                                appendBranch(parent, std::move(move), true);
+                                return true;
+                            }
+                            continue;
+                        }
+                        if (!move.Cells.empty() && !recent.AllowsShore(move.After.LastCTTile))
+                            continue;
+                        const auto anchor = move.After.Anchor;
+                        const double distance = Dist(anchor, target);
+                        const double remaining = guide && distance > TargetRadius ? guide->Remaining(anchor) : distance;
+                        if (!std::isfinite(remaining))
+                            continue;
+                        if (spindle && !spindle->Contains(anchor))
+                            continue;
+                        if (first && depth + 1 == maxSteps)
+                            continue;
+                        if (!FitsMap(session, move, options.Family, nullptr, earlierOccupies))
+                            continue;
+                        const bool duplicate = std::any_of(siblings.begin(), siblings.end(), [&](int other)
+                        {
+                            const auto& old = nodes[other].Move;
+                            return SameEndpoint(move.After, old.After) && move.After.LastCTTile == old.After.LastCTTile
+                                && move.After.LastSuccessfulHeightOffset == old.After.LastSuccessfulHeightOffset
+                                && SameFootprint(move.Cells, old.Cells) && SameFootprint(move.FixCells, old.FixCells)
+                                && move.Overlays == old.Overlays;
+                        });
+                        if (duplicate)
+                            continue;
+
+                        move.Recent = recent;
+                        move.Recent.Push(move.After, !move.Cells.empty());
+                        const auto index = static_cast<int>(nodes.size());
+                        const int turn = abs(move.After.LastCT.GetNextDirection() - outgoing);
+                        const double alignment = first ? 0.35 * std::min(turn, 8 - turn) : 0.0;
+                        const double clearance = first || guide ? 0.0
+                            : std::min(8.0, fabs(LateralOffset(origin, target, anchor)));
+                        const double score = remaining + alignment - 0.46 * clearance
+                            + 0.18 * RepeatScore(options, recent, move.After);
+                        const bool meetsGoal = !first && (remaining <= detourGoal || (guide && distance <= TargetRadius));
+                        nodes.push_back({ std::move(move), parent, score });
+                        siblings.push_back(index);
+                        next.push_back(index);
+                        if (meetsGoal && (reached < 0 || score < nodes[reached].Score))
+                            reached = index;
                     }
                 }
             }
 
-            if (next.empty())
-                return false;
-
-            std::sort(next.begin(), next.end(), [](const ClosureBeamEntry& a, const ClosureBeamEntry& b)
+            if (reached >= 0)
             {
-                return a.Score < b.Score;
-            });
-            if ((int)next.size() > ClosureBeamWidth)
-                next.resize(ClosureBeamWidth);
-            beam = std::move(next);
-        }
-
-        return false;
-    }
-
-    // plan a closing path. The default plan's tail is the "base state": first
-    // try extending 2 tiles from it, then backtrack one tile and extend 3,
-    // then backtrack two and extend 4, ... until the whole base plan has been
-    // consumed. Falls back to the base plan when no closing arrangement exists.
-    static bool PlanClosure(int X, int Y)
-    {
-        auto& S = g_Session;
-
-        ClosureCursor = { X, Y };
-        ClosureRealCursor = { X, Y };
-
-        // outer layer: when the closure search over a base plan fails, re-roll
-        // a fresh base plan (the default generation is random) and search
-        // again, up to ClosureBaseRetries times. The last generated base plan
-        // is kept as the final fallback.
-        SegmentState lastBaseState;
-        std::vector<Segment> lastBaseSegments;
-
-        for (int attempt = 0; attempt <= ClosureBaseRetries; ++attempt)
-        {
-            // per-attempt budget: every base re-roll gets a fresh allowance
-            g_ClosureBudget = ClosureBudgetLimit;
-
-            // rebuild the base plan fresh: it is the "default generation" the
-            // closure search modifies
-            PlanSession(X, Y);
-
-            CaptureState(lastBaseState);
-            lastBaseSegments = S.Segments;
-
-            // the target is the first tile of the current plan; re-planning
-            // re-rolls it, so refresh the closure target for this attempt
-            ClosureTargetIndex = ClosureFirstIndex;
-            ClosureTargetOpposite = ClosureFirstOpposite;
-            ClosureTargetCoord = ClosureFirstCoord;
-
-            // the default plan already closes the loop
-            if (ClosureTripleMatches())
-            {
-                g_ClosurePlanActive = true;
+                appendBranch(nodes[reached].Parent, std::move(nodes[reached].Move));
                 return true;
             }
-
-            int n = (int)S.Segments.size();
-            int kMax = (ClosureMaxBacktrack < 0) ? n : std::min(n, ClosureMaxBacktrack);
-            for (int k = 0; k <= kMax; ++k)
+            if (next.empty())
+                break;
+            std::stable_sort(next.begin(), next.end(), [&](int a, int b) { return nodes[a].Score < nodes[b].Score; });
+            frontier.clear();
+            for (int node : next)
             {
-                if (g_ClosureBudget <= 0)
+                // Keep room for different approaches while allowing different footprints at the same exit.
+                if (std::count_if(frontier.begin(), frontier.end(), [&](int other) {
+                    return SameEndpoint(nodes[node].Move.After, nodes[other].Move.After);
+                    }) == 2)
+                    continue;
+                frontier.push_back(node);
+                if (frontier.size() == beamWidth)
                     break;
-                if (k > 0)
-                {
-                    auto& keep = S.Segments[S.Segments.size() - 1];
-                    RestoreState(keep.Before);
-                    S.Segments.pop_back();
-                    RebuildMerged(S);
-                }
-
-                ClosureMaxSteps = 2 + k;
-                SegmentState kState;
-                CaptureState(kState);
-                int baseCount = (int)S.Segments.size();
-                bool solved = ClosureBeamSearch(kState, baseCount);
-                if (!solved)
-                {
-                    RestoreState(kState);
-                    S.Segments.resize(baseCount);
-                    RebuildMerged(S);
-                }
-                if (solved)
-                {
-                    g_ClosurePlanActive = true;
-                    return true;
-                }
             }
         }
-
-        // no closure solution across all base re-rolls: keep the last base plan
-        RestoreState(lastBaseState);
-        S.Segments = std::move(lastBaseSegments);
-        RebuildMerged(S);
-        g_ClosurePlanActive = false;
         return false;
     }
 
+    static void PlanPath(Session& session, const PlanOptions& options, int& budget,
+        DirectionSearch search = DirectionSearch::Forward, const SpindleCorridor* spindle = nullptr,
+        unsigned triedStarts = 0, const DetourGuide* guide = nullptr)
+    {
+        int backtracks = 3;
+        while (budget > 0)
+        {
+            const auto anchor = TailState(session).Anchor;
+            const double distance = Dist(anchor, session.Target);
+            if (distance <= TargetRadius)
+                break;
+            if (Advance(session, options, budget, search, spindle, triedStarts, guide))
+                continue;
+            if (guide && search != DirectionSearch::Full
+                && Advance(session, options, budget, DirectionSearch::Full, spindle, triedStarts, guide))
+                continue;
+
+            const double goal = guide ? std::max(0.0, guide->Remaining(anchor) - 1.0)
+                : std::max(TargetRadius, distance - 1.0);
+            auto detour = [&](int depth, int limit)
+            {
+                int allowance = std::min(budget, limit);
+                const int initial = allowance;
+                const bool result = SearchTail(session, options, depth, goal, nullptr, allowance, spindle, triedStarts, guide);
+                budget -= initial - allowance;
+                return result;
+            };
+            if (detour(7, 700))
+                continue;
+            if (backtracks-- <= 0 || options.Backtrack <= 0 || session.Segments.empty())
+                break;
+
+            const auto count = session.Segments.size();
+            const auto limit = std::min(count, static_cast<size_t>(options.Backtrack));
+            auto dropped = size_t{ 0 };
+            std::vector<Segment> tail;
+            tail.reserve(limit);
+            bool found = false;
+            for (const auto drop : { std::min<size_t>(2, limit), std::min<size_t>(4, limit), limit })
+            {
+                if (drop == dropped || budget <= 0)
+                    continue;
+                while (dropped < drop)
+                {
+                    tail.push_back(std::move(session.Segments.back()));
+                    session.Segments.pop_back();
+                    ++dropped;
+                }
+                RebuildMerged(session);
+                if (detour(static_cast<int>(drop) + 8, 1000))
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if (found)
+                continue;
+            for (auto it = tail.rbegin(); it != tail.rend(); ++it)
+                Append(session, std::move(*it));
+            break;
+        }
+    }
+
+    static void PlanOpenPath(Session& session, const PlanOptions& options, int budget)
+    {
+        const SpindleCorridor spindle(session.Start, session.Target, options.Weave);
+        const bool obstructed = CrossesObstacle(session, session.Target, options.Family);
+        const bool earlyDetour = obstructed && spindle.Length > 16.0;
+        std::vector<Segment> bestPartial;
+        double bestRemaining = std::numeric_limits<double>::max();
+        unsigned triedStarts = 0;
+        auto tryRoute = [&](DirectionSearch search, int& allowance, unsigned excluded, const DetourGuide* guide = nullptr)
+        {
+            session.Segments.clear();
+            session.Merged = {};
+            PlanPath(session, options, allowance, search, guide ? nullptr : &spindle, excluded, guide);
+            const double remaining = Dist(TailState(session).Anchor, session.Target);
+            if (remaining <= TargetRadius)
+                return true;
+            if (!guide && !session.Segments.empty())
+                triedStarts |= ExitDirectionBit(session.Segments.front());
+            if (remaining < bestRemaining)
+            {
+                bestRemaining = remaining;
+                bestPartial = std::move(session.Segments);
+            }
+            return false;
+        };
+
+        int allowance = earlyDetour ? std::min(budget, 700 + 12 * static_cast<int>(spindle.Length)) : budget;
+        if (tryRoute(DirectionSearch::ExceptReverse, allowance, 0))
+            return;
+
+        int retryBudget = budget + budget / 2;
+        if (obstructed && !earlyDetour)
+            retryBudget += 500;
+        std::optional<DetourGuide> detour;
+        auto findDetour = [&]()
+        {
+            detour.emplace(session, session.Target, options.Family);
+            if (!std::isfinite(detour->Remaining(session.Start)))
+            {
+                // Leave a small allowance for real tiles whose ports straddle a grid obstacle.
+                retryBudget = std::min(retryBudget, 450);
+                detour.reset();
+            }
+        };
+        auto tryDetour = [&]()
+        {
+            for (const auto search : { DirectionSearch::Forward, DirectionSearch::Full })
+            {
+                const int limit = std::min(budget, retryBudget);
+                if (limit <= 0)
+                    break;
+                int trials = limit;
+                if (tryRoute(search, trials, 0, &*detour))
+                    return true;
+                retryBudget -= limit - trials;
+            }
+            return false;
+        };
+        if (obstructed)
+        {
+            findDetour();
+            if (earlyDetour && detour && tryDetour())
+                return;
+        }
+
+        // Short blocked strokes can go straight to retries through different exits.
+        if (!obstructed || (earlyDetour && detour) || triedStarts == 0)
+        {
+            const int forwardLimit = std::min(retryBudget, budget / 2);
+            allowance = forwardLimit;
+            if (tryRoute(DirectionSearch::Forward, allowance, 0))
+                return;
+            retryBudget -= forwardLimit - allowance;
+        }
+        for (int attempts = 3; attempts > 0 && triedStarts != 0 && retryBudget > 0; --attempts)
+        {
+            const auto excluded = triedStarts;
+            const int limit = std::min(budget / 2, retryBudget);
+            allowance = limit;
+            if (tryRoute(DirectionSearch::Forward, allowance, excluded))
+                return;
+            retryBudget -= limit - allowance;
+            if (triedStarts == excluded)
+                break;
+        }
+        if (!earlyDetour && retryBudget > 0)
+        {
+            if (!obstructed)
+                findDetour();
+            if (detour && tryDetour())
+                return;
+        }
+        session.Segments = std::move(bestPartial);
+        RebuildMerged(session);
+    }
+
+    static bool PlanClosure(Session& session, const PlanOptions& options)
+    {
+        const auto& first = *session.First;
+        if (!FitsMap(session, first, options.Family, &first, [](int) { return false; }))
+            return false;
+
+        int budget = 9600; // Shared by the approach paths and all seam searches.
+        auto close = [&](int depth, int maxTrials, unsigned triedStarts = 0)
+        {
+            int allowance = std::min(budget, maxTrials);
+            const int initial = allowance;
+            const bool solved = SearchTail(session, options, depth, 0.0, &first, allowance, nullptr, triedStarts);
+            budget -= initial - allowance;
+            return solved;
+        };
+        if (Dist(session.Start, first.After.Anchor) <= 9.0 && close(3, 420))
+            return true;
+
+        const auto target = session.Target;
+        const auto entrance = FirstTileEntrance(session, options);
+        const int direction = first.After.LastCT.GetThisDirection(first.After.LastCT.Opposite) & 7;
+        const int side = (direction + 2) % 8;
+        const MapCoord entryApproach{ entrance.X + 4 * DirX[direction], entrance.Y + 4 * DirY[direction] };
+        const MapCoord farApproach{ entrance.X + 7 * DirX[direction], entrance.Y + 7 * DirY[direction] };
+        const bool obstructed = CrossesObstacle(session, entrance, options.Family, 3);
+        const MapCoord approaches[] = {
+            target,
+            entryApproach,
+            farApproach,
+            { entrance.X + 2 * DirX[direction], entrance.Y + 2 * DirY[direction] },
+            { entrance.X + 4 * DirX[direction] + 2 * DirX[side], entrance.Y + 4 * DirY[direction] + 2 * DirY[side] },
+            { entrance.X + 4 * DirX[direction] - 2 * DirX[side], entrance.Y + 4 * DirY[direction] - 2 * DirY[side] },
+        };
+
+        std::vector<Segment> fallback;
+        MapCoord closestApproach = target;
+        unsigned approachStart = 0;
+        auto tryApproach = [&](MapCoord approach, unsigned excluded, const DetourGuide* guide = nullptr)
+        {
+            session.Segments.clear();
+            session.Merged = {};
+            session.Target = approach;
+            const int length = static_cast<int>(Dist(session.Start, approach));
+            const int approachLimit = std::min(budget, guide ? 1600 + 38 * length : 380 + 16 * length);
+            int approachBudget = approachLimit;
+            PlanPath(session, options, approachBudget, DirectionSearch::Forward, nullptr, excluded, guide);
+            budget -= approachLimit - approachBudget;
+            session.Target = target;
+
+            approachStart = session.Segments.empty() ? 0 : ExitDirectionBit(session.Segments.front());
+            if (fallback.empty() || Dist(TailState(session).Anchor, target) < Dist(fallback.back().After.Anchor, target))
+            {
+                fallback = session.Segments;
+                closestApproach = approach;
+            }
+            const auto count = session.Segments.size();
+            for (size_t drop : { 0u, 1u, 3u, 6u })
+            {
+                if (drop > count || budget <= 0)
+                    break;
+                session.Segments.resize(count - drop);
+                RebuildMerged(session);
+                if (close(3 + static_cast<int>(drop), drop < 2 ? 420 : 800, excluded))
+                    return true;
+            }
+            return false;
+        };
+
+        auto tryDetour = [&]()
+        {
+            bool reachable = false;
+            for (const auto approach : { entryApproach, farApproach })
+            {
+                if (budget <= 0 || !CMapDataExt::IsCoordInFullMap(approach))
+                    continue;
+                const DetourGuide guide(session, approach, options.Family);
+                if (!std::isfinite(guide.Remaining(session.Start)))
+                    continue;
+                reachable = true;
+                if (tryApproach(approach, 0, &guide))
+                    return true;
+            }
+            if (!reachable)
+                budget = std::min(budget, 3200);
+            return false;
+        };
+        if (obstructed && tryDetour())
+            return true;
+
+        for (const auto approach : approaches)
+        {
+            if (budget <= 0 || !CMapDataExt::IsCoordInFullMap(approach))
+                continue;
+            if (tryApproach(approach, 0))
+                return true;
+        }
+
+        if (!obstructed)
+            budget += 3200;
+        if (!fallback.empty())
+        {
+            // Retry the closest approach through a different first exit.
+            const auto approach = closestApproach;
+            unsigned excluded = ExitDirectionBit(fallback.front());
+            for (int attempts = 2; attempts > 0 && budget > 0; --attempts)
+            {
+                if (tryApproach(approach, excluded))
+                    return true;
+                if (!approachStart)
+                    break;
+                excluded |= approachStart;
+            }
+        }
+        if (!obstructed && budget > 0 && tryDetour())
+            return true;
+
+        session.Segments = std::move(fallback);
+        RebuildMerged(session);
+        return false;
+    }
+
+    static void CopyTerrain(CellData& to, const CellData& from)
+    {
+        to.TileIndex = from.TileIndex;
+        to.TileIndexHiPart = from.TileIndexHiPart;
+        to.TileSubIndex = from.TileSubIndex;
+        to.Height = from.Height;
+        to.Flag.AltIndex = from.Flag.AltIndex;
+    }
+
+    static void ApplyToMap(Session& session, bool backup)
+    {
+        auto& map = CMapData::Instance();
+        auto writeTerrain = [&](const auto& cells)
+        {
+            for (const auto& [pos, cell] : cells)
+            {
+                if (backup)
+                    session.Original.Cells.emplace(pos, map.CellDatas[pos]);
+                CopyTerrain(map.CellDatas[pos], cell);
+            }
+        };
+        for (const auto& segment : session.Segments)
+        {
+            writeTerrain(segment.FixCells);
+            writeTerrain(segment.Cells);
+            for (const auto& [pos, overlay] : segment.Overlays)
+            {
+                if (backup)
+                    session.Original.Overlays.emplace(pos,
+                        std::pair<int, int>(CMapDataExt::CellDataExts[pos].NewOverlay, map.CellDatas[pos].OverlayData));
+                CMapDataExt::GetExtension()->SetNewOverlayAt(pos, overlay.first);
+                map.SetOverlayDataAt(pos, overlay.second);
+            }
+        }
+    }
+
+    static void RevertFromMap(Session& session)
+    {
+        if (!session.Previewing)
+            return;
+        auto& map = CMapData::Instance();
+        for (const auto& [pos, overlay] : session.Original.Overlays)
+        {
+            if (pos < 0 || pos >= map.CellDataCount)
+                continue;
+            const auto current = std::pair<int, int>(CMapDataExt::CellDataExts[pos].NewOverlay, map.CellDatas[pos].OverlayData);
+            const auto planned = session.Merged.Overlays.find(pos);
+            if (planned != session.Merged.Overlays.end() && current == planned->second)
+            {
+                CMapDataExt::GetExtension()->SetNewOverlayAt(pos, overlay.first);
+                map.SetOverlayDataAt(pos, overlay.second);
+            }
+        }
+        for (const auto& [pos, cell] : session.Original.Cells)
+        {
+            if (pos < 0 || pos >= map.CellDataCount)
+                continue;
+            const auto planned = WrittenTerrain(session.Merged, pos);
+            if (planned && SameTerrain(map.CellDatas[pos], *planned))
+                CopyTerrain(map.CellDatas[pos], cell);
+        }
+        session.Original = {};
+        session.Previewing = false;
+    }
+
+    static bool PreviewTouchesHiddenCell(const Session& session)
+    {
+        const auto& map = CMapData::Instance();
+        for (const auto& [pos, cell] : session.Original.Cells)
+        {
+            if (pos < 0 || pos >= map.CellDataCount)
+                return true;
+            auto original = cell;
+            original.Flag.IsHiddenCell = map.CellDatas[pos].Flag.IsHiddenCell;
+            if (CMapDataExt::IsHiddenCell(&original))
+                return true;
+        }
+        for (const auto& [pos, _] : session.Original.Overlays)
+            if (pos < 0 || pos >= map.CellDataCount || CMapDataExt::IsHiddenCell(&map.CellDatas[pos]))
+                return true;
+        return false;
+    }
+
+    static void RedrawPreview()
+    {
+        ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, nullptr, nullptr, RDW_UPDATENOW | RDW_INVALIDATE);
+    }
+
+    static void ClearPlan(Session& session)
+    {
+        session.Segments.clear();
+        session.Merged = {};
+        session.LastMode = PreviewMode::None;
+        session.LastPreviewPos = -1;
+        session.Closed = false;
+    }
 }
 
 bool CViewObjectsExt::AutoConnect_PreviewActive()
@@ -5776,380 +5946,233 @@ bool CViewObjectsExt::AutoConnect_PreviewActive()
 
 void CViewObjectsExt::AutoConnect_UpdatePreview(int X, int Y)
 {
+    using namespace AutoConnect;
     if (!CMapDataExt::IsCoordInFullMap(X, Y))
         return;
-    auto& S = AutoConnect::g_Session;
-
-    // no active session (e.g. right after a commit): open one anchored at the
-    // current placement state so chained segments keep their live preview
-    if (!S.Active)
-    {
-        // "no connection point" is marked by a height of -1. The coordinate must
-        // NOT be tested for -1 here: a border placement legitimately leaves the
-        // connection point just outside the map (e.g. x == -1) with all of its
-        // blocks still on the map, and treating that as "no anchor" is what made
-        // the editor restart the chain at the wrong point.
-        if (CViewObjectsExt::CliffConnectionHeight == -1)
-            return;
-        S.Active = true;
-        S.Previewing = false;
-        S.Start = CViewObjectsExt::CliffConnectionCoord;
-        S.LastPreviewPos = -1;
-        S.Segments.clear();
-        S.MergedCells.clear();
-        S.MergedFixCells.clear();
-        S.OldCells.clear();
-        S.OldOverlays.clear();
-        CViewObjectsExt::LastTempPlacedCTIndex = -1;
-        CViewObjectsExt::LastTempFacing = -1;
-        CViewObjectsExt::CliffConnectionTile = -1;
-        AutoConnect::CaptureState(S.SessionBefore);
-    }
-
-    // closure mode: the cursor is within 2 cells of the flow's first tile, so the
-    // plan is adjusted so its last tile lands exactly on the first tile
-    bool closureActive = AutoConnect::ClosureFirstRecorded
-        && AutoConnect::Dist(MapCoord{ X, Y }, AutoConnect::ClosureFlowStart) <= 3.0;
-
-    if (!closureActive)
-    {
-        // too close to the session start for a meaningful path; the anchor itself
-        // may sit at the virtual path end after planning, so the distance must be
-        // measured from the fixed session start point instead
-        int ddx = X - S.Start.X, ddy = Y - S.Start.Y;
-        if (sqrt((double)(ddx * ddx + ddy * ddy)) <= 2.0)
-        {
-            if (S.Previewing)
-            {
-                AutoConnect::RevertFromMap();
-                S.OldCells.clear();
-                S.OldOverlays.clear();
-                S.Previewing = false;
-                S.LastPreviewPos = -1;
-                AutoConnect::g_ClosurePlanActive = false;
-                ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
-            }
-            return;
-        }
-    }
-
-    int dwpos = Y * CMapData::Instance->MapWidthPlusHeight + X;
-    if (S.Previewing && S.LastPreviewPos == dwpos)
-        return; // same cell, nothing to do
-
-    // revert the previous preview before replanning
-    if (S.Previewing)
-    {
-        AutoConnect::RevertFromMap();
-        S.OldCells.clear();
-        S.OldOverlays.clear();
-        S.Previewing = false;
-    }
-
-    AutoConnect::SegmentState beforePlan;
-    AutoConnect::CaptureState(beforePlan);
-
-    if (closureActive)
-        AutoConnect::PlanClosure(X, Y);
-    else
-        AutoConnect::PlanSession(X, Y);
-    S.LastPreviewPos = dwpos;
-
-    if (S.Segments.empty())
-    {
-        AutoConnect::RestoreState(beforePlan); // nothing planned: keep the live point
+    const auto set = GetCurrentTileSet();
+    if (!set || CliffConnectionHeight == -1)
         return;
+
+    auto& session = g_Session;
+    if (!session.Active)
+    {
+        session.Active = true;
+        session.Start = CliffConnectionCoord;
+        LastTempPlacedCTIndex = -1;
+        LastTempFacing = -1;
+        CliffConnectionTile = -1;
+        CaptureState(session.SessionBefore);
     }
 
-    AutoConnect::ApplyToMap(true);
-    S.Previewing = true;
-    ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
+    const MapCoord cursor{ X, Y };
+    const auto mode = session.First && Dist(cursor, session.FlowStart) <= ClosureRadius
+        ? PreviewMode::Closure
+        : Dist(cursor, session.Start) <= TargetRadius ? PreviewMode::Single : PreviewMode::Path;
+    const MapCoord target = mode == PreviewMode::Closure ? session.FlowStart : cursor;
+    const auto pos = CMapData::Instance->GetCoordIndex(target.X, target.Y);
+    if (session.LastMode == mode && session.LastPreviewPos == pos && !PreviewTouchesHiddenCell(session))
+        return;
+
+    const bool previousPreview = session.Previewing;
+    RevertFromMap(session);
+    ClearPlan(session);
+    session.LastMode = mode;
+    session.LastPreviewPos = pos;
+    session.Target = target;
+    const auto options = OptionsFor(*set);
+    int budget = 2300 + 22 * static_cast<int>(Dist(session.Start, target));
+
+    switch (mode)
+    {
+    case PreviewMode::Closure:
+        session.Closed = PlanClosure(session, options);
+        break;
+    case PreviewMode::Single:
+        Advance(session, options, budget);
+        break;
+    case PreviewMode::Path:
+        PlanOpenPath(session, options, budget);
+        break;
+    }
+
+    RestoreState(TailState(session));
+    if (!session.Segments.empty())
+    {
+        ApplyToMap(session, true);
+        session.Previewing = true;
+    }
+    if (previousPreview || session.Previewing)
+        RedrawPreview();
 }
 
-bool CViewObjectsExt::AutoConnect_OnClick(int X, int Y)
+void CViewObjectsExt::AutoConnect_OnClick(int X, int Y)
 {
-    auto& S = AutoConnect::g_Session;
+    using namespace AutoConnect;
+    auto& session = g_Session;
+    if (session.LastMode == PreviewMode::Closure && !session.Closed)
+        session.LastPreviewPos = -1;
+    const bool blockedPreview = session.Previewing && PreviewTouchesHiddenCell(session);
+    AutoConnect_UpdatePreview(X, Y);
+    if (blockedPreview || !session.Previewing || (session.LastMode == PreviewMode::Closure && !session.Closed)
+        || (session.LastMode == PreviewMode::Path && Dist(TailState(session).Anchor, session.Target) > TargetRadius))
+        return;
 
-    // closure mode: a click within 2 cells of the flow's first tile commits the
-    // closing path instead of cancelling the session
-    bool closureClick = AutoConnect::ClosureFirstRecorded
-        && AutoConnect::Dist(MapCoord{ X, Y }, AutoConnect::ClosureFlowStart) <= 2.0;
+    const auto set = GetCurrentTileSet();
+    if (!set)
+        return;
+    RevertFromMap(session);
 
-    if (!closureClick)
+    // The map's hiding flags can change while a preview is visible.
+    for (const auto& segment : session.Segments)
     {
-        // measure from the fixed session start: after a preview the anchor sits at
-        // the virtual path end, so a click on the target would otherwise be
-        // misread as a "close" click and fall back to a single-segment placement
-        MapCoord base = S.Active ? S.Start : CViewObjectsExt::CliffConnectionCoord;
-        int cdx = X - base.X, cdy = Y - base.Y;
-        if (sqrt((double)(cdx * cdx + cdy * cdy)) <= 2.0)
+        const auto first = session.Closed && &segment == &session.Segments.back() ? &*session.First : nullptr;
+        if (!FitsMap(session, segment, FamilyOf(set->Type), first, [](int) { return false; }))
         {
-            if (S.Active)
-                CViewObjectsExt::AutoConnect_Cancel(); // close click cancels the session
-            return false; // caller falls back to the classic single-segment placement
+            ClearPlan(session);
+            RestoreState(session.SessionBefore);
+            AutoConnect_UpdatePreview(X, Y);
+            RedrawPreview();
+            return;
         }
     }
 
-    // (re)plan to the click point; UpdatePreview auto-opens the session when
-    // none is active (chained placement right after a commit) and keeps the
-    // already previewed path when the mouse cell hasn't changed
-    CViewObjectsExt::AutoConnect_UpdatePreview(X, Y);
-
-    if (!S.Previewing || S.Segments.empty())
-        return true; // nothing plannable; session stays open for the next click
-
-    // Never commit a partial path that did not actually reach the target,
-    // unless the preview is a successful closure plan: it ends on the flow's
-    // first tile by design, which may sit a little past the cursor
-    if (AutoConnect::Dist(CViewObjectsExt::CliffConnectionCoord, S.Target) > 2.0
-        && !(closureClick && AutoConnect::g_ClosurePlanActive))
+    auto& map = CMapData::Instance();
+    int left = map.MapWidthPlusHeight, top = map.MapWidthPlusHeight, right = 0, bottom = 0;
+    auto expand = [&](const auto& cells)
     {
-        return true; // keep the preview; the next mouse move will replan
-    }
+        for (const auto& [pos, _] : cells)
+        {
+            int x = map.GetXFromCoordIndex(pos);
+            int y = map.GetYFromCoordIndex(pos);
+            left = std::min(left, x);
+            top = std::min(top, y);
+            right = std::max(right, x);
+            bottom = std::max(bottom, y);
+        }
+    };
+    expand(session.Merged.Cells);
+    expand(session.Merged.FixCells);
+    expand(session.Merged.Overlays);
+    map.SaveUndoRedoData(true, left - 2, top - 2, right + 2, bottom + 2);
+    ApplyToMap(session, false);
 
+    auto updateMapPreview = [&](const auto& cells)
     {
-        // commit: revert -> precise undo snapshot -> re-apply
-        AutoConnect::RevertFromMap();
-        S.OldCells.clear();
-        S.OldOverlays.clear();
-        S.Previewing = false;
+        for (const auto& [pos, _] : cells)
+            map.UpdateMapPreviewAt(map.GetXFromCoordIndex(pos), map.GetYFromCoordIndex(pos));
+    };
+    updateMapPreview(session.Merged.Cells);
+    updateMapPreview(session.Merged.FixCells);
+    updateMapPreview(session.Merged.Overlays);
 
-        auto& mapData = CMapData::Instance();
 
-        // precise undo rectangle around every touched position
-        int l = mapData.MapWidthPlusHeight, t = mapData.MapWidthPlusHeight, r = 0, b = 0;
-        auto expand = [&](int pos)
-        {
-            int x = pos % mapData.MapWidthPlusHeight;
-            int y = pos / mapData.MapWidthPlusHeight;
-            if (x < l) l = x;
-            if (y < t) t = y;
-            if (x > r) r = x;
-            if (y > b) b = y;
-        };
-        for (auto& [pos, _] : S.MergedCells)
-            expand(pos);
-        for (auto& [pos, _] : S.MergedFixCells)
-            expand(pos);
-        for (auto& seg : S.Segments)
-            for (auto& [pos, _] : seg.Overlays)
-                expand(pos);
+    if (!session.First)
+        session.First = session.Segments.front();
+    RecordBatch({ std::move(session.Merged), session.SessionBefore, TailHistory(session) });
 
-        mapData.SaveUndoRedoData(true, l - 2, t - 2, r + 2, b + 2);
-
-        AutoConnect::ApplyToMap(false);
-
-        for (auto& [pos, _] : S.MergedCells)
-        {
-            int x = pos % mapData.MapWidthPlusHeight;
-            int y = pos / mapData.MapWidthPlusHeight;
-            mapData.UpdateMapPreviewAt(x, y);
-        }
-        for (auto& [pos, _] : S.MergedFixCells)
-        {
-            int x = pos % mapData.MapWidthPlusHeight;
-            int y = pos / mapData.MapWidthPlusHeight;
-            mapData.UpdateMapPreviewAt(x, y);
-        }
-        for (auto& seg : S.Segments)
-        {
-            for (auto& [pos, _] : seg.Overlays)
-            {
-                int x = pos % mapData.MapWidthPlusHeight;
-                int y = pos / mapData.MapWidthPlusHeight;
-                mapData.UpdateMapPreviewAt(x, y);
-            }
-        }
-
-        // one undo step for the whole path: the 4 record stacks hold the
-        // session-start state, the native undo restores the map rectangle
-        CViewObjectsExt::LastPlacedCTRecords.push_back(S.SessionBefore.LastCT);
-        CViewObjectsExt::CliffConnectionCoordRecords.push_back(S.SessionBefore.Anchor);
-        CViewObjectsExt::LastCTTileRecords.push_back(S.SessionBefore.LastCTTile);
-        CViewObjectsExt::LastHeightRecords.push_back(S.SessionBefore.Height);
-
-        // committing an AutoConnect batch locks the staged first tile as real
-        AutoConnect::ClosureFirstPending = false;
-
-        // Keep this committed batch in the cross-batch avoidance history.
-        // It must be stored before Segments/Merged* are cleared.
-        AutoConnect::CommittedBatch batch;
-        batch.Cells = S.MergedCells;
-        batch.FixCells = S.MergedFixCells;
-        for (auto& seg : S.Segments)
-        {
-            for (auto& [pos, ov] : seg.Overlays)
-                batch.Overlays[pos] = ov;
-        }
-        AutoConnect::MergeCommittedBatch(batch);
-        S.CommittedBatches.push_back(std::move(batch));
-
-        // state stays at the path end for chained sessions
-        S.Active = false;
-        S.Segments.clear();
-        S.MergedCells.clear();
-        S.MergedFixCells.clear();
-        S.LastPreviewPos = -1;
-
-        // A closed loop has been committed: reset the placement flow so the next
-        // click starts a brand-new flow. The undo record stacks AND the first
-        // tile closure record are intentionally kept: undoing returns to the
-        // exact state the closure was committed from, and the closure mode
-        // stays usable from there (it is only cleared by a fresh start click).
-        if (closureClick && AutoConnect::g_ClosurePlanActive)
-        {
-            CViewObjectsExt::CliffConnectionCoord.X = -1;
-            CViewObjectsExt::CliffConnectionCoord.Y = -1;
-            CViewObjectsExt::CliffConnectionHeight = -1;
-            CViewObjectsExt::LastCTTile = -1;
-            CViewObjectsExt::CliffConnectionTile = -1;
-            CViewObjectsExt::LastPlacedCT.Index = -1;
-            CViewObjectsExt::ThisPlacedCT.Index = -1;
-            CViewObjectsExt::LastTempPlacedCTIndex = -1;
-            CViewObjectsExt::LastTempFacing = -1;
-            CViewObjectsExt::PlaceConnectedTile_Start = false;
-            AutoConnect::ClearCommitted();
-        }
-
-        ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
-        return true;
+    if (session.Closed)
+    {
+        CliffConnectionCoord = { -1, -1 };
+        CliffConnectionHeight = -1;
+        LastCTTile = -1;
+        CliffConnectionTile = -1;
+        LastPlacedCT.Index = -1;
+        ThisPlacedCT.Index = -1;
+        LastTempPlacedCTIndex = -1;
+        LastTempFacing = -1;
+        PlaceConnectedTile_Start = false;
     }
+    session.Active = false;
+    ClearPlan(session);
+    RedrawPreview();
 }
 
 void CViewObjectsExt::AutoConnect_Cancel()
 {
-    auto& S = AutoConnect::g_Session;
-    if (S.Previewing)
-    {
-        AutoConnect::RevertFromMap();
-        S.OldCells.clear();
-        S.OldOverlays.clear();
-        S.Previewing = false;
-        ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
-    }
-    if (S.Active)
-    {
-        // roll the placement state back to the session start point
-        AutoConnect::RestoreState(S.SessionBefore);
-        S.Active = false;
-    }
-    S.Segments.clear();
-    S.MergedCells.clear();
-    S.MergedFixCells.clear();
-    S.LastPreviewPos = -1;
+    using namespace AutoConnect;
+    auto& session = g_Session;
+    const bool previousPreview = session.Previewing;
+    RevertFromMap(session);
+    if (session.Active)
+        RestoreState(session.SessionBefore);
+    session.Active = false;
+    ClearPlan(session);
+    if (previousPreview)
+        RedrawPreview();
 }
 
 void CViewObjectsExt::AutoConnect_UndoLastBatch()
 {
-    // Called from the connected-tile undo path after AutoConnect_Cancel().
-    // Removes the last committed batch (AutoConnect or manual single segment)
-    // from the cross-batch avoidance history so subsequent batches do not
-    // keep avoiding cells that were just undone.
-    if (AutoConnect::PopLastCommittedBatch()
-        && AutoConnect::g_Session.CommittedBatches.empty())
-    {
-        // the flow's very first tile was undone: restart closure tracking
-        AutoConnect::ClosureFirstRecorded = false;
-        AutoConnect::ClosureFirstPending = true;
-        AutoConnect::ClosureFirstCellData.clear();
-        AutoConnect::ClosureFirstOverlays.clear();
-        AutoConnect::ClosureFirstBodyCells.clear();
-    }
+    using namespace AutoConnect;
+    auto& session = g_Session;
+    if (session.CommittedBatches.empty())
+        return;
+    RestoreState(session.CommittedBatches.back().Before);
+    session.CommittedBatches.pop_back();
+    session.Committed = {};
+    for (const auto& batch : session.CommittedBatches)
+        MergeWrites(session.Committed, batch.Writes);
+    if (session.CommittedBatches.empty())
+        session.First.reset();
 }
 
 void CViewObjectsExt::AutoConnect_ResetHistory()
 {
-    // Called when the user explicitly leaves/resets the AutoConnect flow,
-    // e.g. right-click or switching away from the connected-tile tool, so
-    // stale committed-cell data cannot leak into a brand-new flow.
     AutoConnect::ClearCommitted();
 }
 
 void CViewObjectsExt::PlaceConnectedTile_OnLButtonDown(int X, int Y)
 {
-    if (!CMapDataExt::IsCoordInFullMap(X, Y))
+    using namespace AutoConnect;
+    if (!CMapDataExt::IsCoordInFullMap(X, Y) || !CMapDataExt::TileData)
         return;
-    auto& mapData = CMapData::Instance();
-    auto cellDatas = mapData.CellDatas;
 
-    // "no connection point" is marked by the height being -1. Do NOT test the
-    // coordinate for -1: at the map border the chain can legitimately sit on a
-    // connection point just outside the map (e.g. x == -1) with all of its blocks
-    // inside, and misreading that as "no anchor" used to restart the chain at the
-    // click position (the "placement point got refreshed" bug).
-    if (CViewObjectsExt::CliffConnectionHeight == -1)
+    auto& session = g_Session;
+    if (CliffConnectionHeight == -1)
     {
-        auto dwpos = Y * mapData.MapWidthPlusHeight + X;
-        if (dwpos < 0 || dwpos >= mapData.CellDataCount)
+        auto& map = CMapData::Instance();
+        const auto pos = map.GetCoordIndex(X, Y);
+        if (pos < 0 || pos >= map.CellDataCount)
             return;
-
-        CViewObjectsExt::CliffConnectionCoord.X = X;
-        CViewObjectsExt::CliffConnectionCoord.Y = Y;
-        CViewObjectsExt::CliffConnectionCoordRecords.clear();
-        auto& cell = cellDatas[dwpos];
-        int tileIndex = CMapDataExt::GetSafeTileIndex(cell.TileIndex);
-        int tileSubIndex = CMapDataExt::GetSafeSubTileIndex(cell.TileIndex, cell.TileSubIndex);
-        auto internalHeight = CMapDataExt::TileData[tileIndex].TileBlockDatas[tileSubIndex].Height;
-        CViewObjectsExt::CliffConnectionHeight = cellDatas[dwpos].Height - internalHeight;
-        CViewObjectsExt::CliffConnectionHeight = std::clamp(CViewObjectsExt::CliffConnectionHeight, 0, 14);
-        CViewObjectsExt::PlaceConnectedTile_Start = true;
-        CViewObjectsExt::LastTempPlacedCTIndex = -1;
-        CViewObjectsExt::LastTempFacing = -1;
-        CViewObjectsExt::CliffConnectionTile = -1;
-
-        // Any new placement flow starts with an empty cross-batch history,
-        // regardless of whether AutoConnect is currently enabled.
-        AutoConnect::ClearCommitted();
-
-        // A fresh flow: reset the closure tracking and remember the start anchor.
-        AutoConnect::ClosureFirstRecorded = false;
-        AutoConnect::ClosureFirstPending = true;
-        AutoConnect::ClosureFlowStart = { X, Y };
-        AutoConnect::ClosureFirstCellData.clear();
-        AutoConnect::ClosureFirstOverlays.clear();
-        AutoConnect::ClosureFirstBodyCells.clear();
-
-        if (CViewObjectsExt::PlaceConnectedTile_AutoConnect)
-        {
-            // open a new virtual session anchored here
-            auto& S = AutoConnect::g_Session;
-            S.Active = true;
-            S.Previewing = false;
-            S.Start = { X, Y };
-            S.LastPreviewPos = -1;
-            S.Segments.clear();
-            S.MergedCells.clear();
-            S.MergedFixCells.clear();
-            S.OldCells.clear();
-            S.OldOverlays.clear();
-            AutoConnect::CaptureState(S.SessionBefore);
-        }
+        const auto& cell = map.CellDatas[pos];
+        const auto tile = CMapDataExt::GetSafeTileIndex(cell.TileIndex);
+        const auto subtile = CMapDataExt::GetSafeSubTileIndex(cell.TileIndex, cell.TileSubIndex);
+        CliffConnectionHeight = std::clamp(cell.Height - CMapDataExt::TileData[tile].TileBlockDatas[subtile].Height, 0, 14);
+        CliffConnectionCoord = { X, Y };
+        PlaceConnectedTile_Start = true;
+        LastTempPlacedCTIndex = -1;
+        LastTempFacing = -1;
+        CliffConnectionTile = -1;
+        LastCTTile = -1;
+        LastPlacedCT.Index = -1;
+        ThisPlacedCT.Index = -1;
+        LastSuccessfulIndex = -1;
+        ClearCommitted();
+        ClearPlan(session);
+        session.FlowStart = CliffConnectionCoord;
         return;
     }
 
-    if (CViewObjectsExt::PlaceConnectedTile_AutoConnect)
+    if (PlaceConnectedTile_AutoConnect)
     {
-        // commit the previewed path (or plan+commit when no preview is up);
-        // a close click on the session start cancels it and returns false
-        if (CViewObjectsExt::AutoConnect_OnClick(X, Y))
-            return;
-        // fall through to the classic single-segment placement
+        AutoConnect_OnClick(X, Y);
+        return;
     }
 
-    // Manual single-segment placement. It does not need to avoid anything
-    // itself, but it must still be recorded in the committed history so a
-    // later AutoConnect session can avoid the cells it occupied.
-    auto& S = AutoConnect::g_Session;
-    S.PendingManualBatch = AutoConnect::CommittedBatch{};
-    AutoConnect::g_pCurrentManualBatch = &S.PendingManualBatch;
-    CViewObjectsExt::PlaceConnectedTile_OnMouseMove(X, Y, true);
-    AutoConnect::g_pCurrentManualBatch = nullptr;
+    Segment piece;
+    CommittedBatch batch;
+    CaptureState(batch.Before);
+    g_ManualWrites = &piece;
+    PlaceConnectedTile_OnMouseMove(X, Y, true);
+    g_ManualWrites = nullptr;
 
-    if (!S.PendingManualBatch.Cells.empty()
-        || !S.PendingManualBatch.FixCells.empty()
-        || !S.PendingManualBatch.Overlays.empty())
-    {
-        AutoConnect::MergeCommittedBatch(S.PendingManualBatch);
-        S.CommittedBatches.push_back(std::move(S.PendingManualBatch));
-    }
+    if (piece.Empty())
+        return;
+    CaptureState(piece.After);
+    if (!session.First)
+        session.First = piece;
+    batch.Recent = RecentPieces(session);
+    batch.Recent.Push(piece.After, !piece.Cells.empty());
+    batch.Writes = std::move(piece);
+    RecordBatch(std::move(batch));
 }

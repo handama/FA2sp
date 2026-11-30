@@ -402,6 +402,15 @@
     <ClInclude Include="FA2sp\Ext\CMapData\HeightGenerator.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="FA2sp\Ext\CTileSetBrowserView\Body.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\Ext\CTileSetBrowserFrame\TabPages\MapObjectList.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="MapGenerator\MapGenerator\MapGenDiag.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="FA2sp\FA2sp.cpp">
@@ -995,6 +1004,36 @@
     <ClCompile Include="FA2sp\Ext\CMapData\HeightGenerator.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="FA2sp\Ext\CTileSetBrowserView\Body.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="FA2sp\Ext\CTileSetBrowserFrame\TabPages\MapObjectList.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenOrganicHills.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenIslandLayout.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenConnectionAudit.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenRoads.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenHighways.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenWoodBridges.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenWaterCliffs.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="MapGenerator\MapGenerator\MapGenCoastalCliffs.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="FA2sp\FA2sp.rc">
@@ -1211,6 +1250,9 @@
       <Filter>资源文件</Filter>
     </ResourceCompile>
     <ResourceCompile Include="FA2sp\ExtraWindow\CNewPropertyUnit\CNewPropertyUnit.rc">
+      <Filter>资源文件</Filter>
+    </ResourceCompile>
+    <ResourceCompile Include="FA2sp\UI\CCreateWaypoint.rc">
       <Filter>资源文件</Filter>
     </ResourceCompile>
   </ItemGroup>

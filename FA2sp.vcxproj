@@ -586,6 +586,7 @@
     <ResourceCompile Include="FA2sp\UI\CCreateMap2.rc" />
     <ResourceCompile Include="FA2sp\UI\CCreateMap3A.rc" />
     <ResourceCompile Include="FA2sp\UI\CCreateMap3B.rc" />
+    <ResourceCompile Include="FA2sp\UI\CCreateWaypoint.rc" />
     <ResourceCompile Include="FA2sp\UI\CCredits.rc" />
     <ResourceCompile Include="FA2sp\UI\CEasterEgg.rc" />
     <ResourceCompile Include="FA2sp\UI\CInfantryDialog.rc" />

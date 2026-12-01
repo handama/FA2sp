@@ -330,16 +330,14 @@ LPDIRECTDRAWSURFACE7 CTileSetBrowserViewExt::RenderTile(int iTileIndex)
                     continue;
                 }
 
-                auto& tiledata = CMapDataExt::TileData[tile.GetDisplayTileIndex()];
-                int randomIndex = STDHelpers::RandomSelectInt(-1, tiledata.AltTypeCount);
-                if (tiledata.AltTypeCount > 0 && randomIndex > -1)
+                const auto tileIndex = tile.GetDisplayTileIndex();
+                auto& tiledata = CMapDataExt::TileData[tileIndex];
+                if (tiledata.AltTypeCount > 0 && !CMapDataExt::IsBridgeTerrainTile(tileIndex))
                 {
-                    bool isBridge = (tiledata.TileSet == CMapDataExt::BridgeSet
-                        || tiledata.TileSet == CMapDataExt::WoodBridgeSet);
-                    auto& altType = tiledata.AltTypes[randomIndex];
-                    if (!isBridge && tile.SubTileIndex < altType.TileBlockCount)
+                    const int randomIndex = STDHelpers::RandomSelectInt(-1, tiledata.AltTypeCount);
+                    if (randomIndex >= 0 && tile.SubTileIndex < tiledata.AltTypes[randomIndex].TileBlockCount)
                     {
-                        block = &altType.TileBlockDatas[tile.SubTileIndex];
+                        block = &tiledata.AltTypes[randomIndex].TileBlockDatas[tile.SubTileIndex];
                     }
                 }
 

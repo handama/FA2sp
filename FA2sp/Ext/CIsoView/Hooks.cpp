@@ -2560,6 +2560,7 @@ DEFINE_HOOK(45EAF0, CIsoView_OnRButtonUp, 6)
 				}
 				CIsoViewExt::LastAltCommand.reset();
 
+				CViewObjectsExt::PlacingExtraBridge = -1;
 				CIsoView::CurrentCommand->Command = 0x0;
 
 				if (CViewObjectsExt::NeedChangeTreeViewSelect)

@@ -479,7 +479,7 @@ void CopyPaste::Paste(int X, int Y, int nBaseHeight, MyClipboardData* data, size
                 pCell->TileSubIndex = cell.TileSubIndex;
                 pCell->Height = std::clamp(cell.Height + nBaseHeight, 0, 14);
 
-                if (cell.TileSet == CMapDataExt::BridgeSet || cell.TileSet == CMapDataExt::WoodBridgeSet)
+                if (CMapDataExt::IsBridgeTileSet(cell.TileSet))
                 {
                     pCell->Flag.AltIndex = 0;
                 }
@@ -873,8 +873,7 @@ void CopyPaste::ConvertTile(CellData& cell)
         if (rule.hasSubIndexOverride)
             cell.TileSubIndex = rule.subIndexOverride;
 
-        auto tileData = CMapDataExt::TileData[CMapDataExt::GetSafeTileIndex(cell.TileIndex)];
-        if (tileData.TileSet == CMapDataExt::BridgeSet || tileData.TileSet == CMapDataExt::WoodBridgeSet)
+        if (CMapDataExt::IsBridgeTerrainTile(CMapDataExt::GetSafeTileIndex(cell.TileIndex)))
         {
             cell.Flag.AltIndex = 0;
         }

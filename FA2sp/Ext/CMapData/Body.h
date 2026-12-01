@@ -886,6 +886,8 @@ public:
     static void GetBuildingDataByIniID(int bldID, CBuildingData& data);
     static int GetSafeTileIndex(int idx);
     static bool IsBridgeTerrainTile(int tile);
+    static bool IsBridgeTileSet(int tileSet);
+    static bool IsExtraBridgeOverlay(WORD overlay);
     static int GetSafeSubTileIndex(int tile, int idx);
 	static void AddCellTagExt(const char* lpTag, int dwPos);
 
@@ -1075,6 +1077,14 @@ public:
     static int WaterBridge;
     static int BridgeSet;
     static int WoodBridgeSet;
+    struct ExtraBridgeSet
+    {
+        int TileSet;
+        WORD OverlayY;
+        WORD OverlayX;
+        FString Name;
+    };
+    static std::vector<ExtraBridgeSet> ExtraBridgeSets;
     static int HeightBase;
     static int ClearSet;
     static int RampBase;

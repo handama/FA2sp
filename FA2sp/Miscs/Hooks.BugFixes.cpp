@@ -14,6 +14,7 @@
 #include "../Helpers/STDHelpers.h"
 #include <CPropertyInfantry.h>
 #include "../Ext/CMapData/Body.h"
+#include "../Ext/CFinalSunDlg/Body.h"
 
 // FA2 will no longer automatically change the extension of map
 DEFINE_HOOK(42700A, CFinalSunDlg_SaveMap_Extension, 9)
@@ -89,7 +90,20 @@ DEFINE_HOOK(4A16C0, CMapData_SetOverlayAt, 6)
 	GET_STACK(int, dwPos, 0x4);
 	GET_STACK(unsigned char, overlay, 0x8);
 
-	pThis->SetNewOverlayAt(dwPos, overlay == 0xff ? 0xffff : overlay);
+	WORD overlayIndex = overlay == 0xff ? 0xffff : overlay;
+	const int activeBridge = CViewObjectsExt::PlacingExtraBridge;
+	if (activeBridge >= 0 && activeBridge < CMapDataExt::ExtraBridgeSets.size())
+	{
+		// Return addresses of the two SetOverlayAt calls in OnLButtonUp's road bridge branch.
+		GET_STACK(DWORD, caller, 0x0);
+		const auto& bridge = CMapDataExt::ExtraBridgeSets[activeBridge];
+		if (caller == 0x467CD2)
+			overlayIndex = bridge.OverlayX;
+		else if (caller == 0x467D5A)
+			overlayIndex = bridge.OverlayY;
+	}
+
+	pThis->SetNewOverlayAt(dwPos, overlayIndex);
 
 	return 0x4A17B6;
 }

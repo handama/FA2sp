@@ -97,6 +97,7 @@ std::map<int, int> CViewObjectsExt::WallDamageStages;
 
 bool CViewObjectsExt::InitPropertyDlgFromProperty{ false };
 int CViewObjectsExt::PlacingWall = -1;
+int CViewObjectsExt::PlacingExtraBridge = -1;
 int CViewObjectsExt::PlacingRandomRock = -1;
 int CViewObjectsExt::PlacingRandomSmudge = -1;
 int CViewObjectsExt::PlacingRandomTerrain = -1;
@@ -2733,6 +2734,19 @@ void CViewObjectsExt::Redraw_Overlay()
     InsertingOverlay = 205;
     InsertingOverlayData = 1;
     this->InsertTranslatedString("SmallConcreteBridgeObList", 60503, hTemp);
+    for (int i = 0; i < CMapDataExt::ExtraBridgeSets.size(); ++i)
+    {
+        const auto& bridge = CMapDataExt::ExtraBridgeSets[i];
+        if (!ExtConfigs::ExtOverlays && CMapDataExt::NewINIFormat < 5
+            && (bridge.OverlayX >= 0xFF || bridge.OverlayY >= 0xFF))
+            continue;
+
+        FString name = bridge.Name;
+        Translations::GetTranslationItem(name, name);
+        InsertingOverlay = bridge.OverlayY;
+        InsertingOverlayData = 0;
+        this->InsertString(name, Const_ExtraBridge + i, hTemp);
+    }
     InsertingOverlay = -1;
 
     // Walls
@@ -4570,6 +4584,7 @@ void CViewObjectsExt::InitializeOnUpdateEngine()
     CViewObjectsExt::PlacingRandomAircraft = -1;
     CViewObjectsExt::PlacingRandomTile = -1;
     CViewObjectsExt::PlacingWall = -1;
+    CViewObjectsExt::PlacingExtraBridge = -1;
     CViewObjectsExt::PlacingRandomRandomFacing = false;
     CIsoViewExt::EnableAutoTrack = false;
 
@@ -4610,6 +4625,16 @@ bool CViewObjectsExt::UpdateEngine(int nData)
     if (nData == Const_MorePlayerLocations)
     {
         CIsoViewExt::SelectMorePlayerLocation();
+        return true;
+    }
+
+    if (nData >= Const_ExtraBridge && nData - Const_ExtraBridge < CMapDataExt::ExtraBridgeSets.size())
+    {
+        CIsoView::CurrentCommand->Command = FACurrentCommand::ObjectPlace;
+        CIsoView::CurrentCommand->Type = 6;
+        CIsoView::CurrentCommand->Param = 5;
+        CIsoView::CurrentCommand->Overlay = 0; // Native high road bridge tool.
+        PlacingExtraBridge = nData - Const_ExtraBridge;
         return true;
     }
 

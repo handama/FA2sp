@@ -1942,7 +1942,7 @@ static void DrawMap()
 		}
 
 		// bridge hack
-		if (tileSetOri == CMapDataExt::BridgeSet || tileSetOri == CMapDataExt::WoodBridgeSet)
+		if (CMapDataExt::IsBridgeTileSet(tileSetOri))
 		{
 			int relativeIdx = cell->TileIndex - CMapDataExt::TileSet_starts[tileSetOri];
 			if ((relativeIdx == 0 || relativeIdx == 1) && tileSubIndex != 1)

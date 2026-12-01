@@ -473,9 +473,7 @@ ImageDataClassSafe* OverlayType::GetShadowData(BYTE nOverlayData) const
 
 bool Renderer::OverlayType::IsBridge() const
 {
-    return OverlayIndex == 0x18 || OverlayIndex == 0x19 ||
-        OverlayIndex == 0x3B || OverlayIndex == 0x3C ||
-        OverlayIndex == 0xED || OverlayIndex == 0xEE ||
+    return IsHighBridge() ||
         (OverlayIndex >= 0x4A && OverlayIndex <= 0x65) ||
         (OverlayIndex >= 0xCD && OverlayIndex <= 0xEC);
 }
@@ -484,7 +482,8 @@ bool Renderer::OverlayType::IsHighBridge() const
 {
     return OverlayIndex == 0x18 || OverlayIndex == 0x19 ||
         OverlayIndex == 0x3B || OverlayIndex == 0x3C ||
-        OverlayIndex == 0xED || OverlayIndex == 0xEE;
+        OverlayIndex == 0xED || OverlayIndex == 0xEE ||
+        CMapDataExt::IsExtraBridgeOverlay(OverlayIndex);
 }
 
 bool Renderer::OverlayType::IsVisibleInMapRendererOrNormal() const

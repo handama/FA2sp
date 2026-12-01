@@ -2195,7 +2195,6 @@ void CIsoViewExt::FillArea(int X, int Y, int ID, int Subtile, int oriX, int oriY
             {
                 if (tile.TileBlockDatas[coord.SubtileIndex].ImageData != NULL)
                 {
-                    bool isBridge = (tile.TileSet == CMapDataExt::BridgeSet || tile.TileSet == CMapDataExt::WoodBridgeSet);
                     auto cell = CMapData::Instance->GetCellAt(coord.X, coord.Y);
                     if (CIsoView::CurrentCommand->Param == 1)
                     {
@@ -2204,7 +2203,8 @@ void CIsoViewExt::FillArea(int X, int Y, int ID, int Subtile, int oriX, int oriY
                         {
                             cell->TileIndex = index;
                             cell->TileSubIndex = coord.SubtileIndex;
-                            cell->Flag.AltIndex = isBridge ? 0 : STDHelpers::RandomSelectInt(0, tile.AltTypeCount + 1);
+                            cell->Flag.AltIndex = CMapDataExt::IsBridgeTerrainTile(index)
+                                ? 0 : STDHelpers::RandomSelectInt(0, tile.AltTypeCount + 1);
                             CMapDataExt::GetExtension()->SetHeightAt(coord.X, coord.Y, cell->Height + tile.TileBlockDatas[coord.SubtileIndex].Height);
                         }
                     }
@@ -2212,7 +2212,8 @@ void CIsoViewExt::FillArea(int X, int Y, int ID, int Subtile, int oriX, int oriY
                     {
                         cell->TileIndex = ID;
                         cell->TileSubIndex = coord.SubtileIndex;
-                        cell->Flag.AltIndex = isBridge ? 0 : STDHelpers::RandomSelectInt(0, tile.AltTypeCount + 1);
+                        cell->Flag.AltIndex = CMapDataExt::IsBridgeTerrainTile(ID)
+                            ? 0 : STDHelpers::RandomSelectInt(0, tile.AltTypeCount + 1);
                         CMapDataExt::GetExtension()->SetHeightAt(coord.X, coord.Y, cell->Height + tile.TileBlockDatas[coord.SubtileIndex].Height);
                     }
                     CMapData::Instance->UpdateMapPreviewAt(coord.X, coord.Y);
@@ -5921,7 +5922,8 @@ int CIsoViewExt::GetOverlayDrawOffset(WORD nOverlay, BYTE nOverlayData)
     else if (
         nOverlay != 0x18 && nOverlay != 0x19 && // BRIDGE1, BRIDGE2
         nOverlay != 0x3B && nOverlay != 0x3C && // RAILBRDG1, RAILBRDG2
-        nOverlay != 0xED && nOverlay != 0xEE    // BRIDGEB1, BRIDGEB2
+        nOverlay != 0xED && nOverlay != 0xEE && // BRIDGEB1, BRIDGEB2
+        !CMapDataExt::IsExtraBridgeOverlay(nOverlay)
     )
     {
         if (nOverlay >= 0x27 && nOverlay <= 0x36) // Tracks
@@ -6019,7 +6021,7 @@ void CIsoViewExt::PlaceTileOnMouse(int x, int y, int nFlags, bool recordHistory)
                                                  startheight + tileData.TileBlockDatas[p].Height);
 
                                 auto tileSet = tileData.TileSet;
-                                bool isBridge = (tileSet == CMapDataExt::BridgeSet || tileSet == CMapDataExt::WoodBridgeSet);
+                                const bool isBridge = CMapDataExt::IsBridgeTileSet(tileSet);
 
                                 cell->TileIndex = tile;
                                 cell->TileSubIndex = p;
@@ -6157,8 +6159,7 @@ void CIsoViewExt::PlaceTileOnMouse(int x, int y, int nFlags, bool recordHistory)
                             if (!(ExtConfigs::PlaceTileSkipHide && CMapDataExt::IsHiddenCell(cell)))
                             {
                                 const auto& tileData = CMapDataExt::TileData[tile.TileIndex];
-                                auto tileSet = tileData.TileSet;
-                                bool isBridge = (tileSet == CMapDataExt::BridgeSet || tileSet == CMapDataExt::WoodBridgeSet);
+                                const bool isBridge = CMapDataExt::IsBridgeTerrainTile(tile.TileIndex);
 
                                 Map->SetHeightAt(my_x, my_y,
                                                  startheight + tile.GetHeight());

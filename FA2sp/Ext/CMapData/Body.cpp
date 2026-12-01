@@ -7,6 +7,7 @@
 #include <CFinalSunDlg.h>
 #include <corecrt_math_defines.h>
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -153,6 +154,7 @@ int CMapDataExt::WaterBridge;
 int CMapDataExt::RampBase;
 int CMapDataExt::BridgeSet;
 int CMapDataExt::WoodBridgeSet;
+std::vector<CMapDataExt::ExtraBridgeSet> CMapDataExt::ExtraBridgeSets;
 int CMapDataExt::HeightBase;
 int CMapDataExt::ClearSet;
 int CMapDataExt::AutoShore_ShoreTileSet;
@@ -1077,11 +1079,69 @@ int CMapDataExt::GetSafeTileIndex(int idx)
 
 bool CMapDataExt::IsBridgeTerrainTile(int tile)
 {
-    if (!TileData || tile < 0 || tile >= TileDataCount) return false;
-    const int set = TileData[tile].TileSet;
-    // Both bridge families use the original image for structural frames,
-    // including the piers. Match the editor's manual placement policy.
-    return set >= 0 && (set == BridgeSet || set == WoodBridgeSet);
+    return TileData && tile >= 0 && tile < TileDataCount && IsBridgeTileSet(TileData[tile].TileSet);
+}
+
+bool CMapDataExt::IsBridgeTileSet(int tileSet)
+{
+    return tileSet >= 0 && (tileSet == BridgeSet || tileSet == WoodBridgeSet
+        || std::ranges::any_of(ExtraBridgeSets, [tileSet](const auto& bridge) { return bridge.TileSet == tileSet; }));
+}
+
+bool CMapDataExt::IsExtraBridgeOverlay(WORD overlay)
+{
+    return std::ranges::any_of(ExtraBridgeSets, [overlay](const auto& bridge)
+        { return bridge.OverlayY == overlay || bridge.OverlayX == overlay; });
+}
+
+static void LoadExtraBridgeSets(const std::vector<ppmfc::CString>& overlays)
+{
+    auto& bridges = CMapDataExt::ExtraBridgeSets;
+    bridges.clear();
+    auto theater = CINI::CurrentTheater();
+    if (!theater)
+        return;
+
+    auto findOverlay = [&](const FString& id) -> WORD
+    {
+        const auto it = std::ranges::find_if(overlays, [&](const auto& name)
+            { return id.CompareNoCase(name) == 0; });
+        const auto index = it - overlays.begin();
+        return it != overlays.end() && index < 0xFFFF ? static_cast<WORD>(index) : 0xFFFF;
+    };
+
+    for (const char* key : {"ExtraBridgeSets", "ExtraWoodBridgeSets"})
+    {
+        const FString typesKey = FString(key) + ".Types";
+        const auto sets = FString::SplitStringTrimmed(theater->GetString("General", key));
+        const auto types = FString::SplitStringTrimmed(theater->GetString("General", typesKey));
+
+        for (size_t i = 0; i < std::min(sets.size(), types.size()); ++i)
+        {
+            if (sets[i].empty() && types[i].empty())
+                continue;
+
+            int tileSet = -1;
+            const auto end = sets[i].data() + sets[i].size();
+            const auto [ptr, error] = std::from_chars(sets[i].data(), end, tileSet);
+            if (error != std::errc{} || ptr != end || tileSet < 0 || !types[i].ends_with('1'))
+            {
+                continue;
+            }
+
+            FString section;
+            section.Format("TileSet%04d", tileSet);
+            auto overlayX = types[i];
+            overlayX.back() = '2';
+            const WORD y = findOverlay(types[i]);
+            const WORD x = findOverlay(overlayX);
+            if (theater->GetInteger(section, "TilesInSet", 0) <= 0 || y == 0xFFFF || x == 0xFFFF)
+            {
+                continue;
+            }
+            bridges.push_back({tileSet, y, x, theater->GetString(section, "SetName", types[i])});
+        }
+    }
 }
 
 int CMapDataExt::GetSafeSubTileIndex(int tile, int idx)
@@ -1319,7 +1379,7 @@ void CMapDataExt::PlaceTileAt(int X, int Y, int index, int callType,
 		int width = CMapDataExt::TileData[index].Width;
 		int height = CMapDataExt::TileData[index].Height;
 		int startHeight = this->GetCellAt(X, Y)->Height;
-		bool isBridge = (tileData.TileSet == BridgeSet || tileData.TileSet == WoodBridgeSet);
+		const bool isBridge = IsBridgeTerrainTile(index);
 
 		int subIdx = 0;
 		switch (callType)
@@ -1436,8 +1496,7 @@ void CMapDataExt::PlaceTileAt(int X, int Y, int index, int callType,
 					&& InClipRect(cx, cy))
 				{
 					auto tileData = CMapDataExt::TileData[tile.TileIndex];
-					auto tileSet = tileData.TileSet;
-					bool isBridge = (tileSet == CMapDataExt::BridgeSet || tileSet == CMapDataExt::WoodBridgeSet);
+					const bool isBridge = IsBridgeTerrainTile(tile.TileIndex);
 
 					auto cell = this->GetCellAt(cx, cy);
 					cell->TileIndex = tile.TileIndex;
@@ -5652,6 +5711,7 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 	int ovrIdx = 0;
 	CMapDataExt::OverlayTypeDatas.clear();
 	const auto& overlays = Variables::RulesMap.ParseIndicies("OverlayTypes", true);
+	LoadExtraBridgeSets(overlays);
 	for (const auto& ol : overlays)
 	{
 		auto& item = CMapDataExt::OverlayTypeDatas.emplace_back();

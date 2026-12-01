@@ -411,9 +411,10 @@ void CTerrainGenerator::Initialize(HWND& hWnd)
 
     for (int i = 0; i < TERRAIN_GENERATOR_DISPLAY; ++i)
     {
-        vcbTileSet[i].Attach(hTileSet[i], nullptr, false);
+        vcbTileSet[i].Attach(hTileSet[i], false);
     }
-    vcbPreset.Attach(hPreset, &ExtConfigs::SortByLabelName, false);
+    vcbPreset.Attach(hPreset, false);
+    vcbPreset.EnableSortMenu("ComboSort.TerrainGenerator.Preset", "SortByLabelName");
 
     ShowTabPage(hWnd, 0);
     Update(hWnd);
@@ -2335,7 +2336,7 @@ void CTerrainGenerator::SortPresets(const char* id)
     for (const auto& [id, preset] : TerrainGeneratorPresets) {
         labels.push_back(ExtraWindow::FormatTriggerDisplayName(id, preset->Name));
     }
-    ExtraWindow::SortLabels(labels);
+    std::sort(labels.begin(), labels.end());
 
     for (size_t i = 0; i < labels.size(); ++i) {
         SendMessage(hPreset, CB_INSERTSTRING, i, (LPARAM)(LPCSTR)labels[i]);

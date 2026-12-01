@@ -9,9 +9,13 @@
 #include "../Helpers/FString.h"
 #include <regex>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <cstring>
 #include <algorithm>
+#include <array>
+#include <numeric>
+#include <windowsx.h>
 #include <CFinalSunApp.h>
 #include <CLoading.h>
 #include "../Miscs/StringtableLoader.h"
@@ -647,10 +651,21 @@ void ExtraWindow::LoadParam_HouseAddon_MultiAres(VirtualComboBoxEx& vcb)
 
 void ExtraWindow::LoadParam_Triggers(VirtualComboBoxEx& vcb, CNewTrigger* instance)
 {
-    if (instance)
-        vcb.CopyFrom(instance->vcbSelectedTrigger);
-    else
-        vcb.CopyFrom(CNewTrigger::Instance[0].vcbSelectedTrigger);
+    auto& editor = instance ? *instance : CNewTrigger::GetFirstValidInstance();
+    if (editor.GetHandle())
+    {
+        vcb.CopyFrom(editor.vcbSelectedTrigger);
+        return;
+    }
+
+    if (auto* triggers = map.GetSection("Triggers"))
+    {
+        auto& entries = triggers->GetEntities();
+        vcb.AddBatch(entries.size(), [&] {
+            for (const auto& [id, value] : entries)
+                vcb.AddString(GetTriggerDisplayName(id), GetTriggerColor(id));
+        });
+    }
 }
 
 void ExtraWindow::LoadParam_Tags(VirtualComboBoxEx& vcb)
@@ -672,11 +687,6 @@ void ExtraWindow::LoadParam_Tags(VirtualComboBoxEx& vcb)
         }
     }
 
-    bool tmp = ExtConfigs::SortByLabelName;
-    ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Tag;
-    ExtraWindow::SortLabels(labels, false);
-    ExtConfigs::SortByLabelName = tmp;
-
     for (auto& [id, name] : labels)
     {
 		vcb.AddString(name, ExtraWindow::GetTriggerColor(id));		
@@ -685,22 +695,7 @@ void ExtraWindow::LoadParam_Tags(VirtualComboBoxEx& vcb)
 
 void ExtraWindow::LoadParam_Teamtypes(VirtualComboBoxEx& vcb)
 {
-    std::vector<std::pair<FString, FString>> labels;
-    if (auto pSection = map.GetSection("TeamTypes")) {
-        for (auto& pair : pSection->GetEntities()) {
-            labels.push_back(std::make_pair(pair.second, ExtraWindow::GetTeamDisplayName(pair.second)));
-        }
-    }
-
-    bool tmp = ExtConfigs::SortByLabelName;
-    ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Team;
-    ExtraWindow::SortLabels(labels, false);
-    ExtConfigs::SortByLabelName = tmp;
-
-    for (auto& [id, name] : labels)
-    {
-		vcb.AddString(name, ExtraWindow::GetTriggerColor(id));
-    }
+    LoadMapLabelChoices(vcb, "TeamTypes");
 }
 
 void ExtraWindow::LoadParam_Infantries(VirtualComboBoxEx& vcb)
@@ -893,49 +888,70 @@ void ExtraWindow::LoadParams_Tags(VirtualComboBoxEx& vcb, bool addNone)
     ExtraWindow::LoadParam_Tags(vcb);
 }
 
-static SortLabelKey BuildKey(const FString& input)
+struct SortLabelParts
 {
-    SortLabelKey key;
+    std::string_view id;
+    std::string_view name;
+    bool dashSeparated = false;
+};
 
-    FString s = input;
-    FString::TrimIndexElse(s);
-    s = s.Mid(1, s.GetLength() - 2);
-
-    key.original = input;
-
-    const char* str = s.c_str();
-    std::string text;
-
-    while (*str)
+static SortLabelParts SplitSortLabel(std::string_view label)
+{
+    const auto dash = label.find(" - ");
+    const auto paren = label.find(" (");
+    // A legacy ID (name) label may contain " - " inside the parentheses.
+    if (paren != 0 && paren < dash && label.back() == ')' &&
+        label.substr(0, paren).find_first_of(" \t") == std::string_view::npos)
     {
-        if (*str >= '0' && *str <= '9')
-        {
-            if (!text.empty())
-            {
-                key.parts.push_back({ text, "", false });
-                text.clear();
-            }
-
-            const char* start = str;
-            while (*str >= '0' && *str <= '9')
-                ++str;
-
-            key.parts.push_back({ "", std::string(start, str - start), true });
-        }
-        else
-        {
-            text += *str;
-            ++str;
-        }
+        return { label.substr(0, paren), label.substr(paren + 2, label.size() - paren - 3) };
     }
 
-    if (!text.empty())
-        key.parts.push_back({ text, "", false });
+    if (dash != std::string_view::npos)
+        return { label.substr(0, dash), label.substr(dash + 3), true };
+
+    return { label, label };
+}
+
+static bool IsSortDigit(char ch)
+{
+    return ch >= '0' && ch <= '9';
+}
+
+static bool IsDecimalSortId(std::string_view id)
+{
+    return !id.empty() && std::all_of(id.begin(), id.end(), IsSortDigit);
+}
+
+static SortLabelKey BuildSortKey(const FString& original, std::string_view text)
+{
+    SortLabelKey key;
+    key.original = original;
+
+    size_t first = 0;
+    while (first < text.size())
+    {
+        const bool numeric = IsSortDigit(text[first]);
+        size_t end = first + 1;
+        while (end < text.size() && IsSortDigit(text[end]) == numeric)
+            ++end;
+
+        std::string part(text.substr(first, end - first));
+        if (numeric)
+            key.parts.push_back({ "", std::move(part), true });
+        else
+            key.parts.push_back({ std::move(part), "", false });
+        first = end;
+    }
 
     return key;
 }
 
-static int CompareNumber(const std::string& a, const std::string& b)
+static SortLabelKey BuildKey(const FString& input)
+{
+    return BuildSortKey(input, SplitSortLabel(input).name);
+}
+
+static int CompareNumber(std::string_view a, std::string_view b)
 {
     size_t i = 0; while (i < a.size() && a[i] == '0') ++i;
     size_t j = 0; while (j < b.size() && b[j] == '0') ++j;
@@ -988,138 +1004,80 @@ static bool CompareKey(const SortLabelKey& a, const SortLabelKey& b)
     return a.original < b.original;
 }
 
-void ExtraWindow::SortLabels(std::vector<FString>& labels)
+std::optional<LabelSortOrder> ExtraWindow::ReadLabelSort(const char* key, const char* legacyKey)
 {
-    if (!ExtConfigs::SortByLabelName)
+    FinalAlertConfig::ReadString("UserInterface", key);
+    const auto* value = FinalAlertConfig::pLastRead;
+    if (_stricmp(value, "NameAsc") == 0)
+        return LabelSortOrder{ true, false };
+    if (_stricmp(value, "NameDesc") == 0)
+        return LabelSortOrder{ true, true };
+    if (_stricmp(value, "IdAsc") == 0)
+        return LabelSortOrder{ false, false };
+    if (_stricmp(value, "IdDesc") == 0)
+        return LabelSortOrder{ false, true };
+
+    if (legacyKey)
     {
-        std::sort(labels.begin(), labels.end());
-        return;
+        const bool fallback = fadata.GetBool("ExtConfigs", legacyKey, true);
+        FinalAlertConfig::ReadString("Options", legacyKey);
+        if (FinalAlertConfig::pLastRead[0])
+        {
+            const LabelSortOrder migrated{ STDHelpers::IsTrue(FinalAlertConfig::pLastRead, fallback), false };
+            WriteLabelSort(key, migrated);
+            return migrated;
+        }
+        return LabelSortOrder{ fallback, false };
     }
 
-    std::vector<SortLabelKey> keys;
-    keys.reserve(labels.size());
-
-    for (const auto& l : labels)
-        keys.push_back(BuildKey(l));
-
-    std::sort(keys.begin(), keys.end(), CompareKey);
-
-    for (size_t i = 0; i < labels.size(); ++i)
-        labels[i] = std::move(keys[i].original);
+    return std::nullopt;
 }
 
-void ExtraWindow::SortLabels(std::vector<std::pair<FString, FString>>& labels, bool first)
+void ExtraWindow::WriteLabelSort(const char* key, LabelSortOrder order)
 {
-    if (!ExtConfigs::SortByLabelName)
-    {
-        std::sort(labels.begin(), labels.end(),
-            [first](const auto& a, const auto& b)
-        {
-            return first ? (a.first < b.first) : (a.second < b.second);
-        });
-        return;
-    }
-
-    std::vector<SortKeyIndex> keys;
-    keys.reserve(labels.size());
-
-    for (size_t i = 0; i < labels.size(); ++i)
-    {
-        const FString& target = first ? labels[i].first : labels[i].second;
-        keys.push_back({ BuildKey(target), i });
-    }
-
-    std::sort(keys.begin(), keys.end(),
-        [](const SortKeyIndex& a, const SortKeyIndex& b)
-    {
-        return CompareKey(a.key, b.key);
-    });
-
-    std::vector<std::pair<FString, FString>> temp;
-    temp.reserve(labels.size());
-
-    for (auto& k : keys)
-    {
-        temp.push_back(std::move(labels[k.index]));
-    }
-
-    labels = std::move(temp);
+    static constexpr const char* values[2][2] = {
+        { "IdAsc", "IdDesc" },
+        { "NameAsc", "NameDesc" }
+    };
+    FinalAlertConfig::WriteString("UserInterface", key, values[order.byName][order.descending]);
 }
 
-void ExtraWindow::SortTriggerLabels(std::vector<std::pair<FString, Trigger*>>& labels)
+std::optional<LabelSortOrder> ExtraWindow::ShowLabelSortMenu(HWND owner, POINT point, LabelSortOrder current)
 {
-    if (!ExtConfigs::SortByLabelName)
+    enum : UINT { ById = 1, ByName, Ascending, Descending };
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return std::nullopt;
+
+    AppendMenuA(menu, MF_STRING, ById, Translations::TranslateOrDefault("LabelSort.ById", "By ID"));
+    AppendMenuA(menu, MF_STRING, ByName, Translations::TranslateOrDefault("LabelSort.ByName", "By name"));
+    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuA(menu, MF_STRING, Ascending, Translations::TranslateOrDefault("LabelSort.Ascending", "Ascending"));
+    AppendMenuA(menu, MF_STRING, Descending, Translations::TranslateOrDefault("LabelSort.Descending", "Descending"));
+    CheckMenuRadioItem(menu, ById, ByName, current.byName ? ByName : ById, MF_BYCOMMAND);
+    CheckMenuRadioItem(menu, Ascending, Descending, current.descending ? Descending : Ascending, MF_BYCOMMAND);
+    const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+        point.x, point.y, 0, owner, nullptr);
+    DestroyMenu(menu);
+
+    switch (command)
     {
-        std::sort(labels.begin(), labels.end(),
-            [](const auto& a, const auto& b)
-        {
-            return a.first < b.first;
-        });
-        return;
+    case ById:
+    case ByName:
+        current.byName = command == ByName;
+        return current;
+    case Ascending:
+    case Descending:
+        current.descending = command == Descending;
+        return current;
+    default:
+        return std::nullopt;
     }
-
-    std::vector<SortKeyIndex> keys;
-    keys.reserve(labels.size());
-
-    for (size_t i = 0; i < labels.size(); ++i)
-    {
-        const FString& target = labels[i].first;
-        keys.push_back({ BuildKey(target), i });
-    }
-
-    std::sort(keys.begin(), keys.end(),
-        [](const SortKeyIndex& a, const SortKeyIndex& b)
-    {
-        return CompareKey(a.key, b.key);
-    });
-
-    std::vector<std::pair<FString, Trigger*>> temp;
-    temp.reserve(labels.size());
-
-    for (auto& k : keys)
-    {
-        temp.push_back(std::move(labels[k.index]));
-    }
-
-    labels = std::move(temp);
 }
 
 static SortLabelKey BuildRawKey(const FString& input)
 {
-    SortLabelKey key;
-
-    key.original = input;
-
-    const char* str = input.c_str();
-    std::string text;
-
-    while (*str)
-    {
-        if (*str >= '0' && *str <= '9')
-        {
-            if (!text.empty())
-            {
-                key.parts.push_back({ text, "", false });
-                text.clear();
-            }
-
-            const char* start = str;
-            while (*str >= '0' && *str <= '9')
-                ++str;
-
-            key.parts.push_back({ "", std::string(start, str - start), true });
-        }
-        else
-        {
-            text += *str;
-            ++str;
-        }
-    }
-
-    if (!text.empty())
-        key.parts.push_back({ text, "", false });
-
-    return key;
+    return BuildSortKey(input, input);
 }
 
 void ExtraWindow::SortRawStrings(std::vector<FString>& labels)
@@ -1136,7 +1094,7 @@ void ExtraWindow::SortRawStrings(std::vector<FString>& labels)
         labels[i] = std::move(keys[i].original);
 }
 
-void ExtraWindow::SortRawStrings(std::vector<std::pair<FString, FString>>& labels, bool first)
+void ExtraWindow::SortRawStrings(std::vector<std::pair<FString, FString>>& labels, bool first, bool descending)
 {
     std::vector<SortKeyIndex> keys;
     keys.reserve(labels.size());
@@ -1148,9 +1106,9 @@ void ExtraWindow::SortRawStrings(std::vector<std::pair<FString, FString>>& label
     }
 
     std::sort(keys.begin(), keys.end(),
-        [](const SortKeyIndex& a, const SortKeyIndex& b)
+        [descending](const SortKeyIndex& a, const SortKeyIndex& b)
     {
-        return CompareKey(a.key, b.key);
+        return descending ? CompareKey(b.key, a.key) : CompareKey(a.key, b.key);
     });
 
     std::vector<std::pair<FString, FString>> temp;
@@ -1192,73 +1150,20 @@ void ExtraWindow::SortRawStrings(std::vector<std::pair<std::string, std::string>
     labels = std::move(temp);
 }
 
-void ExtraWindow::SortTeams(HWND& hWnd, FString section, int& selectedIndex, FString id)
+void ExtraWindow::SortTeams(VirtualComboBoxEx& vcb, FString section, int& selectedIndex, FString id)
 {
-    ExtraWindow::ClearComboKeepText(hWnd);
-    std::vector<FString> labels;
-    if (auto pSection = map.GetSection(section)) {
-        for (auto& pair : pSection->GetEntities()) {
-            labels.push_back(ExtraWindow::GetTeamDisplayName(pair.second));
-        }
-    }
-
-    bool tmp = ExtConfigs::SortByLabelName;
-    
-    if (section == "ScriptTypes")
-        ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Script;
-    else if (section == "TaskForces")
-        ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Taskforce;
-    else if (section == "TeamTypes")
-        ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Team;
-
-    ExtraWindow::SortLabels(labels);
-
-    ExtConfigs::SortByLabelName = tmp;
-
-    ComboBoxBatchUpdater t(hWnd, labels.size(), false, 512, false);
-    for (size_t i = 0; i < labels.size(); ++i) {
-        SendMessage(hWnd, CB_ADDSTRING, 0, labels[i]);
-    }
-    if (id != "") {
-        selectedIndex = SendMessage(hWnd, CB_FINDSTRINGEXACT, 0, (LPARAM)ExtraWindow::GetTeamDisplayName(id).c_str());
-        SendMessage(hWnd, CB_SETCURSEL, selectedIndex, NULL);
-    }
-}
-
-void ExtraWindow::SortTeams(VirtualComboBoxEx& vcb, FString section, int& selectedIndex, FString id, bool clear)
-{
-    if (clear)
-        vcb.Clear();
-    std::vector<std::pair<FString, FString>> labels;
-    if (auto pSection = map.GetSection(section)) {
-        labels.reserve(pSection->GetEntities().size());
-        for (auto& pair : pSection->GetEntities()) {
-            labels.push_back(std::make_pair(pair.second, ExtraWindow::GetTeamDisplayName(pair.second)));
-        }
-    }
-
-    bool tmp = ExtConfigs::SortByLabelName;
-    
-    if (section == "ScriptTypes")
-        ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Script;
-    else if (section == "TaskForces")
-        ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Taskforce;
-    else if (section == "TeamTypes")
-        ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Team;
-
-    ExtraWindow::SortLabels(labels, false);
-
-    ExtConfigs::SortByLabelName = tmp;
-
-    vcb.AddBatch(labels.size(), [&] {
-        for (const auto& [labelId, name] : labels)
-            vcb.AddString(name, ExtraWindow::GetTriggerColor(labelId));
-    });
-    if (id != "") {
-        selectedIndex = vcb.FindStringExact(ExtraWindow::GetTeamDisplayName(id));
+    LoadMapLabelChoices(vcb, section);
+    if (!id.IsEmpty())
+    {
+        selectedIndex = vcb.FindStringExactStart(id + " ");
         vcb.SetCurSel(selectedIndex);
     }
+    else if (vcb.GetCurSel() != CB_ERR)
+    {
+        selectedIndex = vcb.GetCurSel();
+    }
 }
+
 
 bool ExtraWindow::IsLabelMatch(const char* target, const char* source, bool exactMatch)
 {
@@ -2648,6 +2553,66 @@ namespace VCBColorHelpers
 #define VCB_TIMER_CLEARFIX 3
 #define ITEM_HEIGHT  15
 
+// The first item is the optional <none> row. Sorting caches store indices into
+// this vector. Each control retains its own selection and filtered rows.
+struct VirtualComboBoxEx::SharedItems
+{
+    std::vector<VCBItemEntry> entries;
+    std::array<std::vector<int>, 4> sortedRows;
+    DashIdSort dashIdSort = DashIdSort::Unchecked;
+};
+
+void ExtraWindow::LoadMapLabelChoices(VirtualComboBoxEx& vcb, const char* section, bool includeNone)
+{
+    const int offset = includeNone ? 0 : 1;
+    static std::map<FString, std::weak_ptr<VirtualComboBoxEx::SharedItems>> cache;
+    auto& cached = cache[section];
+    auto shared = cached.lock();
+
+    std::vector<FString> ids;
+    if (auto* entries = map.GetSection(section))
+    {
+        for (const auto& entry : entries->GetEntities())
+            ids.push_back(entry.second);
+    }
+    std::sort(ids.begin(), ids.end());
+
+    std::vector<FString> labels;
+    labels.reserve(ids.size());
+    for (const auto& id : ids)
+        labels.push_back(GetTeamDisplayName(id));
+
+    if (!shared || shared->entries.size() != labels.size() + 1 ||
+        !std::equal(labels.begin(), labels.end(), shared->entries.begin() + 1,
+            [](const FString& label, const VCBItemEntry& entry) { return label == entry.text; }))
+    {
+        VirtualComboBoxEx builder;
+        builder.AddBatch(labels.size(), [&] {
+            for (size_t i = 0; i < labels.size(); ++i)
+                builder.AddString(labels[i], GetTriggerColor(ids[i]));
+        });
+        builder.ShareItemsWithNone();
+        shared = builder.m_sharedItems;
+        cached = shared;
+    }
+
+    vcb.UseSharedItems(std::move(shared), offset);
+}
+
+std::span<const VCBItemEntry> VirtualComboBoxEx::Items() const
+{
+    if (m_sharedItems)
+        return std::span(m_sharedItems->entries).subspan(m_sharedOffset);
+    return items;
+}
+
+std::span<VCBItemEntry> VirtualComboBoxEx::MutableItems()
+{
+    if (m_sharedItems)
+        return std::span(m_sharedItems->entries).subspan(m_sharedOffset);
+    return items;
+}
+
 int VirtualComboBoxEx::m_itemHeight = ITEM_HEIGHT;
 std::map<HWND, VirtualComboBoxEx*> VirtualComboBoxEx::VirtualComboBoxExMap;
 VirtualComboBoxEx::VirtualComboBoxEx() {}
@@ -2660,14 +2625,15 @@ COLORREF VirtualComboBoxEx::GetCurEditTextColor(HWND hCombo)
         return CLR_INVALID;
 
     auto* pThis = itr->second;
-    if (pThis->curSel < 0 || pThis->curSel >= (int)pThis->items.size())
+    if (pThis->curSel < 0 || pThis->curSel >= (int)pThis->Items().size())
         return CLR_INVALID;
 
-    return pThis->items[pThis->curSel].textColor;
+    return pThis->Items()[pThis->curSel].textColor;
 }
 
-void VirtualComboBoxEx::Attach(HWND hwnd, bool* sortType, bool allowFreeText)
+void VirtualComboBoxEx::Attach(HWND hwnd, bool allowFreeText)
 {
+    Detach();
     hCombo = hwnd;
 
     COMBOBOXINFO cbi = { sizeof(cbi) };
@@ -2685,13 +2651,15 @@ void VirtualComboBoxEx::Attach(HWND hwnd, bool* sortType, bool allowFreeText)
     SetWindowLongPtr(hList, GWLP_USERDATA, (LONG_PTR)this);
     oldListProc = (WNDPROC)SetWindowLongPtr(hList, GWLP_WNDPROC, (LONG_PTR)ListProc);
 
-    EnsureFilteredAll();
-    SyncListCount();
-
-    m_sortByLabelKey = sortType != nullptr;
-    m_sortType = sortType;
+    m_filterActive = false;
+    m_filterText.clear();
+    m_dashIdSort = DashIdSort::Unchecked;
+    m_listDirty = true;
     m_programmaticDropdown = false;
+    m_programmaticPostDropdown = false;
+    m_sortMenuOpen = false;
     m_allowFreeText = allowFreeText;
+    RefreshList();
 
 	VirtualComboBoxExMap[hCombo] = this;
 }
@@ -2701,9 +2669,17 @@ void VirtualComboBoxEx::SetAutoSearchRestriction(bool* restrict)
     m_allowFilter = restrict;
 }
 
-void VirtualComboBoxEx::SetSpecialKeysFirst()
+void VirtualComboBoxEx::EnableSortMenu(const char* key, const char* legacyKey)
 {
-    m_SpecialKeysFirst = true;
+    const char* sortKey = key ? key : "";
+    if (m_sortKey == sortKey)
+        return;
+
+    m_sortKey = sortKey;
+    m_sortOrder = key ? ExtraWindow::ReadLabelSort(key, legacyKey) : std::nullopt;
+    m_listDirty = true;
+    if (IsWindowVisible(hList))
+        RefreshList();
 }
 
 void VirtualComboBoxEx::SetWindowHeight(HWND hwnd, LPARAM lParam)
@@ -2727,77 +2703,136 @@ void VirtualComboBoxEx::Detach()
         m_hGlyphFont = nullptr;
     }
 
-    if (hCombo && oldComboProc)
+    if (oldComboProc && IsWindow(hCombo) && GetWindowLongPtr(hCombo, GWLP_USERDATA) == (LONG_PTR)this)
         SetWindowLongPtr(hCombo, GWLP_WNDPROC, (LONG_PTR)oldComboProc);
 
-    if (hEdit && oldEditProc)
+    if (oldEditProc && IsWindow(hEdit) && GetWindowLongPtr(hEdit, GWLP_USERDATA) == (LONG_PTR)this)
         SetWindowLongPtr(hEdit, GWLP_WNDPROC, (LONG_PTR)oldEditProc);
 
-    if (hList && oldListProc)
+    if (oldListProc && IsWindow(hList) && GetWindowLongPtr(hList, GWLP_USERDATA) == (LONG_PTR)this)
         SetWindowLongPtr(hList, GWLP_WNDPROC, (LONG_PTR)oldListProc);
 
 	VirtualComboBoxExMap.erase(hCombo);
 
 	hCombo = hEdit = hList = nullptr;
+    m_sortKey.clear();
+    m_sharedItems.reset();
+    m_sharedOffset = 0;
 }
 
-void VirtualComboBoxEx::CopyFrom(const VirtualComboBoxEx& other,
-    const std::vector<FString>* addToFront,
-    const std::vector<FString>* addToEnd)
+void VirtualComboBoxEx::CopyFrom(const VirtualComboBoxEx& other, std::optional<bool> includeSharedNone)
 {
     if (this == &other)
         return;
 
-    if (m_hCurBrush)
+    if (other.m_sharedItems)
     {
-        DeleteObject(m_hCurBrush);
-        m_hCurBrush = nullptr;
+        int offset = other.m_sharedOffset;
+        if (includeSharedNone.has_value())
+            offset = *includeSharedNone ? 0 : 1;
+        const int width = m_showSubtext == other.m_showSubtext ? other.m_cachedMaxWidth : 0;
+        UseSharedItems(other.m_sharedItems, offset, width);
     }
+    else
+    {
+        const auto source = other.Items();
+        const char* text = GetItemText(curSel);
+        const FString selected = text ? text : "";
+        m_sharedItems.reset();
+        m_sharedOffset = 0;
+        items.assign(source.begin(), source.end());
+        m_dashIdSort = DashIdSort::Unchecked;
+        m_cachedMaxWidth = other.m_cachedMaxWidth;
+        curSel = selected.IsEmpty() ? -1 : FindStringExact(selected);
+        pendingSelect = -1;
+        m_listDirty = true;
+        if (IsWindowVisible(hList))
+            RefreshList();
+    }
+}
 
+void VirtualComboBoxEx::UseSharedItems(std::shared_ptr<SharedItems> shared, int offset, int maxWidth)
+{
+    if (m_sharedItems == shared && m_sharedOffset == offset)
+        return;
+
+    const char* text = GetItemText(curSel);
+    const FString selected = text ? text : "";
+    m_sharedItems = std::move(shared);
+    m_sharedOffset = offset;
+    m_cachedMaxWidth = maxWidth;
     items.clear();
+    curSel = selected.IsEmpty() ? -1 : FindStringExact(selected);
+    pendingSelect = -1;
+    m_listDirty = true;
+    if (IsWindowVisible(hList))
+        RefreshList();
+}
 
-    size_t total =
-        (addToFront ? addToFront->size() : 0) +
-        other.items.size() +
-        (addToEnd ? addToEnd->size() : 0);
+void VirtualComboBoxEx::ShareItemsWithNone()
+{
+    if (m_sharedItems)
+        return;
 
-    items.reserve(total);
+    auto shared = std::make_shared<SharedItems>();
+    VCBItemEntry none;
+    none.text = "<none>";
+    items.insert(items.begin(), std::move(none));
+    shared->entries = std::move(items);
+    m_sharedOffset = 1;
+    m_sharedItems = std::move(shared);
+    m_listDirty = true;
+}
 
-    if (addToFront)
+void VirtualComboBoxEx::EnsureOwnedItems()
+{
+    if (!m_sharedItems)
+        return;
+
+    const auto source = Items();
+    items.assign(source.begin(), source.end());
+    m_sharedItems.reset();
+    m_sharedOffset = 0;
+    m_dashIdSort = DashIdSort::Unchecked;
+}
+
+VirtualComboBoxEx::DashIdSort VirtualComboBoxEx::GetDashIdSort()
+{
+    auto& mode = m_sharedItems ? m_sharedItems->dashIdSort : m_dashIdSort;
+    if (mode != DashIdSort::Unchecked)
+        return mode;
+
+    mode = DashIdSort::NoDashLabels;
+    for (const auto& entry : Items())
     {
-        for (auto& s : *addToFront)
+        const auto parts = SplitSortLabel(entry.text);
+        if (!parts.dashSeparated)
+            continue;
+        if (!IsDecimalSortId(parts.id))
         {
-            VCBItemEntry e;
-            e.text = s; 
-            if (m_sortByLabelKey)
-                e.key = BuildKey(e.text); 
-
-            items.emplace_back(std::move(e));
+            mode = DashIdSort::Unsortable;
+            break;
         }
+        mode = DashIdSort::NumericIds;
     }
+    return mode;
+}
 
-    items.insert(items.end(), other.items.begin(), other.items.end());
+LabelSortOrder VirtualComboBoxEx::EffectiveSortOrder(DashIdSort mode) const
+{
+    return m_sortOrder.value_or(LabelSortOrder{ mode != DashIdSort::NumericIds, false });
+}
 
-    if (addToEnd)
-    {
-        for (auto& s : *addToEnd)
-        {
-            VCBItemEntry e;
-            e.text = s;
-            if (m_sortByLabelKey)
-                e.key = BuildKey(e.text);
-
-            items.emplace_back(std::move(e));
-        }
-    }
-
-    EnsureFilteredAll();
-    m_cachedMaxWidth = other.m_cachedMaxWidth;
-    SyncListCount();
+void VirtualComboBoxEx::InvalidateSharedOrder()
+{
+    m_sharedItems->dashIdSort = DashIdSort::Unchecked;
+    for (auto& rows : m_sharedItems->sortedRows)
+        rows.clear();
 }
 
 void VirtualComboBoxEx::AddString(const char* str, COLORREF textColor, COLORREF backgroundColor, bool leftSideBackground)
 {
+    EnsureOwnedItems();
     VCBItemEntry e;
     e.text = str;
 
@@ -2821,14 +2856,13 @@ void VirtualComboBoxEx::AddString(const char* str, COLORREF textColor, COLORREF 
 
     e.backgroundColor = backgroundColor;
     e.leftSideBackground = leftSideBackground;
-    if (m_sortByLabelKey)
+    if (!m_sortKey.empty())
         e.key = BuildKey(e.text);
     items.push_back(std::move(e));
-    filtered.push_back((int)items.size() - 1);
 
     if (!m_deferringDropWidth && m_dropWidthMode == DropWidth_AutoMax)
     {
-        int thisWidth = CalcItemWidth(items.size() - 1);
+        int thisWidth = CalcItemWidth(Items().size() - 1);
         if (m_cachedMaxWidth < thisWidth)
         {
             m_cachedMaxWidth = thisWidth;
@@ -2836,11 +2870,15 @@ void VirtualComboBoxEx::AddString(const char* str, COLORREF textColor, COLORREF 
         }
     }
 
-    m_nextDropSort = true;
+    m_dashIdSort = DashIdSort::Unchecked;
+    m_listDirty = true;
+    if (!m_deferringDropWidth && IsWindowVisible(hList))
+        RefreshList();
 }
 
 void VirtualComboBoxEx::AddSubtextString(const char* text, const std::vector<SubtextSegment>& segments, COLORREF textColor, COLORREF backgroundColor)
 {
+    EnsureOwnedItems();
     VCBItemEntry e;
     e.text = text;
     e.subtextSegments = segments;
@@ -2864,14 +2902,13 @@ void VirtualComboBoxEx::AddSubtextString(const char* text, const std::vector<Sub
     }
 
     e.backgroundColor = backgroundColor;
-    if (m_sortByLabelKey)
+    if (!m_sortKey.empty())
         e.key = BuildKey(e.text);
     items.push_back(std::move(e));
-    filtered.push_back((int)items.size() - 1);
 
     if (!m_deferringDropWidth && m_dropWidthMode == DropWidth_AutoMax)
     {
-        int thisWidth = CalcItemWidth(items.size() - 1);
+        int thisWidth = CalcItemWidth(Items().size() - 1);
         if (m_cachedMaxWidth < thisWidth)
         {
             m_cachedMaxWidth = thisWidth;
@@ -2879,35 +2916,37 @@ void VirtualComboBoxEx::AddSubtextString(const char* text, const std::vector<Sub
         }
     }
 
-    m_nextDropSort = true;
+    m_dashIdSort = DashIdSort::Unchecked;
+    m_listDirty = true;
+    if (!m_deferringDropWidth && IsWindowVisible(hList))
+        RefreshList();
 }
 
 void VirtualComboBoxEx::AddStrings(const std::vector<FString>& ret, const char* oriText)
 {
+    EnsureOwnedItems();
     if (ret.empty())
         return;
 
     int index = -1;
 
-    items.reserve(items.size() + ret.size());
-    filtered.reserve(filtered.size() + ret.size());
+    items.reserve(Items().size() + ret.size());
 
-    int base = (int)items.size();
+    int base = (int)Items().size();
 
     if (oriText)
     {
         for (size_t i = 0; i < ret.size(); ++i)
         {
             if (ret[i] == oriText)
-                index = i;
+                index = base + (int)i;
 
             VCBItemEntry e;
             e.text = ret[i];
-            if (m_sortByLabelKey)
+            if (!m_sortKey.empty())
                 e.key = BuildKey(e.text);
 
             items.push_back(std::move(e));
-            filtered.push_back(base + (int)i);
         }
     }
     else
@@ -2916,16 +2955,17 @@ void VirtualComboBoxEx::AddStrings(const std::vector<FString>& ret, const char* 
         {
             VCBItemEntry e;
             e.text = ret[i];
-            if (m_sortByLabelKey)
+            if (!m_sortKey.empty())
                 e.key = BuildKey(e.text);
 
             items.push_back(std::move(e));
-            filtered.push_back(base + (int)i);
         }
     }
 
     m_cachedMaxWidth = 0;
-    SyncListCount();
+    m_dashIdSort = DashIdSort::Unchecked;
+    m_listDirty = true;
+    RefreshList();
 
     if(oriText)
         SendMessage(hCombo, CB_SETCURSEL, index, NULL);
@@ -2936,8 +2976,7 @@ void VirtualComboBoxEx::AddBatch(size_t count, const std::function<void()>& addI
     if (count == 0)
         return;
 
-    items.reserve(items.size() + count);
-    filtered.reserve(filtered.size() + count);
+    items.reserve(Items().size() + count);
     {
         TempValueHolder<bool> deferWidth(m_deferringDropWidth, true);
         addItems();
@@ -2948,15 +2987,18 @@ void VirtualComboBoxEx::AddBatch(size_t count, const std::function<void()>& addI
         m_cachedMaxWidth = 0;
         UpdateDropWidth();
     }
+    if (!m_deferringDropWidth && IsWindowVisible(hList))
+        RefreshList();
 }
 
 int VirtualComboBoxEx::InsertString(int index, const char* str, COLORREF textColor, COLORREF backgroundColor, bool leftSideBackground)
 {
+    EnsureOwnedItems();
     if (!str)
         return -1;
 
-    if (index < 0 || index >(int)items.size())
-        index = (int)items.size();
+    if (index < 0 || index >(int)Items().size())
+        index = (int)Items().size();
 
     VCBItemEntry e;
     e.text = str;
@@ -2981,7 +3023,7 @@ int VirtualComboBoxEx::InsertString(int index, const char* str, COLORREF textCol
 
     e.backgroundColor = backgroundColor;
     e.leftSideBackground = leftSideBackground;
-    if (m_sortByLabelKey)
+    if (!m_sortKey.empty())
         e.key = BuildKey(e.text);
 
     items.insert(items.begin() + index, std::move(e));
@@ -2996,7 +3038,10 @@ int VirtualComboBoxEx::InsertString(int index, const char* str, COLORREF textCol
         }
     }
 
-    m_nextDropSort = true;
+    m_dashIdSort = DashIdSort::Unchecked;
+    m_listDirty = true;
+    if (!m_deferringDropWidth && IsWindowVisible(hList))
+        RefreshList();
 
     return index;
 }
@@ -3006,10 +3051,11 @@ int VirtualComboBoxEx::ReplaceString(int index, const char* str, COLORREF textCo
     if (!str)
         return -1;
 
-    if (index < 0 || index >= (int)items.size())
+    if (index < 0 || index >= (int)Items().size())
         return -1;
 
-    auto& oldItem = items[index];
+    auto& oldItem = MutableItems()[index];
+    const FString previousText = oldItem.text;
     VCBItemEntry e;
     e.text = str;
 
@@ -3034,64 +3080,46 @@ int VirtualComboBoxEx::ReplaceString(int index, const char* str, COLORREF textCo
     e.backgroundColor = backgroundColor;
     e.leftSideBackground = leftSideBackground;
     e.subtextSegments = oldItem.subtextSegments;
-    if (m_sortByLabelKey)
+    if (!m_sortKey.empty())
         e.key = BuildKey(e.text);
 
-    oldItem = e;
-
-    if (curSel == index)
+    oldItem = std::move(e);
+    if (m_sharedItems)
     {
-        SetWindowTextA(hEdit, items[index].text);
-
-        if (m_hCurBrush)
-        {
-            DeleteObject(m_hCurBrush);
-            m_hCurBrush = nullptr;
-        }
-        if (items[index].backgroundColor != CLR_INVALID && !items[index].leftSideBackground)
-            m_hCurBrush = CreateSolidBrush(items[index].backgroundColor);
-
-        InvalidateRect(hEdit, NULL, TRUE);
+        InvalidateSharedOrder();
+        const int sharedIndex = index + m_sharedOffset;
+        for (const auto& [hwnd, combo] : VirtualComboBoxExMap)
+            if (combo->m_sharedItems == m_sharedItems && sharedIndex >= combo->m_sharedOffset)
+                combo->UpdateItemAppearance(sharedIndex - combo->m_sharedOffset, &previousText);
     }
-
-    if (m_dropWidthMode == VirtualComboBoxEx::DropWidthMode::DropWidth_AutoMax)
-    {
-        int thisWidth = CalcItemWidth(index);
-        if (m_cachedMaxWidth < thisWidth)
-        {
-            m_cachedMaxWidth = thisWidth;
-            UpdateDropWidth();
-        }
-    }
-
-    m_nextDropSort = true;
+    else
+        UpdateItemAppearance(index, &previousText);
 
     return index;
 }
 
 int VirtualComboBoxEx::ReplaceSubtext(int index, const std::vector<SubtextSegment>& segments)
 {
-    if (index < 0 || index >= (int)items.size())
+    if (index < 0 || index >= (int)Items().size())
         return -1;
 
-    items[index].subtextSegments = segments;
-    
-    if (m_dropWidthMode == VirtualComboBoxEx::DropWidthMode::DropWidth_AutoMax)
+    MutableItems()[index].subtextSegments = segments;
+    if (m_sharedItems)
     {
-        int thisWidth = CalcItemWidth(index);
-        if (m_cachedMaxWidth < thisWidth)
-        {
-            m_cachedMaxWidth = thisWidth;
-            UpdateDropWidth();
-        }
+        const int sharedIndex = index + m_sharedOffset;
+        for (const auto& [hwnd, combo] : VirtualComboBoxExMap)
+            if (combo->m_sharedItems == m_sharedItems && sharedIndex >= combo->m_sharedOffset)
+                combo->UpdateItemAppearance(sharedIndex - combo->m_sharedOffset, nullptr);
     }
+    else
+        UpdateItemAppearance(index, nullptr);
 
     return index;
 }
 
 void VirtualComboBoxEx::SetItemColors(int index, COLORREF textColor, COLORREF backgroundColor, bool leftSideBackground)
 {
-    if (index < 0 || index >= (int)items.size())
+    if (index < 0 || index >= (int)Items().size())
         return;
 
     COLORREF bgColorForContrast = backgroundColor;
@@ -3105,15 +3133,40 @@ void VirtualComboBoxEx::SetItemColors(int index, COLORREF textColor, COLORREF ba
 
     if (textColor != CLR_INVALID)
     {
-        items[index].textColor = VCBColorHelpers::EnsureContrast(textColor, bgColorForContrast, 3.0);
+        MutableItems()[index].textColor = VCBColorHelpers::EnsureContrast(textColor, bgColorForContrast, 3.0);
     }
     else
     {
-        items[index].textColor = CLR_INVALID;
+        MutableItems()[index].textColor = CLR_INVALID;
     }
 
-    items[index].backgroundColor = backgroundColor;
-    items[index].leftSideBackground = leftSideBackground;
+    MutableItems()[index].backgroundColor = backgroundColor;
+    MutableItems()[index].leftSideBackground = leftSideBackground;
+
+    if (m_sharedItems)
+    {
+        const int sharedIndex = index + m_sharedOffset;
+        for (const auto& [hwnd, combo] : VirtualComboBoxExMap)
+            if (combo->m_sharedItems == m_sharedItems && sharedIndex >= combo->m_sharedOffset)
+                combo->UpdateItemAppearance(sharedIndex - combo->m_sharedOffset, nullptr);
+    }
+    else
+        UpdateItemAppearance(index, nullptr);
+}
+
+void VirtualComboBoxEx::UpdateItemAppearance(int index, const FString* previousText)
+{
+    const auto& item = Items()[index];
+    if (previousText)
+    {
+        m_dashIdSort = DashIdSort::Unchecked;
+        m_listDirty = true;
+        if (index == curSel || (!m_filterActive && *previousText == GetEditText()))
+        {
+            if (!m_filterActive)
+                SetWindowTextA(hEdit, item.text);
+        }
+    }
 
     if (index == curSel)
     {
@@ -3122,20 +3175,34 @@ void VirtualComboBoxEx::SetItemColors(int index, COLORREF textColor, COLORREF ba
             DeleteObject(m_hCurBrush);
             m_hCurBrush = nullptr;
         }
-        if (backgroundColor != CLR_INVALID && !leftSideBackground)
-            m_hCurBrush = CreateSolidBrush(backgroundColor);
+        if (item.backgroundColor != CLR_INVALID && !item.leftSideBackground)
+            m_hCurBrush = CreateSolidBrush(item.backgroundColor);
+        InvalidateRect(hEdit, nullptr, TRUE);
+    }
 
-        InvalidateRect(hEdit, NULL, TRUE);
-        InvalidateRect(hCombo, NULL, TRUE);
+    if (m_dropWidthMode == DropWidth_AutoMax && IsWindow(hCombo))
+    {
+        const int width = CalcItemWidth(index);
+        if (width > m_cachedMaxWidth)
+        {
+            m_cachedMaxWidth = width;
+            UpdateDropWidth();
+        }
+    }
+
+    if (IsWindowVisible(hList))
+    {
+        RefreshList();
+        InvalidateRect(hList, nullptr, TRUE);
     }
 }
 
 void VirtualComboBoxEx::GetItemColors(int index, COLORREF& textColor, COLORREF& backgroundColor) const
 {
-    if (index >= 0 && index < (int)items.size())
+    if (index >= 0 && index < (int)Items().size())
     {
-        textColor = items[index].textColor;
-        backgroundColor = items[index].backgroundColor;
+        textColor = Items()[index].textColor;
+        backgroundColor = Items()[index].backgroundColor;
     }
     else
     {
@@ -3152,10 +3219,14 @@ void VirtualComboBoxEx::Clear()
         m_hCurBrush = nullptr;
     }
     items.clear();
-    filtered.clear();
-    curSel = -1;
+    m_sharedItems.reset();
+    m_sharedOffset = 0;
+    curSel = pendingSelect = -1;
     m_cachedMaxWidth = 0;
-    SyncListCount();
+    m_dashIdSort = DashIdSort::Unchecked;
+    m_listDirty = true;
+    if (m_sortKey.empty() || IsWindowVisible(hList))
+        RefreshList();
 }
 
 int VirtualComboBoxEx::GetCurSel() const
@@ -3168,29 +3239,142 @@ void VirtualComboBoxEx::SetCurSel(int idx)
     SendMessage(hCombo, CB_SETCURSEL, idx, NULL);
 }
 
-void VirtualComboBoxEx::EnsureFilteredAll()
+static void SortLabelRows(std::span<VCBItemEntry> entries, std::vector<int>& rows,
+    LabelSortOrder order, bool numericIds)
 {
-    filtered.resize(items.size());
-    for (int i = 0; i < (int)items.size(); ++i)
-        filtered[i] = i;
+    struct IdKey
+    {
+        std::string_view text;
+        bool numeric = false;
+    };
+    std::vector<IdKey> ids;
+    if (order.byName)
+    {
+        for (int index : rows)
+        {
+            auto& item = entries[index];
+            if (item.key.original != item.text)
+                item.key = BuildKey(item.text);
+        }
+    }
+    else
+    {
+        ids.resize(entries.size());
+        for (int index : rows)
+        {
+            const auto id = SplitSortLabel(entries[index].text).id;
+            ids[index] = { id, numericIds && IsDecimalSortId(id) };
+        }
+    }
+
+    const auto isPlaceholder = [](const FString& text) {
+        return text.IsEmpty() || text[0] == '<' || text == "None";
+    };
+    std::stable_sort(rows.begin(), rows.end(), [&](int left, int right) {
+        const auto& a = entries[left];
+        const auto& b = entries[right];
+        const bool aPlaceholder = isPlaceholder(a.text);
+        const bool bPlaceholder = isPlaceholder(b.text);
+        if (aPlaceholder || bPlaceholder)
+            return aPlaceholder && !bPlaceholder;
+
+        const int first = order.descending ? right : left;
+        const int second = order.descending ? left : right;
+        if (order.byName)
+            return CompareKey(entries[first].key, entries[second].key);
+
+        const auto& firstId = ids[first];
+        const auto& secondId = ids[second];
+        if (firstId.numeric != secondId.numeric)
+            return firstId.numeric;
+        if (firstId.numeric)
+        {
+            const int cmp = CompareNumber(firstId.text, secondId.text);
+            if (cmp != 0)
+                return cmp < 0;
+        }
+        else if (firstId.text != secondId.text)
+        {
+            return firstId.text < secondId.text;
+        }
+
+        return entries[first].text < entries[second].text;
+    });
+}
+
+void VirtualComboBoxEx::RefreshList()
+{
+    if (!m_listDirty)
+        return;
+
+    m_listDirty = false;
+    filtered.clear();
+    const auto entries = Items();
+    filtered.reserve(entries.size());
+
+    std::optional<LabelMatcher> matcher;
+    if (m_filterActive && !m_filterText.IsEmpty())
+        matcher.emplace(m_filterText.c_str());
+
+    const auto mode = m_sortKey.empty() ? DashIdSort::NoDashLabels : GetDashIdSort();
+    const bool canSort = !m_sortKey.empty() && mode != DashIdSort::Unsortable;
+    const bool numericIds = mode == DashIdSort::NumericIds;
+    const auto order = EffectiveSortOrder(mode);
+    if (m_sharedItems && canSort)
+    {
+        auto& shared = *m_sharedItems;
+        auto& rows = shared.sortedRows[2 * order.byName + order.descending];
+        if (rows.empty())
+        {
+            rows.resize(shared.entries.size());
+            std::iota(rows.begin(), rows.end(), 0);
+            SortLabelRows(shared.entries, rows, order, numericIds);
+        }
+        for (int row : rows)
+        {
+            const int index = row - m_sharedOffset;
+            if (index >= 0 && (!matcher || matcher->Match(entries[index].text)))
+                filtered.push_back(index);
+        }
+    }
+    else
+    {
+        for (int index = 0; index < (int)entries.size(); ++index)
+            if (!matcher || matcher->Match(entries[index].text))
+                filtered.push_back(index);
+
+        if (canSort)
+            SortLabelRows(MutableItems(), filtered, order, numericIds);
+    }
+
+    SyncListCount();
+}
+
+int VirtualComboBoxEx::FindVisibleRow(int itemIndex) const
+{
+    const auto it = std::find(filtered.begin(), filtered.end(), itemIndex);
+    return it == filtered.end() ? LB_ERR : (int)(it - filtered.begin());
 }
 
 void VirtualComboBoxEx::SyncListCount()
 {
-    int topIndex = (int)SendMessage(hList, LB_GETTOPINDEX, 0, 0);
+    if (!hList)
+        return;
 
-    SendMessage(hList, WM_SETREDRAW, FALSE, 0);
-    SendMessage(hList, LB_RESETCONTENT, 0, 0);
-
-    SendMessage(hList, LB_INITSTORAGE, filtered.size(), filtered.size() * 32);
-
-    for (size_t i = 0; i < filtered.size(); ++i)
+    TempValueHolder<bool> fixingSelection(m_inFixSelection, true);
+    if (SendMessage(hList, LB_GETCOUNT, 0, 0) != (LRESULT)filtered.size())
     {
-        SendMessageA(hList, LB_ADDSTRING, 0, (LPARAM)"");
+        SendMessage(hList, WM_SETREDRAW, FALSE, 0);
+        SendMessage(hList, LB_RESETCONTENT, 0, 0);
+        SendMessage(hList, LB_INITSTORAGE, filtered.size(), filtered.size() * 32);
+
+        for (size_t i = 0; i < filtered.size(); ++i)
+            SendMessageA(hList, LB_ADDSTRING, 0, (LPARAM)"");
+
+        SendMessage(hList, WM_SETREDRAW, TRUE, 0);
     }
 
-    SendMessage(hList, WM_SETREDRAW, TRUE, 0);
-
+    SendMessage(hList, LB_SETCURSEL, FindVisibleRow(curSel), 0);
     InvalidateRect(hList, nullptr, TRUE);
     UpdateDropWidth();
 }
@@ -3210,30 +3394,10 @@ void VirtualComboBoxEx::Filter(const char* text)
         && !m_filterActive)
         return;
 
-    m_filterActive = true;
-    std::vector<int> newFiltered;
-
-    if (!text || !*text)
-    {
-        if (!IsWindowVisible(hList))
-            m_filterActive = false;
-        newFiltered.resize(items.size());
-        for (int i = 0; i < (int)items.size(); ++i)
-            newFiltered[i] = i;
-    }
-    else
-    {
-        LabelMatcher matcher(text);
-        for (int i = 0; i < (int)items.size(); ++i)
-        {
-            if (matcher.Match(items[i].text))
-                newFiltered.push_back(i);
-        }
-    }
-
-    filtered.swap(newFiltered);
-
-    SyncListCount();
+    m_filterText = text ? text : "";
+    m_filterActive = !m_filterText.IsEmpty() || IsWindowVisible(hList);
+    m_listDirty = true;
+    RefreshList();
 
     if (!filtered.empty())
     {
@@ -3244,12 +3408,16 @@ void VirtualComboBoxEx::Filter(const char* text)
         SetCursor(hCursor);
     }
     else if (!IsWindowVisible(hList))
+    {
         m_filterActive = false;
+        m_filterText.clear();
+        m_listDirty = true;
+    }
 }
 
 int VirtualComboBoxEx::GetCount() const
 {
-    return (int)items.size();
+    return (int)Items().size();
 }
 
 void VirtualComboBoxEx::AdjustCurSel(int& selectedIndex)
@@ -3269,10 +3437,10 @@ int VirtualComboBoxEx::GetFilteredCount() const
 
 const char* VirtualComboBoxEx::GetItemText(int index) const
 {
-    if (index < 0 || index >= (int)items.size())
+    if (index < 0 || index >= (int)Items().size())
         return nullptr;
 
-    return items[index].text;
+    return Items()[index].text;
 }
 
 const char* VirtualComboBoxEx::GetEditText() const
@@ -3293,7 +3461,7 @@ const char* VirtualComboBoxEx::GetFilteredText(int index) const
     if (index < 0 || index >= (int)filtered.size())
         return nullptr;
 
-    return items[filtered[index]].text;
+    return Items()[filtered[index]].text;
 }
 
 const char* VirtualComboBoxEx::GetSelectedText(bool allowEdit) const
@@ -3303,21 +3471,21 @@ const char* VirtualComboBoxEx::GetSelectedText(bool allowEdit) const
         return GetEditText();
     }
 
-    if (curSel < 0 || curSel >= (int)items.size())
+    if (curSel < 0 || curSel >= (int)Items().size())
     {
         return "";
     }    
 
-    return items[curSel].text;
+    return Items()[curSel].text;
 }
 
 int VirtualComboBoxEx::FindStringExact(const char* str) const
 {
     if (!str) return CB_ERR;
 
-    for (int i = 0; i < (int)items.size(); ++i)
+    for (int i = 0; i < (int)Items().size(); ++i)
     {
-        if (strcmp(items[i].text, str) == 0)
+        if (strcmp(Items()[i].text, str) == 0)
             return i;
     }
     return CB_ERR;
@@ -3327,9 +3495,9 @@ int VirtualComboBoxEx::FindStringExactStart(const char* str) const
 {
     if (!str) return CB_ERR;
 
-    for (int i = 0; i < (int)items.size(); ++i)
+    for (int i = 0; i < (int)Items().size(); ++i)
     {
-        if (items[i].text.starts_with(str))
+        if (Items()[i].text.starts_with(str))
             return i;
     }
     return CB_ERR;
@@ -3340,9 +3508,9 @@ int VirtualComboBoxEx::FindString(const char* str) const
     if (!str) return CB_ERR;
 
     LabelMatcher matcher(str);
-    for (int i = 0; i < (int)items.size(); ++i)
+    for (int i = 0; i < (int)Items().size(); ++i)
     {
-        if (matcher.Match(items[i].text))
+        if (matcher.Match(Items()[i].text))
             return i;
     }
     return CB_ERR;
@@ -3350,16 +3518,57 @@ int VirtualComboBoxEx::FindString(const char* str) const
 
 int VirtualComboBoxEx::DeleteString(int index)
 {
-    if (index < 0 || index >= (int)items.size())
+    if (index < 0 || index >= (int)Items().size())
         return -1;
 
-    items.erase(items.begin() + index);
-    m_cachedMaxWidth = 0;
+    if (m_sharedItems && index + m_sharedOffset > 0)
+    {
+        const auto model = m_sharedItems;
+        auto& shared = *model;
+        const int sharedIndex = index + m_sharedOffset;
+        shared.entries.erase(shared.entries.begin() + sharedIndex);
+        InvalidateSharedOrder();
+        // Adjust each subscriber before the next paint can use its old rows.
+        for (const auto& [hwnd, combo] : VirtualComboBoxExMap)
+        {
+            if (combo->m_sharedItems == model)
+                combo->UpdateSelectionAfterDeletion(sharedIndex - combo->m_sharedOffset);
+        }
+    }
+    else
+    {
+        EnsureOwnedItems();
+        items.erase(items.begin() + index);
+        UpdateSelectionAfterDeletion(index);
+    }
 
-    EnsureFilteredAll();
-    SyncListCount();
+    return (int)Items().size();
+}
 
-    return (int)items.size();
+void VirtualComboBoxEx::UpdateSelectionAfterDeletion(int index)
+{
+    if (curSel == index)
+    {
+        curSel = -1;
+        if (m_hCurBrush)
+        {
+            DeleteObject(m_hCurBrush);
+            m_hCurBrush = nullptr;
+        }
+        InvalidateRect(hEdit, nullptr, TRUE);
+    }
+    else if (curSel > index)
+        --curSel;
+
+    if (pendingSelect == index)
+        pendingSelect = -1;
+    else if (pendingSelect > index)
+        --pendingSelect;
+
+    m_dashIdSort = DashIdSort::Unchecked;
+    m_listDirty = true;
+    if (IsWindowVisible(hList))
+        RefreshList();
 }
 
 int VirtualComboBoxEx::CalcMaxItemWidth()
@@ -3379,12 +3588,12 @@ int VirtualComboBoxEx::CalcMaxItemWidth()
 	SIZE sz = {};
 	int maxW = 0;
 
-    for (const auto& s : items)
+    for (const auto& s : Items())
     {
         GetTextExtentPoint32A(hdc, s.text, (int)s.text.length(), &sz);
         int itemW = sz.cx;
 
-        if (!s.subtextSegments.empty())
+        if (m_showSubtext && !s.subtextSegments.empty())
         {
             int subWidth = 0;
             for (size_t i = 0; i < s.subtextSegments.size(); ++i)
@@ -3414,7 +3623,7 @@ int VirtualComboBoxEx::CalcMaxItemWidth()
 
 int VirtualComboBoxEx::CalcItemWidth(int index)
 {
-    if (index < 0 || index >= (int)items.size())
+    if (index < 0 || index >= (int)Items().size())
         return 0;
 
     HDC hdc = GetDC(hCombo);
@@ -3425,10 +3634,11 @@ int VirtualComboBoxEx::CalcItemWidth(int index)
     float scale = CFinalSunAppExt::ProgramScaleFactor;
 
     SIZE sz = {};
-    GetTextExtentPoint32A(hdc, items[index].text, (int)items[index].text.length(), &sz);
+    GetTextExtentPoint32A(hdc, Items()[index].text, (int)Items()[index].text.length(), &sz);
     int maxW = sz.cx;
 
-    const auto& segments = items[index].subtextSegments;
+    static const std::vector<SubtextSegment> noSegments;
+    const auto& segments = m_showSubtext ? Items()[index].subtextSegments : noSegments;
     if (!segments.empty())
     {
         TEXTMETRIC tm;
@@ -3488,76 +3698,48 @@ void VirtualComboBoxEx::SetDropWidthMode(DropWidthMode mode)
     UpdateDropWidth();
 }
 
-void VirtualComboBoxEx::SortItems(int* pSelIndex)
+int VirtualComboBoxEx::GetAdjacentItemIndex(int index)
 {
-    FString selectedText;
-    bool hasSel = false;
+    RefreshList();
+    const int row = FindVisibleRow(index);
+    if (row == LB_ERR)
+        return filtered.empty() ? -1 : filtered.front();
+    if (row + 1 < (int)filtered.size())
+        return filtered[row + 1];
+    return row > 0 ? filtered[row - 1] : -1;
+}
 
-    if (pSelIndex && *pSelIndex >= 0 && *pSelIndex < (int)items.size())
-    {
-        selectedText = items[*pSelIndex].text;
-        hasSel = true;
-    }
+void VirtualComboBoxEx::ShowSortMenu(POINT point)
+{
+    const HWND owner = hCombo;
+    const bool wasDropped = IsWindowVisible(hList);
+    const std::string key = m_sortKey;
+    m_sortMenuOpen = true;
+    const auto order = ExtraWindow::ShowLabelSortMenu(owner, point, EffectiveSortOrder(GetDashIdSort()));
+    const auto binding = VirtualComboBoxExMap.find(owner);
+    if (binding == VirtualComboBoxExMap.end() || binding->second != this)
+        return;
 
-    if (m_sortType && *m_sortType)
+    m_sortMenuOpen = false;
+    if (order && m_sortKey == key && GetDashIdSort() != DashIdSort::Unsortable)
     {
-        std::sort(items.begin(), items.end(),
-            [&](const VCBItemEntry& a, const VCBItemEntry& b)
+        ExtraWindow::WriteLabelSort(key.c_str(), *order);
+        for (const auto& [hwnd, combo] : VirtualComboBoxExMap)
         {
-            if (m_SpecialKeysFirst)
-            {
-                const bool aSpecial = !a.text.empty() && a.text[0] == '<';
-                const bool bSpecial = !b.text.empty() && b.text[0] == '<';
-        
-                if (aSpecial != bSpecial) [[unlikely]] 
-                {
-                    return aSpecial;
-                }
-            }
-            
-            return CompareKey(a.key, b.key);
-        });
-    }
-    else
-    {
-        std::sort(items.begin(), items.end(),
-            [&](const VCBItemEntry& a, const VCBItemEntry& b)
-        {
-            if (m_SpecialKeysFirst)
-            {
-                const bool aSpecial = !a.text.empty() && a.text[0] == '<';
-                const bool bSpecial = !b.text.empty() && b.text[0] == '<';
-        
-                if (aSpecial != bSpecial) [[unlikely]] 
-                {
-                    return aSpecial;
-                }
-            }
-
-            return a.text < b.text;
-        });
-    }
-
-    EnsureFilteredAll();
-
-    int newIndex = -1;
-
-    if (hasSel)
-    {
-        for (int i = 0; i < (int)items.size(); ++i)
-        {
-            if (items[i].text == selectedText)
-            {
-                newIndex = i;
-                break;
-            }
+            if (combo->m_sortKey != key)
+                continue;
+            combo->m_sortOrder = *order;
+            combo->m_listDirty = true;
+            if (combo == this || IsWindowVisible(combo->hList))
+                combo->RefreshList();
         }
     }
 
-    if (pSelIndex)
-        *pSelIndex = newIndex;
-
-    SyncListCount();
+    if (wasDropped && !IsWindowVisible(hList))
+    {
+        TempValueHolder<bool> programmatic(m_programmaticDropdown, true);
+        SendMessage(hCombo, CB_SHOWDROPDOWN, TRUE, 0);
+    }
 }
 
 LRESULT VirtualComboBoxEx::OnComboMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -3570,16 +3752,16 @@ LRESULT VirtualComboBoxEx::OnComboMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
     }
     case CB_GETCOUNT:
     {
-        return (LRESULT)items.size();
+        return (LRESULT)Items().size();
     }
     case CB_GETLBTEXTLEN:
     {
         int idx = (int)wParam;
 
-        if (idx < 0 || idx >= (int)items.size())
+        if (idx < 0 || idx >= (int)Items().size())
             return CB_ERR;
 
-        const auto& s = items[idx].text;
+        const auto& s = Items()[idx].text;
 
         return (LRESULT)s.length();
     }
@@ -3588,10 +3770,10 @@ LRESULT VirtualComboBoxEx::OnComboMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
         int idx = (int)wParam;
         char* buf = (char*)lParam;
 
-        if (!buf || idx < 0 || idx >= (int)items.size())
+        if (!buf || idx < 0 || idx >= (int)Items().size())
             return CB_ERR;
 
-        const auto& s = items[idx];
+        const auto& s = Items()[idx];
 
         strcpy(buf, s.text);
 
@@ -3618,7 +3800,7 @@ LRESULT VirtualComboBoxEx::OnComboMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
 
         AddString(str);
 
-        return items.size() - 1;
+        return Items().size() - 1;
     }
     case CB_INSERTSTRING:
     {
@@ -3660,9 +3842,25 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
     auto* pThis = (VirtualComboBoxEx*)GetWindowLongPtr(hwnd, GWLP_USERDATA);
     switch (msg)
     {
+    case WM_NCDESTROY:
+    {
+        const WNDPROC original = pThis->oldComboProc;
+        pThis->Detach();
+        return CallWindowProc(original, hwnd, msg, wParam, lParam);
+    }
     case CB_SETCURSEL:
     {
-        int idx = (int)wParam;
+        const bool deferList = pThis->m_listDirty && pThis->m_sharedItems && !IsWindowVisible(pThis->hList);
+        if (!deferList)
+            pThis->RefreshList();
+        const int idx = (int)wParam;
+        pThis->curSel = idx >= 0 && idx < pThis->GetCount() ? idx : -1;
+        if (!deferList)
+        {
+            TempValueHolder<bool> fixingSelection(pThis->m_inFixSelection, true);
+            const int row = pThis->FindVisibleRow(pThis->curSel);
+            CallWindowProc(pThis->oldComboProc, hwnd, msg, row, lParam);
+        }
 
         if (pThis->m_hCurBrush)
         {
@@ -3670,26 +3868,21 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
             pThis->m_hCurBrush = nullptr;
         }
 
-        if (idx >= 0 && idx < (int)pThis->items.size())
+        const auto entries = pThis->Items();
+        if (pThis->curSel >= 0 && pThis->curSel < (int)entries.size())
         {
-            pThis->curSel = idx;
-            SetWindowTextA(pThis->hEdit, pThis->items[idx].text);
-
-            if (pThis->items[idx].backgroundColor != CLR_INVALID && !pThis->items[idx].leftSideBackground)
-                pThis->m_hCurBrush = CreateSolidBrush(pThis->items[idx].backgroundColor);
+            const auto& entry = entries[pThis->curSel];
+            if (entry.backgroundColor != CLR_INVALID && !entry.leftSideBackground)
+                pThis->m_hCurBrush = CreateSolidBrush(entry.backgroundColor);
+            SetWindowTextA(pThis->hEdit, entry.text);
         }
         else
         {
-            pThis->curSel = -1;
             SetWindowTextA(pThis->hEdit, "");
         }
 
         InvalidateRect(pThis->hEdit, NULL, TRUE);
-
-        LRESULT ret = CallWindowProc(
-            pThis->oldComboProc, hwnd, msg, wParam, lParam);
-
-        return ret;
+        return pThis->curSel;
     }
     case CB_GETCURSEL:
     case CB_GETCOUNT:
@@ -3708,6 +3901,18 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
     }
     switch (msg)
     {
+    case WM_RBUTTONUP:
+    {
+        if (pThis->m_sortKey.empty() || pThis->GetDashIdSort() == DashIdSort::Unsortable)
+            break;
+        COMBOBOXINFO info{ sizeof(info) };
+        POINT point{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+        if (!GetComboBoxInfo(hwnd, &info) || !PtInRect(&info.rcButton, point))
+            break;
+        ClientToScreen(hwnd, &point);
+        pThis->ShowSortMenu(point);
+        return 0;
+    }
     case WM_COMMAND:
     {
         auto CODE = HIWORD(wParam);
@@ -3722,11 +3927,12 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
 
                 if (sel >= 0 && sel < (int)pThis->filtered.size())
                 {
+                    const int real = pThis->filtered[sel];
                     pThis->m_programmaticDropdown = true;
                     SendMessage(pThis->hCombo, CB_SHOWDROPDOWN, FALSE, 0);
                     pThis->m_programmaticDropdown = false;
 
-                    int real = pThis->filtered[sel];
+
                     pThis->SetCurSel(real);
 
                     HWND hParent = GetParent(pThis->hCombo);
@@ -3752,19 +3958,16 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
         if (!PtInRect(&rc, pt))
             return CallWindowProc(pThis->oldComboProc, hwnd, msg, wParam, lParam);
 
-        int curSel = pThis->curSel;
+        pThis->RefreshList();
+        int row = pThis->FindVisibleRow(pThis->curSel);
         if ((short)HIWORD(wParam) > 0)
-        {
-            curSel--;
-        }
+            --row;
         else if ((short)HIWORD(wParam) < 0)
-        {
-            curSel++;
-        }
+            ++row;
 
-        if (curSel >= 0 && curSel < pThis->items.size())
+        if (row >= 0 && row < (int)pThis->filtered.size())
         {
-            pThis->SetCurSel(curSel);
+            pThis->SetCurSel(pThis->filtered[row]);
 
             HWND hParent = GetParent(pThis->hCombo);
             SendMessage(hParent,
@@ -3782,22 +3985,25 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
 
         if (!pThis) break;
 
-        FString* text = nullptr;
-        VCBItemEntry* item = nullptr;
+        const FString* text = nullptr;
+        const VCBItemEntry* item = nullptr;
 
         if (dis->itemID == (UINT)-1)
         {
-            if (pThis->curSel >= 0 && pThis->curSel < (int)pThis->items.size())
+            if (pThis->curSel >= 0 && pThis->curSel < (int)pThis->Items().size())
             {
-                text = &pThis->items[pThis->curSel].text;
-                item = &pThis->items[pThis->curSel];
+                text = &pThis->Items()[pThis->curSel].text;
+                item = &pThis->Items()[pThis->curSel];
             }
         }
         else if (dis->itemID < pThis->filtered.size())
         {
-            int realIdx = pThis->filtered[dis->itemID];
-            text = &pThis->items[realIdx].text;
-            item = &pThis->items[realIdx];
+            const int realIdx = pThis->filtered[dis->itemID];
+            if (realIdx >= 0 && realIdx < (int)pThis->Items().size())
+            {
+                item = &pThis->Items()[realIdx];
+                text = &item->text;
+            }
         }
 
         if (!text) break;
@@ -3840,7 +4046,8 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
                     GetSysColor(COLOR_WINDOWTEXT));
         }
 
-        const auto& segments = item ? item->subtextSegments : decltype(item->subtextSegments)();
+        static const std::vector<SubtextSegment> noSegments;
+        const auto& segments = item && pThis->m_showSubtext ? item->subtextSegments : noSegments;
         if (dis->itemID != (UINT)-1 && !segments.empty())
         {
             TEXTMETRIC tm;
@@ -4088,7 +4295,7 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
     {
         HDC hdc = (HDC)wParam;
         COLORREF textColor = CLR_INVALID, bgColor = CLR_INVALID;
-        if (pThis->curSel >= 0 && pThis->curSel < (int)pThis->items.size())
+        if (pThis->curSel >= 0 && pThis->curSel < (int)pThis->Items().size())
             pThis->GetItemColors(pThis->curSel, textColor, bgColor);
 
         // Let the original combo proc produce the default brush / colors first.
@@ -4181,6 +4388,7 @@ LRESULT CALLBACK VirtualComboBoxEx::EditProc(HWND hwnd, UINT msg, WPARAM wParam,
         }
         else if (wParam == VK_DOWN || wParam == VK_UP)
         {
+            pThis->RefreshList();
             int count = (int)pThis->filtered.size();
             if (count == 0)
                 return 0;
@@ -4190,7 +4398,7 @@ LRESULT CALLBACK VirtualComboBoxEx::EditProc(HWND hwnd, UINT msg, WPARAM wParam,
             if (sel == LB_ERR)
             {
                 auto text = pThis->GetEditText();
-                sel = pThis->FindString(text);
+                sel = pThis->FindVisibleRow(pThis->FindString(text));
             }
 
             if (wParam == VK_DOWN)
@@ -4216,19 +4424,20 @@ LRESULT CALLBACK VirtualComboBoxEx::EditProc(HWND hwnd, UINT msg, WPARAM wParam,
         else if (wParam == VK_RETURN && pThis->m_filterActive)
         {
             HWND hParent = GetParent(pThis->hCombo);
-            int sel = (int)SendMessage(pThis->hList, LB_GETCURSEL, 0, 0);
+            int row = (int)SendMessage(pThis->hList, LB_GETCURSEL, 0, 0);
+            if (row == LB_ERR && !pThis->m_allowFreeText && !pThis->filtered.empty())
+                row = 0;
+            const int real = row >= 0 && row < (int)pThis->filtered.size() ? pThis->filtered[row] : -1;
 
             pThis->m_programmaticDropdown = true;
             SendMessage(pThis->hCombo, CB_SHOWDROPDOWN, FALSE, 0);
             pThis->m_programmaticDropdown = false;
+            pThis->m_filterActive = false;
+            pThis->m_filterText.clear();
+            pThis->m_listDirty = true;
 
-            if (sel == -1 && !pThis->m_allowFreeText && pThis->items.size() > 0)
-                sel = 0;
-
-            if (sel != LB_ERR && sel < (int)pThis->filtered.size())
+            if (real >= 0)
             {
-                int real = pThis->filtered[sel];
-
                 pThis->SetCurSel(real);
 
                 SendMessage(pThis->hEdit, EM_SETSEL, 0, -1);
@@ -4246,8 +4455,6 @@ LRESULT CALLBACK VirtualComboBoxEx::EditProc(HWND hwnd, UINT msg, WPARAM wParam,
                     (LPARAM)pThis->hCombo);
             }
 
-            pThis->m_filterActive = false;
-
             return 0;
         }
 
@@ -4264,20 +4471,21 @@ LRESULT CALLBACK VirtualComboBoxEx::ListProc(HWND hwnd, UINT msg, WPARAM wParam,
 
     if (msg == LB_SETCURSEL && pThis && !pThis->m_inFixSelection)
     {
-        int newSel = (int)wParam;
+        const int newSel = (int)wParam;
+        const int currentRow = pThis->FindVisibleRow(pThis->curSel);
 
-        if (pThis->m_needFixSelection)
+        if (pThis->m_needFixSelection && currentRow != LB_ERR)
         {
-            if (newSel != pThis->curSel)
+            if (newSel != currentRow)
             {
                 pThis->m_inFixSelection = true;
-                LRESULT ret = CallWindowProc(pThis->oldListProc, hwnd, LB_SETCURSEL, pThis->curSel, 0);
+                LRESULT ret = CallWindowProc(pThis->oldListProc, hwnd, LB_SETCURSEL, currentRow, 0);
                 pThis->m_inFixSelection = false;
                 pThis->m_fixTopIndex = (int)SendMessage(hwnd, LB_GETTOPINDEX, 0, 0);
                 return ret;
             }
         }
-        else if (newSel == -1 && pThis->curSel >= 0)
+        else if (newSel == -1 && currentRow != LB_ERR)
         {
             return 0;
         }
@@ -4312,16 +4520,7 @@ LRESULT CALLBACK VirtualComboBoxEx::ListProc(HWND hwnd, UINT msg, WPARAM wParam,
             if (!pThis->m_programmaticDropdown &&
                 !pThis->m_filterActive)
             {
-                if (pThis->m_nextDropSort && pThis->m_sortByLabelKey)
-                {
-                    pThis->m_nextDropSort = false;
-                    pThis->SortItems();
-                }
-                else
-                {
-                    pThis->EnsureFilteredAll();
-                    pThis->SyncListCount();
-                }
+                pThis->RefreshList();
 
                 char buf[512];
                 GetWindowTextA(pThis->hEdit, buf, sizeof(buf));
@@ -4329,9 +4528,9 @@ LRESULT CALLBACK VirtualComboBoxEx::ListProc(HWND hwnd, UINT msg, WPARAM wParam,
                 if (buf[0])
                 {
                     int match = -1;
-                    for (int i = 0; i < (int)pThis->items.size(); ++i)
+                    for (int i = 0; i < (int)pThis->Items().size(); ++i)
                     {
-                        if (strcmp(pThis->items[i].text, buf) == 0)
+                        if (strcmp(pThis->Items()[i].text, buf) == 0)
                         {
                             match = i;
                             break;
@@ -4363,9 +4562,13 @@ LRESULT CALLBACK VirtualComboBoxEx::ListProc(HWND hwnd, UINT msg, WPARAM wParam,
             pThis->m_needFixSelection = false;
             pThis->m_fixTopIndex = -1;
             KillTimer(hwnd, VCB_TIMER_CLEARFIX);
-            SetTimer(hwnd, VCB_TIMER_RESTORE, 0, NULL);
-            if (pThis->m_programmaticDropdown)
-                pThis->m_programmaticPostDropdown = true;
+            KillTimer(hwnd, VCB_TIMER_SELECT);
+            if (!pThis->m_sortMenuOpen)
+            {
+                SetTimer(hwnd, VCB_TIMER_RESTORE, 0, NULL);
+                if (pThis->m_programmaticDropdown)
+                    pThis->m_programmaticPostDropdown = true;
+            }
 
         }
         break;
@@ -4376,12 +4579,13 @@ LRESULT CALLBACK VirtualComboBoxEx::ListProc(HWND hwnd, UINT msg, WPARAM wParam,
         {
             KillTimer(hwnd, VCB_TIMER_SELECT);
 
-            int match = pThis->pendingSelect;
+            const int match = pThis->pendingSelect;
+            const int row = pThis->FindVisibleRow(match);
 
-            if (match >= 0 && match < (int)pThis->items.size())
+            if (row != LB_ERR)
             {
                 pThis->m_inFixSelection = true;
-                SendMessage(hwnd, LB_SETCURSEL, match, 0);
+                SendMessage(hwnd, LB_SETCURSEL, row, 0);
                 pThis->m_inFixSelection = false;
                 pThis->curSel = match;
                 pThis->m_fixTopIndex = (int)SendMessage(hwnd, LB_GETTOPINDEX, 0, 0);
@@ -4402,10 +4606,16 @@ LRESULT CALLBACK VirtualComboBoxEx::ListProc(HWND hwnd, UINT msg, WPARAM wParam,
         {
             KillTimer(hwnd, VCB_TIMER_RESTORE);
 
-            pThis->EnsureFilteredAll();
-            pThis->SyncListCount();
+            if (pThis->m_sortMenuOpen)
+                return 0;
 
-            pThis->m_filterActive = false;
+            if (pThis->m_filterActive)
+            {
+                pThis->m_filterActive = false;
+                pThis->m_filterText.clear();
+                pThis->m_listDirty = true;
+            }
+            pThis->RefreshList();
 
             if (pThis->m_programmaticPostDropdown)
             {
@@ -4420,9 +4630,9 @@ LRESULT CALLBACK VirtualComboBoxEx::ListProc(HWND hwnd, UINT msg, WPARAM wParam,
 
             if (buf[0])
             {
-                for (int i = 0; i < (int)pThis->items.size(); ++i)
+                for (int i : pThis->filtered)
                 {
-                    const auto& s = pThis->items[i].text;
+                    const auto& s = pThis->Items()[i].text;
 
                     if (_strnicmp(s.c_str(), buf, strlen(buf)) == 0)
                     {
@@ -4433,8 +4643,8 @@ LRESULT CALLBACK VirtualComboBoxEx::ListProc(HWND hwnd, UINT msg, WPARAM wParam,
             }
 
             HWND hParent = GetParent(pThis->hCombo);
-            if (match == -1 && !pThis->m_allowFreeText && pThis->items.size() > 0)
-                match = 0;
+            if (match == -1 && !pThis->m_allowFreeText && !pThis->filtered.empty())
+                match = pThis->filtered.front();
 
             if (match >= 0)
             {

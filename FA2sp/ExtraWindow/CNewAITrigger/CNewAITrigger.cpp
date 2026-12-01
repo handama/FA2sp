@@ -153,10 +153,13 @@ void CNewAITrigger::Initialize(HWND& hWnd)
         OrigDragDotProc = (WNDPROC)SetWindowLongPtr(hDragPoint, GWLP_WNDPROC, (LONG_PTR)DragDotProc);
     }
 
-    vcbSelectedAITrigger.Attach(hSelectedAITrigger, &ExtConfigs::SortByLabelName_AITrigger, false);
+    vcbSelectedAITrigger.Attach(hSelectedAITrigger, false);
+    vcbSelectedAITrigger.EnableSortMenu("ComboSort.AITriggerEditor.SelectedAITrigger", "SortByLabelName.AITrigger");
     vcbTeam[0].Attach(hTeam1);
+    vcbTeam[0].EnableSortMenu("ComboSort.AITriggerEditor.Team1", "SortByLabelName.Team");
     vcbTeam[0].SetPreFilterCallback([]() { RebuildTeamList(); });
     vcbTeam[1].Attach(hTeam2);
+    vcbTeam[1].EnableSortMenu("ComboSort.AITriggerEditor.Team2", "SortByLabelName.Team");
     vcbTeam[1].SetPreFilterCallback([]() { RebuildTeamList(); });
     vcbComparisonObject.Attach(hComparisonObject);
     vcbCountry.Attach(hCountry);
@@ -265,25 +268,7 @@ void CNewAITrigger::Update(HWND& hWnd)
     ExtraWindow::LoadParam_TechnoTypes(vcbComparisonObject, -1, 1);
     SendMessage(hComparisonObject, CB_ADDSTRING, SendMessage(hComparisonObject, CB_GETCOUNT, 0, 0), (LPARAM)(LPCSTR)"<none>");
 
-    std::vector<std::pair<FString, FString>> labels;
-    if (auto pSection = map.GetSection("TeamTypes")) {
-        for (auto& pair : pSection->GetEntities()) {
-            labels.push_back(std::make_pair(pair.second, ExtraWindow::GetTeamDisplayName(pair.second)));
-        }
-    }
-
-    bool tmp = ExtConfigs::SortByLabelName;
-    ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Team;
-    ExtraWindow::SortLabels(labels, false);
-    ExtConfigs::SortByLabelName = tmp;
-
-    vcbTeam[0].Clear();
-    vcbTeam[0].AddBatch(labels.size() + 1, [&] {
-        vcbTeam[0].AddString("<none>");
-        for (const auto& [id, name] : labels)
-            vcbTeam[0].AddString(name, ExtraWindow::GetTriggerColor(id));
-    });
-
+    ExtraWindow::LoadMapLabelChoices(vcbTeam[0], "TeamTypes", true);
     vcbTeam[1].CopyFrom(vcbTeam[0]);
 
     OnSelchangeAITrigger();
@@ -712,25 +697,7 @@ void CNewAITrigger::OnSelchangeAITrigger(bool edited, int specificIdx)
 void CNewAITrigger::RebuildTeamList()
 {
     if (!TeamListChanged) return;
-    std::vector<std::pair<FString, FString>> labels;
-    if (auto pSection = map.GetSection("TeamTypes")) {
-        for (auto& pair : pSection->GetEntities()) {
-            labels.push_back(std::make_pair(pair.second, ExtraWindow::GetTeamDisplayName(pair.second)));
-        }
-    }
-
-    bool tmp = ExtConfigs::SortByLabelName;
-    ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Team;
-    ExtraWindow::SortLabels(labels, false);
-    ExtConfigs::SortByLabelName = tmp;
-
-    vcbTeam[0].Clear();
-    vcbTeam[0].AddBatch(labels.size() + 1, [&] {
-        vcbTeam[0].AddString("<none>");
-        for (const auto& [id, name] : labels)
-            vcbTeam[0].AddString(name, ExtraWindow::GetTriggerColor(id));
-    });
-
+    ExtraWindow::LoadMapLabelChoices(vcbTeam[0], "TeamTypes", true);
     vcbTeam[1].CopyFrom(vcbTeam[0]);
 
     TeamListChanged = false;
@@ -998,11 +965,7 @@ void CNewAITrigger::SortAITriggers(FString id)
         }
     }
 
-    bool tmp = ExtConfigs::SortByLabelName;
-    ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_AITrigger;
-    ExtraWindow::SortLabels(labels, false);
-    ExtConfigs::SortByLabelName = tmp;
-
+    std::sort(labels.begin(), labels.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     vcbSelectedAITrigger.AddBatch(labels.size(), [&] {
         for (const auto& [labelId, name] : labels)
             vcbSelectedAITrigger.AddString(name, ExtraWindow::GetTriggerColor(labelId));

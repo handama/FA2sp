@@ -128,7 +128,8 @@ void CNewTaskforce::Initialize(HWND& hWnd)
     hl.SetBorderThickness(3);
     hl.SetBorderRadius(0);
 
-    vcbSelectedTaskforce.Attach(hSelectedTaskforce, &ExtConfigs::SortByLabelName_Taskforce, false);
+    vcbSelectedTaskforce.Attach(hSelectedTaskforce, false);
+    vcbSelectedTaskforce.EnableSortMenu("ComboSort.TaskforceEditor.SelectedTaskforce", "SortByLabelName.Taskforce");
     vcbUnitType.Attach(hUnitType);
 
     Update(hWnd);

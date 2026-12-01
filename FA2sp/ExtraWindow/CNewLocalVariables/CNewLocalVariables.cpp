@@ -69,7 +69,7 @@ void CNewLocalVariables::Initialize(HWND& hWnd)
     hNew = GetDlgItem(hWnd, Controls::New);
     hSearch = GetDlgItem(hWnd, Controls::Search);
 
-    vcbVariables.Attach(hVariables, nullptr, false);
+    vcbVariables.Attach(hVariables, false);
 
     HWND hTooltip = GetDlgItem(hWnd, 1009);
     if (hTooltip)

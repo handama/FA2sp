@@ -133,8 +133,8 @@ void CNewHouse::Initialize(HWND& hWnd)
     hRepairBaseNodesMedium = GetDlgItem(hWnd, Controls::RepairBaseNodesMedium);
     hRepairBaseNodesHard = GetDlgItem(hWnd, Controls::RepairBaseNodesHard);
 
-    vcbSelectedHouse.Attach(hSelectedHouse, nullptr, false);
-    vcbHumanPlayer.Attach(hHumanPlayer, nullptr, false);
+    vcbSelectedHouse.Attach(hSelectedHouse, false);
+    vcbHumanPlayer.Attach(hHumanPlayer, false);
     vcbIQ.Attach(hIQ);
     vcbEdge.Attach(hEdge);
     vcbSide.Attach(hSide);

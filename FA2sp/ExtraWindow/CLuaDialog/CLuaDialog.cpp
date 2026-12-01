@@ -342,7 +342,7 @@ BOOL CLuaDialog::OnInitDialog(HWND hWnd)
                 if (hFont) SendMessage(hCtrl, WM_SETFONT, reinterpret_cast<WPARAM>(hFont), TRUE);
 
                 auto vcb = std::make_unique<VirtualComboBoxEx>();
-                vcb->Attach(hCtrl, nullptr, !ctrl.ReadOnly);
+                vcb->Attach(hCtrl, !ctrl.ReadOnly);
                 m_comboBoxes[hCtrl] = std::move(vcb);
 
                 for (const auto& item : ctrl.Items)

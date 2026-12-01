@@ -1,4 +1,5 @@
 #include "CNewTag.h"
+#include "../CNewTrigger/CNewTrigger.h"
 #include "../../Miscs/Hooks.INI.h"
 #include "../../FA2sp.h"
 #include "../../Helpers/Translations.h"
@@ -126,10 +127,13 @@ void CNewTag::Initialize(HWND& hWnd)
     hl.SetBorderRadius(0);
 
     m_disableRepeatSearch = false;
-    vcbSelectedTag.Attach(hSelectedTag, &ExtConfigs::SortByLabelName_Tag, false);
+    vcbSelectedTag.Attach(hSelectedTag, false);
+    vcbSelectedTag.EnableSortMenu("ComboSort.TagEditor.SelectedTag", "SortByLabelName.Tag");
     vcbRepeat.Attach(hRepeat);
     vcbRepeat.SetAutoSearchRestriction(&m_disableRepeatSearch);
-    vcbTrigger.Attach(hTrigger, &ExtConfigs::SortByLabelName_Trigger);
+    vcbTrigger.Attach(hTrigger);
+    vcbTrigger.SetShowSubtext(false);
+    vcbTrigger.EnableSortMenu("ComboSort.TagEditor.Trigger", "SortByLabelName.Trigger");
     vcbTrigger.SetPreFilterCallback([]() { if (TriggerListChanged) SortTriggers(); });
 
     Update(true);
@@ -764,11 +768,7 @@ void CNewTag::SortTags(VirtualComboBoxEx& vcb, int& selectedIndex, FString id, b
         }
     }
 
-    bool tmp = ExtConfigs::SortByLabelName;
-    ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Tag;
-    ExtraWindow::SortLabels(labels, false);
-    ExtConfigs::SortByLabelName = tmp;
-
+    std::sort(labels.begin(), labels.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     for (auto& [id, name] : labels)
     {
 		vcb.AddString(name, ExtraWindow::GetTriggerColor(id));		
@@ -781,17 +781,21 @@ void CNewTag::SortTags(VirtualComboBoxEx& vcb, int& selectedIndex, FString id, b
 
 void CNewTag::SortTriggers()
 {
+    auto& editor = CNewTrigger::GetFirstValidInstance();
+    if (editor.GetHandle())
+    {
+        vcbTrigger.CopyFrom(editor.vcbSelectedTrigger);
+        TriggerListChanged = false;
+        return;
+    }
+
     std::vector<std::pair<FString, FString>> labels;
     for (auto& triggerPair : CMapDataExt::Triggers) {
         auto& trigger = triggerPair.second;
         labels.push_back(std::make_pair(trigger->ID, ExtraWindow::GetTriggerDisplayName(trigger->ID)));
     }
 
-    bool tmp = ExtConfigs::SortByLabelName;
-    ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Trigger;
-    ExtraWindow::SortLabels(labels, false);
-    ExtConfigs::SortByLabelName = tmp;
-
+    std::sort(labels.begin(), labels.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     vcbTrigger.Clear();
     for (auto& [id, name] : labels)
     {

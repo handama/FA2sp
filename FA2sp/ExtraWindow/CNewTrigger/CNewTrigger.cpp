@@ -41,7 +41,6 @@ bool CNewTrigger::SortTriggersExecuted = false;
 bool CNewTrigger::AutoChangeName = false;
 bool CNewTrigger::IsMultiPlay = false;
 static constexpr int DRAG_THRESHOLD = 4;
-static const std::vector<FString> noneLabel = { "<none>" };
 static int TempCommand = 0;
 static int TempType = 0;
 
@@ -356,9 +355,10 @@ void CNewTrigger::Initialize(HWND& hWnd)
     SetWindowTextW(hActionMoveDown, L"\u25bc"); 
     Translate(2005, "TriggerActionSplit");
      
-    vcbSelectedTrigger.Attach(hSelectedTrigger, &ExtConfigs::SortByLabelName_Trigger, false);
-    vcbAttachedTrigger.Attach(hAttachedtrigger, &ExtConfigs::SortByLabelName_Trigger);
-    vcbAttachedTrigger.SetSpecialKeysFirst();
+    vcbSelectedTrigger.Attach(hSelectedTrigger, false);
+    vcbSelectedTrigger.EnableSortMenu("ComboSort.TriggerEditor.SelectedTrigger", "SortByLabelName.Trigger");
+    vcbAttachedTrigger.Attach(hAttachedtrigger);
+    vcbAttachedTrigger.EnableSortMenu("ComboSort.TriggerEditor.AttachedTrigger", "SortByLabelName.Trigger");
 
     vcbHouse.Attach(hHouse);
     vcbActionType.Attach(hActiontype);
@@ -368,6 +368,7 @@ void CNewTrigger::Initialize(HWND& hWnd)
     for (int i = 0; i < EVENT_PARAM_COUNT; ++i)
     {
         vcbEventParameter[i].Attach(hEventParameter[i]);
+        m_eventUsesTriggerList[i] = false;
         vcbEventParameter[i].SetAutoSearchRestriction(&CNewTrigger::EventParameterAutoDrop[i]);
         vcbEventParameter[i].SetPreFilterCallback([this]() {
             if (TeamListChanged) {
@@ -381,6 +382,7 @@ void CNewTrigger::Initialize(HWND& hWnd)
     for (int i = 0; i < ACTION_PARAM_COUNT; ++i)
     {
         vcbActionParameter[i].Attach(hActionParameter[i]);
+        m_actionUsesTriggerList[i] = false;
         vcbActionParameter[i].SetAutoSearchRestriction(&CNewTrigger::ActionParameterAutoDrop[i]);
         vcbActionParameter[i].SetPreFilterCallback([this]() {
             if (TeamListChanged) {
@@ -473,12 +475,7 @@ void CNewTrigger::Update(HWND& hWnd, bool UpdateTrigger)
         }
     }
         
-    int count = SendMessage(hSelectedTrigger, CB_GETCOUNT, NULL, NULL);
-    if (SelectedTriggerIndex < 0)
-        SelectedTriggerIndex = 0;
-    if (SelectedTriggerIndex > count - 1)
-        SelectedTriggerIndex = count - 1;
-    SendMessage(hSelectedTrigger, CB_SETCURSEL, SelectedTriggerIndex, NULL);
+    SelectedTriggerIndex = vcbSelectedTrigger.GetCurSel();
 
     FString text;
     ExtraWindow::ClearComboKeepText(hEventtype);
@@ -687,39 +684,8 @@ LRESULT CALLBACK CNewTrigger::HandleDragDot(HWND hWnd, UINT msg, WPARAM wParam, 
                     ExtraWindow::SetTriggerColor(CurrentTriggerID, cc.rgbResult);                
                     InvalidateRect(hDragPoint, nullptr, TRUE);            
                     
-                    auto Triggertext = ExtraWindow::GetTriggerDisplayName(CurrentTrigger->ID);
-                    auto textStart = CurrentTrigger->ID + " ";
-                    if (!CurrentTrigger->Tag.IsEmpty())
-                    {
-                        int Triggerindex = CNewTag::vcbTrigger.FindStringExactStart(textStart);
-                        CNewTag::vcbTrigger.SetItemColors(Triggerindex, cc.rgbResult);
-                    }
-   
-                    for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
-                    {
-                        auto pThis = &Instance[i];
-                        if (pThis->GetHandle())
-                        {
-                            if (!pThis->CurrentTrigger)
-                                continue;
-    
-                            int index = pThis->vcbSelectedTrigger.FindStringExactStart(textStart);
-                            pThis->vcbSelectedTrigger.SetItemColors(index, cc.rgbResult);
-                                
-                            index = pThis->vcbAttachedTrigger.FindStringExactStart(textStart);
-                            pThis->vcbAttachedTrigger.SetItemColors(index, cc.rgbResult);
-
-                            for (int j = 0; j < ACTION_PARAM_COUNT; j++)
-                            {
-                                if (pThis->ActionParamType[j] == ParamType::Trigger)
-                                {
-                                    auto& actionParam = pThis->vcbActionParameter[j];
-                                    index = actionParam.FindStringExactStart(textStart);
-                                    actionParam.SetItemColors(index, cc.rgbResult);
-                                }
-                            }
-                        }
-                    }
+                    const auto idPrefix = CurrentTrigger->ID + " ";
+                    vcbSelectedTrigger.SetItemColors(vcbSelectedTrigger.FindStringExactStart(idPrefix), cc.rgbResult);
                 }
 			}     
             return 0;
@@ -1878,22 +1844,18 @@ BOOL CALLBACK CNewTrigger::HandleMsg(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
                 FString name(buffer);
                 name.Replace(",", "");
 
-                FString tagName = name + " 1";
-                if (!CurrentTrigger->Tag.IsEmpty())
+                const FString id = CurrentTrigger->ID;
+                const FString tagName = name + " 1";
+                if (CNewTag::GetHandle())
                 {
-                    auto text = ExtraWindow::GetTagDisplayName(CurrentTrigger->Tag);
-                    auto Triggertext = ExtraWindow::GetTriggerDisplayName(CurrentTrigger->ID);
-                    int index = CNewTag::vcbSelectedTag.FindStringExact(text);
-                    int Triggerindex = CNewTag::vcbTrigger.FindStringExact(Triggertext);
-                    CNewTag::vcbSelectedTag.ReplaceString(index, tagName, ExtraWindow::GetTriggerColor(CurrentTrigger->Tag));
-                    CNewTag::vcbTrigger.ReplaceString(Triggerindex, ExtraWindow::FormatTriggerDisplayName(CurrentTrigger->ID, name), ExtraWindow::GetTriggerColor(CurrentTrigger->ID));
-                    if (CNewTag::GetHandle())
+                    const auto& tagId = CurrentTrigger->Tag;
+                    const int tagIndex = CNewTag::vcbSelectedTag.FindStringExactStart(tagId + " ");
+                    if (tagIndex != CB_ERR)
                     {
-                        if (index == CNewTag::SelectedTagIndex)
+                        CNewTag::vcbSelectedTag.ReplaceString(tagIndex,
+                            ExtraWindow::FormatTriggerDisplayName(tagId, tagName), ExtraWindow::GetTriggerColor(tagId));
+                        if (tagIndex == CNewTag::SelectedTagIndex)
                             SendMessage(CNewTag::hName, WM_SETTEXT, 0, tagName);
-
-                        if (Triggerindex == CNewTag::vcbTrigger.GetCurSel())
-                            CNewTag::vcbTrigger.SetCurSel(Triggerindex);
                     }
                 }
 
@@ -1901,54 +1863,13 @@ BOOL CALLBACK CNewTrigger::HandleMsg(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
                 CurrentTrigger->TagName = tagName;
                 CurrentTrigger->Save();
 
-                auto newName = ExtraWindow::FormatTriggerDisplayName(CurrentTrigger->ID, CurrentTrigger->Name);
-                auto IDStart = CurrentTrigger->ID + " ";
-
-                for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
+                UpdateTriggerChoiceName(*CurrentTrigger, this);
+                for (auto& editor : Instance)
                 {
-                    auto pThis = &Instance[i];
-                    if (pThis->GetHandle())
+                    if (&editor != this && editor.GetHandle() && editor.CurrentTriggerID == id)
                     {
-                        if (!pThis->CurrentTrigger)
-                            continue;
-
-						int index = pThis->vcbSelectedTrigger.FindStringExactStart(IDStart);
-                        pThis->vcbSelectedTrigger.ReplaceString(index, newName, ExtraWindow::GetTriggerColor(CurrentTrigger->ID));
-                        if (pThis->CurrentTrigger->ID == CurrentTrigger->ID)
-                        {
-                            pThis->vcbSelectedTrigger.SetEditText(newName);
-                            if (pThis != this)
-                            {
-								pThis->AutoChangeName = true;
-								SetWindowText(pThis->hName,  CurrentTrigger->Name);
-								pThis->AutoChangeName = false;
-                            }
-                        }
-                            
-                        index = pThis->vcbAttachedTrigger.FindStringExactStart(IDStart);
-                        pThis->vcbAttachedTrigger.ReplaceString(index, newName, ExtraWindow::GetTriggerColor(CurrentTrigger->ID));
-                        FString attachedID = pThis->vcbAttachedTrigger.GetEditText();
-                        FString::TrimIndex(attachedID);
-                        if (attachedID == CurrentTrigger->ID)
-                        {
-                            pThis->vcbAttachedTrigger.SetEditText(newName);
-                        }
-
-                        for (int j = 0; j < ACTION_PARAM_COUNT; j++)
-                        {
-                            if (pThis->ActionParamType[j] == ParamType::Trigger)
-                            {
-                                auto& actionParam = pThis->vcbActionParameter[j];
-                                FString actionID = actionParam.GetEditText();
-                                FString::TrimIndex(actionID);
-                                int index = actionParam.FindStringExactStart(IDStart);
-                                actionParam.ReplaceString(index, newName, ExtraWindow::GetTriggerColor(CurrentTrigger->ID));
-                                if (actionID == CurrentTrigger->ID)
-                                {
-                                    actionParam.SetEditText(newName);
-                                }
-                            }
-                        }
+                        TempValueHolder<bool> updatingName(editor.AutoChangeName, true);
+                        SetWindowText(editor.hName, name);
                     }
                 }
             }
@@ -1959,33 +1880,7 @@ BOOL CALLBACK CNewTrigger::HandleMsg(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
 				CurrentTrigger->Disabled = SendMessage(hDisabled, BM_GETCHECK, 0, 0);
 				CurrentTrigger->Save();
                 
-                auto IDStart = CurrentTrigger->ID + " ";
-				for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
-                {
-                    auto pThis = &Instance[i];
-                    if (pThis->GetHandle())
-                    {
-                        int Triggerindex = pThis->vcbSelectedTrigger.FindStringExactStart(IDStart);
-                        int AttachedTriggerindex = pThis->vcbAttachedTrigger.FindStringExactStart(IDStart);
-
-                        pThis->vcbSelectedTrigger.ReplaceSubtext(
-                            Triggerindex,
-                            GetTriggerEnableText(CurrentTrigger.get()));
-                            pThis->vcbAttachedTrigger.ReplaceSubtext(
-                                AttachedTriggerindex,
-                                GetTriggerEnableText(CurrentTrigger.get()));
-                        for (int j = 0; j < ACTION_PARAM_COUNT; j++)
-                        {
-                            if (pThis->ActionParamType[j] == ParamType::Trigger)
-                            {
-                                int paramIndex = pThis->vcbActionParameter[j].FindStringExactStart(IDStart);
-                                pThis->vcbActionParameter[j].ReplaceSubtext(
-                                    paramIndex,
-                                    GetTriggerEnableText(CurrentTrigger.get()));
-                            }
-                        }
-                    }
-                }
+                RefreshTriggerSubtext();
             }
             break;
         case Controls::Easy:
@@ -1994,33 +1889,7 @@ BOOL CALLBACK CNewTrigger::HandleMsg(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
 				CurrentTrigger->EasyEnabled = SendMessage(hEasy, BM_GETCHECK, 0, 0);
 				CurrentTrigger->Save();
                 
-                auto IDStart = CurrentTrigger->ID + " ";
-				for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
-                {
-                    auto pThis = &Instance[i];
-                    if (pThis->GetHandle())
-                    {
-                        int Triggerindex = pThis->vcbSelectedTrigger.FindStringExactStart(IDStart);
-                        int AttachedTriggerindex = pThis->vcbAttachedTrigger.FindStringExactStart(IDStart);
-
-                        pThis->vcbSelectedTrigger.ReplaceSubtext(
-                            Triggerindex,
-                            GetTriggerEnableText(CurrentTrigger.get()));
-                            pThis->vcbAttachedTrigger.ReplaceSubtext(
-                                AttachedTriggerindex,
-                                GetTriggerEnableText(CurrentTrigger.get()));
-                        for (int j = 0; j < ACTION_PARAM_COUNT; j++)
-                        {
-                            if (pThis->ActionParamType[j] == ParamType::Trigger)
-                            {
-                                int paramIndex = pThis->vcbActionParameter[j].FindStringExactStart(IDStart);
-                                pThis->vcbActionParameter[j].ReplaceSubtext(
-                                    paramIndex,
-                                    GetTriggerEnableText(CurrentTrigger.get()));
-                            }
-                        }
-                    }
-                }
+                RefreshTriggerSubtext();
             }
             break;
         case Controls::Medium:
@@ -2029,33 +1898,7 @@ BOOL CALLBACK CNewTrigger::HandleMsg(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
 				CurrentTrigger->MediumEnabled = SendMessage(hMedium, BM_GETCHECK, 0, 0);
 				CurrentTrigger->Save();
 
-                auto IDStart = CurrentTrigger->ID + " ";
-				for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
-                {
-                    auto pThis = &Instance[i];
-                    if (pThis->GetHandle())
-                    {
-                        int Triggerindex = pThis->vcbSelectedTrigger.FindStringExactStart(IDStart);
-                        int AttachedTriggerindex = pThis->vcbAttachedTrigger.FindStringExactStart(IDStart);
-
-                        pThis->vcbSelectedTrigger.ReplaceSubtext(
-                            Triggerindex,
-                            GetTriggerEnableText(CurrentTrigger.get()));
-                            pThis->vcbAttachedTrigger.ReplaceSubtext(
-                                AttachedTriggerindex,
-                                GetTriggerEnableText(CurrentTrigger.get()));
-                        for (int j = 0; j < ACTION_PARAM_COUNT; j++)
-                        {
-                            if (pThis->ActionParamType[j] == ParamType::Trigger)
-                            {
-                                int paramIndex = pThis->vcbActionParameter[j].FindStringExactStart(IDStart);
-                                pThis->vcbActionParameter[j].ReplaceSubtext(
-                                    paramIndex,
-                                    GetTriggerEnableText(CurrentTrigger.get()));
-                            }
-                        }
-                    }
-                }
+                RefreshTriggerSubtext();
             }
             break;
         case Controls::Hard:
@@ -2064,33 +1907,7 @@ BOOL CALLBACK CNewTrigger::HandleMsg(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
 				CurrentTrigger->HardEnabled = SendMessage(hHard, BM_GETCHECK, 0, 0);
 				CurrentTrigger->Save();
 
-                auto IDStart = CurrentTrigger->ID + " ";
-				for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
-                {
-                    auto pThis = &Instance[i];
-                    if (pThis->GetHandle())
-                    {
-                        int Triggerindex = pThis->vcbSelectedTrigger.FindStringExactStart(IDStart);
-                        int AttachedTriggerindex = pThis->vcbAttachedTrigger.FindStringExactStart(IDStart);
-
-                        pThis->vcbSelectedTrigger.ReplaceSubtext(
-                            Triggerindex,
-                            GetTriggerEnableText(CurrentTrigger.get()));
-                            pThis->vcbAttachedTrigger.ReplaceSubtext(
-                                AttachedTriggerindex,
-                                GetTriggerEnableText(CurrentTrigger.get()));
-                        for (int j = 0; j < ACTION_PARAM_COUNT; j++)
-                        {
-                            if (pThis->ActionParamType[j] == ParamType::Trigger)
-                            {
-                                int paramIndex = pThis->vcbActionParameter[j].FindStringExactStart(IDStart);
-                                pThis->vcbActionParameter[j].ReplaceSubtext(
-                                    paramIndex,
-                                    GetTriggerEnableText(CurrentTrigger.get()));
-                            }
-                        }
-                    }
-                }
+                RefreshTriggerSubtext();
             }
             break;
         case Controls::Compact:
@@ -2307,6 +2124,8 @@ void CNewTrigger::OnSelchangeEventListbox(bool changeCursel)
     {
         SendMessage(hEventtype, CB_SETCURSEL, -1, NULL);
         for (int i = 0; i < EVENT_PARAM_COUNT; ++i) {
+            m_eventUsesTriggerList[i] = false;
+            vcbEventParameter[i].EnableSortMenu(nullptr);
             SendMessage(hEventParameter[i], CB_SETCURSEL, -1, NULL);
             SendMessage(hEventParameterDesc[i], WM_SETTEXT, 0, (LPARAM)"");
             EnableWindow(hEventParameter[i], FALSE);
@@ -2350,6 +2169,8 @@ void CNewTrigger::OnSelchangeActionListbox(bool changeCursel, int index)
         SendMessage(hActiontype, CB_SETCURSEL, -1, NULL);
         for (int i = 0; i < ACTION_PARAM_COUNT; ++i) {
 
+            m_actionUsesTriggerList[i] = false;
+            vcbActionParameter[i].EnableSortMenu(nullptr);
             SendMessage(hActionParameter[i], CB_SETCURSEL, -1, NULL);
             SendMessage(hActionParameterDesc[i], WM_SETTEXT, 0, (LPARAM)"");
             EnableWindow(hActionParameter[i], FALSE);
@@ -2544,29 +2365,7 @@ void CNewTrigger::OnSelchangeType(bool edited)
     CurrentTrigger->RepeatType = text;
     CurrentTrigger->Save();
 
-	for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
-	{
-		auto pThis = &Instance[i];
-		if (pThis->GetHandle())
-		{
-			pThis->vcbSelectedTrigger.ReplaceSubtext(
-				SelectedTriggerIndex,
-				GetTriggerEnableText(CurrentTrigger.get()));
-			pThis->vcbAttachedTrigger.ReplaceSubtext(
-				SelectedTriggerIndex + 1,
-				GetTriggerEnableText(CurrentTrigger.get()));
-			for (int j = 0; j < ACTION_PARAM_COUNT; j++)
-			{
-				if (pThis->ActionParamType[j] == ParamType::Trigger)
-				{
-					pThis->vcbActionParameter[j].ReplaceSubtext(
-						SelectedTriggerIndex,
-						GetTriggerEnableText(CurrentTrigger.get()));
-				}
-			}
-		}
-	}
-
+    RefreshTriggerSubtext();
 	RefreshOtherInstances();
 }
 
@@ -2688,7 +2487,7 @@ void CNewTrigger::UpdateParamAffectedParam_Action(int index)
             if (target.ParamMap.find(text) != target.ParamMap.end())
             {
                 auto paramType = FString::GetParam(CINI::FAData->GetString(ExtraWindow::GetTranslatedSectionName("ParamTypes"), target.ParamMap[text]), 1);
-                ExtraWindow::LoadParams(vcbActionParameter[target.AffectedParam], paramType, this);
+                LoadEditorParameter(target.AffectedParam, false, paramType);
                 //SendMessage(hActionParameterDesc[target.AffectedParam], WM_SETTEXT, 0, (LPARAM)paramType[0].GetString());
                 
                 ActionParamType[target.AffectedParam] = ExtraWindow::GetParamType(paramType);
@@ -2723,7 +2522,7 @@ void CNewTrigger::UpdateParamAffectedParam_Event(int index)
             if (target.ParamMap.find(text) != target.ParamMap.end())
             {
                 auto paramType = FString::GetParam(CINI::FAData->GetString(ExtraWindow::GetTranslatedSectionName("ParamTypes"), target.ParamMap[text]), 1);
-                ExtraWindow::LoadParams(vcbEventParameter[target.AffectedParam], paramType, this);
+                LoadEditorParameter(target.AffectedParam, true, paramType);
 					
                 EventParamType[target.AffectedParam] = ExtraWindow::GetParamType(paramType);
                 auto& targetText = CurrentTrigger->Events[SelectedEventIndex].Params[EventParamsUsage[target.AffectedParam].second];
@@ -2750,8 +2549,8 @@ void CNewTrigger::OnSelchangeTrigger(bool edited, int eventListCur, int actionLi
     SelectedTriggerIndex = vcbSelectedTrigger.GetCurSel();
     if (SelectedTriggerIndex < 0 && vcbSelectedTrigger.GetCount() > 0)
     {
-        SelectedTriggerIndex = 0;
-        vcbSelectedTrigger.SetCurSel(0);
+        SelectedTriggerIndex = vcbSelectedTrigger.GetAdjacentItemIndex(-1);
+        vcbSelectedTrigger.SetCurSel(SelectedTriggerIndex);
     }
     if (SelectedTriggerIndex < 0 || SelectedTriggerIndex >= vcbSelectedTrigger.GetCount())
     {
@@ -3053,51 +2852,39 @@ void CNewTrigger::OnClickDelTrigger(HWND& hWnd)
             }
         }
 
-        FString tagId = CurrentTrigger->Tag;
-        map.DeleteKey("Triggers", CurrentTrigger->ID);
-        map.DeleteKey("Events", CurrentTrigger->ID);
-        map.DeleteKey("Actions", CurrentTrigger->ID);
-        CMapDataExt::DeleteTrigger(CurrentTrigger->ID);
+        const FString triggerId = CurrentTrigger->ID;
+        const FString tagId = CurrentTrigger->Tag;
+        const FString idPrefix = triggerId + " ";
+        map.DeleteKey("Triggers", triggerId);
+        map.DeleteKey("Events", triggerId);
+        map.DeleteKey("Actions", triggerId);
+        CMapDataExt::DeleteTrigger(triggerId);
 
-        CurrentTrigger = nullptr;
+        std::vector<std::pair<CNewTrigger*, int>> selections;
+        const auto selectAfterDeletion = [&](CNewTrigger& editor) {
+            auto& selected = editor.vcbSelectedTrigger;
+            const int removed = selected.FindStringExactStart(idPrefix);
+            const bool removingCurrent = editor.CurrentTriggerID == triggerId;
+            int next = removingCurrent ? selected.GetAdjacentItemIndex(removed) : selected.GetCurSel();
+            if (removed >= 0 && next > removed)
+                --next;
+            selections.emplace_back(&editor, next);
+        };
+        selectAfterDeletion(*this);
+        for (auto& editor : Instance)
+            if (&editor != this && editor.GetHandle())
+                selectAfterDeletion(editor);
+        if (&Headless != this && Headless.GetHandle())
+            selectAfterDeletion(Headless);
 
-        int idx = SelectedTriggerIndex;
-        vcbSelectedTrigger.DeleteString(idx);
-        vcbAttachedTrigger.DeleteString(idx);
-
-        auto others = GetOtherInstances();
-        for (auto& [i, o] : others)
-            if (o->GetHandle())
-            {
-                o->vcbSelectedTrigger.DeleteString(idx);
-                o->vcbAttachedTrigger.DeleteString(idx);
-            }
-
-        if (idx >= vcbSelectedTrigger.GetCount())
-            idx--;
-        if (idx < 0)
-            idx = 0;
-        vcbSelectedTrigger.SetCurSel(idx);
-        OnSelchangeTrigger();
-
-        for (auto& [i, o] : others)
-            if (o->GetHandle())
-            {
-                o->CurrentTrigger = nullptr;
-                int idx2 = o->SelectedTriggerIndex;
-                if (idx2 >= o->vcbSelectedTrigger.GetCount())
-                    idx2--;
-                if (idx2 > idx)
-                    idx2--;
-                if (idx2 < 0)
-                    idx2 = 0;
-                o->vcbSelectedTrigger.SetCurSel(idx2);
-
-                o->OnSelchangeTrigger(false,
-                    o->SelectedEventIndex,
-                    o->SelectedActionIndex,
-                    false);
-            }
+        vcbSelectedTrigger.DeleteString(vcbSelectedTrigger.FindStringExactStart(idPrefix));
+        for (const auto& [editor, next] : selections)
+        {
+            editor->CurrentTrigger = nullptr;
+            editor->vcbSelectedTrigger.SetCurSel(next);
+            editor->OnSelchangeTrigger(false, editor->SelectedEventIndex, editor->SelectedActionIndex, false);
+        }
+        CBatchTrigger::ScheduleTriggerListRefresh();
 
         if (CNewTag::GetHandle())
         {
@@ -3484,6 +3271,9 @@ void CNewTrigger::UpdateEventAndParam(int changedEvent, bool changeCursel)
         ExtraWindow::ClearComboKeepText(hEventParameter[i]);
         CNewTrigger::EventParameterAutoDrop[i] = true;
         EventParamType[i] = ParamType::None;
+        m_eventUsesTriggerList[i] = false;
+        if (!EventParamsUsage[i].first)
+            vcbEventParameter[i].EnableSortMenu(nullptr);
 
 		auto setSpecialParams = [&](const FString& paramIdx) {
             
@@ -3498,7 +3288,7 @@ void CNewTrigger::UpdateEventAndParam(int changedEvent, bool changeCursel)
             {
                 EnableWindow(hEventParameter[i], TRUE);
 				auto& paramIdx = pParamTypes[EventParamsUsage[i].second - 1][1];
-				ExtraWindow::LoadParams(vcbEventParameter[i], paramIdx, this);
+                LoadEditorParameter(i, true, paramIdx);
                 setSpecialParams(paramIdx);
   
                 SendMessage(hEventParameterDesc[i], WM_SETTEXT, 0, (LPARAM)pParamTypes[EventParamsUsage[i].second - 1][0].c_str());
@@ -3521,7 +3311,7 @@ void CNewTrigger::UpdateEventAndParam(int changedEvent, bool changeCursel)
                 EnableWindow(hEventParameter[i], TRUE);
 
 				auto& paramIdx = pParamTypes[EventParamsUsage[i].second][1];
-				ExtraWindow::LoadParams(vcbEventParameter[i], paramIdx, this);
+                LoadEditorParameter(i, true, paramIdx);
                 setSpecialParams(paramIdx);
 
                 SendMessage(hEventParameterDesc[i], WM_SETTEXT, 0, (LPARAM)pParamTypes[EventParamsUsage[i].second][0].c_str());
@@ -3653,6 +3443,9 @@ void CNewTrigger::UpdateActionAndParam(int changedAction, bool changeCursel)
     for (int i = 0; i < ACTION_PARAM_COUNT; i++)
     {
         ActionParamType[i] = ParamType::None;
+        m_actionUsesTriggerList[i] = false;
+        if (!ActionParamsUsage[i].first || ActionParamsUsage[i].second == 6)
+            vcbActionParameter[i].EnableSortMenu(nullptr);
         ExtraWindow::ClearComboKeepText(hActionParameter[i]);
         CNewTrigger::ActionParameterAutoDrop[i] = true;
         if (ActionParamsUsage[i].first)
@@ -3663,7 +3456,7 @@ void CNewTrigger::UpdateActionAndParam(int changedAction, bool changeCursel)
             if (ActionParamsUsage[i].second != 6)
             {
 				auto& paramIdx = pParamTypes[ActionParamsUsage[i].second][1];
-				ExtraWindow::LoadParams(vcbActionParameter[i], paramIdx, this);
+                LoadEditorParameter(i, false, paramIdx);
 
                 SendMessage(hActionParameterDesc[i], WM_SETTEXT, 0, (LPARAM)pParamTypes[ActionParamsUsage[i].second][0].c_str());
                 ActionParamType[i] = ExtraWindow::GetParamType(paramIdx);
@@ -3675,7 +3468,7 @@ void CNewTrigger::UpdateActionAndParam(int changedAction, bool changeCursel)
                 if (thisAction.Param7isWP)
                 {
                     SendMessage(hActionParameterDesc[i], WM_SETTEXT, 0, (LPARAM)Translations::TranslateOrDefault("TriggerP7Waypoint", "Waypoint"));
-                    ExtraWindow::LoadParam_Waypoints(vcbActionParameter[i]);
+                    LoadEditorParameter(i, false, "1");
                     if (!ExtConfigs::SearchCombobox_Waypoint)
                         CNewTrigger::ActionParameterAutoDrop[i] = false;
 
@@ -4559,62 +4352,124 @@ void CNewTrigger::OnClickParamJump(bool isEvent, int index)
     }
 }
 
+void CNewTrigger::LoadEditorParameter(int index, bool isEvent, const FString& type)
+{
+    auto& combo = isEvent ? vcbEventParameter[index] : vcbActionParameter[index];
+    const int param = atoi(type);
+    auto& usesTriggerList = isEvent ? m_eventUsesTriggerList[index] : m_actionUsesTriggerList[index];
+    usesTriggerList = param == 9;
+
+    ExtraWindow::LoadParams(combo, type, this);
+
+    const char* kind = param == 9 ? "Trigger" : param == 11 ? "Tag" : param == 15 ? "Team" : nullptr;
+    if (!kind && combo.GetCount() == 0)
+    {
+        combo.EnableSortMenu(nullptr);
+        return;
+    }
+
+    const char* group = isEvent ? "Event" : "Action";
+    FString key, legacyKey;
+    key.Format("ComboSort.TriggerEditor.%sParam.Type%d", group, param);
+    if (kind)
+        legacyKey.Format("SortByLabelName.%s", kind);
+
+    combo.EnableSortMenu(key, kind ? legacyKey.c_str() : nullptr);
+}
+
+void CNewTrigger::ForEachTriggerParameter(const std::function<void(VirtualComboBoxEx&)>& apply)
+{
+    for (int i = 0; i < EVENT_PARAM_COUNT; ++i)
+        if (m_eventUsesTriggerList[i])
+            apply(vcbEventParameter[i]);
+    for (int i = 0; i < ACTION_PARAM_COUNT; ++i)
+        if (m_actionUsesTriggerList[i])
+            apply(vcbActionParameter[i]);
+}
+
+void CNewTrigger::UpdateTriggerChoiceName(const Trigger& trigger, CNewTrigger* source)
+{
+    const FString idPrefix = trigger.ID + " ";
+    const FString text = ExtraWindow::FormatTriggerDisplayName(trigger.ID, trigger.Name);
+    const auto color = ExtraWindow::GetTriggerColor(trigger.ID);
+    if (!source)
+    {
+        auto& editor = GetFirstValidInstance();
+        if (editor.GetHandle())
+            source = &editor;
+        else if (Headless.GetHandle())
+            source = &Headless;
+    }
+    if (source)
+    {
+        auto& choices = source->vcbSelectedTrigger;
+        choices.ReplaceString(choices.FindStringExactStart(idPrefix), text, color);
+    }
+    else if (CNewTag::GetHandle())
+    {
+        auto& choices = CNewTag::vcbTrigger;
+        choices.ReplaceString(choices.FindStringExactStart(idPrefix), text, color);
+    }
+    CBatchTrigger::ScheduleTriggerListRefresh();
+}
+
+void CNewTrigger::RefreshTriggerSubtext()
+{
+    const auto idPrefix = CurrentTrigger->ID + " ";
+    vcbSelectedTrigger.ReplaceSubtext(vcbSelectedTrigger.FindStringExactStart(idPrefix),
+        GetTriggerEnableText(CurrentTrigger.get()));
+}
+
 void CNewTrigger::SortTriggers(FString id, bool onlySelf)
 {
-    if (!AvoidInfiLoop || AvoidInfiLoop && !SortTriggersExecuted)
-    {
-        SortTriggersExecuted = true;
-        TempValueHolder<bool> tmpLoop(AvoidInfiLoop, true);
+    if (AvoidInfiLoop && SortTriggersExecuted)
+        return;
 
-        std::vector<std::pair<FString, Trigger*>> labels;
-        labels.reserve(CMapDataExt::Triggers.size());
-        for (auto& triggerPair : CMapDataExt::Triggers) {
-            auto& trigger = triggerPair.second;
-            labels.push_back({ExtraWindow::GetTriggerDisplayName(trigger->ID), trigger.get()});
-        }
+    SortTriggersExecuted = true;
+    TempValueHolder<bool> tmpLoop(AvoidInfiLoop, true);
 
-        bool tmp = ExtConfigs::SortByLabelName;
-        ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Trigger;
-        ExtraWindow::SortTriggerLabels(labels);
-        ExtConfigs::SortByLabelName = tmp;
+    std::vector<Trigger*> triggers;
+    triggers.reserve(CMapDataExt::Triggers.size());
+    for (const auto& [key, trigger] : CMapDataExt::Triggers)
+        triggers.push_back(trigger.get());
+    std::sort(triggers.begin(), triggers.end(), [](const Trigger* a, const Trigger* b) {
+        return a->ID < b->ID;
+    });
 
-        auto sort = [&labels](CNewTrigger* pThis, FString id) {
+    vcbSelectedTrigger.Clear();
+    vcbSelectedTrigger.AddBatch(triggers.size(), [&] {
+        for (auto* trigger : triggers)
+            vcbSelectedTrigger.AddSubtextString(ExtraWindow::GetTriggerDisplayName(trigger->ID),
+                GetTriggerEnableText(trigger), ExtraWindow::GetTriggerColor(trigger->ID));
+    });
 
-            pThis->vcbSelectedTrigger.Clear();
-            pThis->vcbSelectedTrigger.AddBatch(labels.size(), [&] {
-                for (const auto& [name, trigger] : labels)
-                    pThis->vcbSelectedTrigger.AddSubtextString(name, GetTriggerEnableText(trigger), ExtraWindow::GetTriggerColor(trigger->ID));
-            });
-            pThis->vcbAttachedTrigger.CopyFrom(pThis->vcbSelectedTrigger, &noneLabel);
-            for (int j = 0; j < ACTION_PARAM_COUNT; j++)
-            {
-                if (pThis->ActionParamType[j] == ParamType::Trigger)
-                {
-                    pThis->vcbActionParameter[j].CopyFrom(pThis->vcbSelectedTrigger);
-                }
-            }
+    vcbSelectedTrigger.ShareItemsWithNone();
 
-            if (id != "") {
-                int index = pThis->vcbSelectedTrigger.FindStringExact(ExtraWindow::GetTriggerDisplayName(id));
-                pThis->vcbSelectedTrigger.SetCurSel(index);
-            }
-            else {
-                pThis->vcbSelectedTrigger.SetCurSel(pThis->SelectedTriggerIndex);
-            }
-        };
+    const auto updateCombos = [&](CNewTrigger& editor, const FString& selectedId) {
+        editor.vcbSelectedTrigger.CopyFrom(vcbSelectedTrigger);
+        editor.vcbAttachedTrigger.CopyFrom(vcbSelectedTrigger, true);
+        editor.ForEachTriggerParameter([&](VirtualComboBoxEx& combo) {
+            combo.CopyFrom(vcbSelectedTrigger);
+        });
 
-        sort(this, id);
+        auto& selected = editor.vcbSelectedTrigger;
+        int index = selectedId.IsEmpty() ? -1 : selected.FindStringExactStart(selectedId + " ");
+        if (index < 0)
+            index = selected.GetAdjacentItemIndex(-1);
+        editor.SelectedTriggerIndex = index;
+        selected.SetCurSel(index);
+    };
 
-        if (!onlySelf)
-        {
-            auto others = GetOtherInstances();
-            for (auto& [i, o] : others)
-            {
-                if (o->GetHandle())
-                    sort(o, o->CurrentTriggerID);
-            }
-        }
-    }
+    updateCombos(*this, id.IsEmpty() ? CurrentTriggerID : id);
+    for (auto& editor : Instance)
+        if (&editor != this && editor.GetHandle())
+            updateCombos(editor, editor.CurrentTriggerID);
+    if (&Headless != this && Headless.GetHandle())
+        updateCombos(Headless, Headless.CurrentTriggerID);
+    if (CNewTag::GetHandle())
+        CNewTag::vcbTrigger.CopyFrom(vcbSelectedTrigger);
+    if (!onlySelf)
+        CBatchTrigger::ScheduleTriggerListRefresh();
 }
 
 std::map<int, CNewTrigger*> CNewTrigger::GetOtherInstances()

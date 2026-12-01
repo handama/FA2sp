@@ -50,14 +50,6 @@ bool ExtConfigs::TutorialTexts_Hide;
 bool ExtConfigs::TutorialTexts_Fix;
 bool ExtConfigs::TutorialTexts_Viewer;
 bool ExtConfigs::SkipTipsOfTheDay;
-bool ExtConfigs::SortByTriggerName;
-bool ExtConfigs::SortByLabelName;
-bool ExtConfigs::SortByLabelName_AITrigger;
-bool ExtConfigs::SortByLabelName_Trigger;
-bool ExtConfigs::SortByLabelName_Tag;
-bool ExtConfigs::SortByLabelName_Team;
-bool ExtConfigs::SortByLabelName_Taskforce;
-bool ExtConfigs::SortByLabelName_Script;
 bool ExtConfigs::NewTriggerPlusID;
 bool ExtConfigs::DisplayTriggerEnableInfo;
 bool ExtConfigs::AttachedTriggerIsSelfCheck;
@@ -298,14 +290,6 @@ void FA2sp::ExtConfigsInitialize()
 
 	ExtConfigs::SkipTipsOfTheDay = CINI::FAData->GetBool("ExtConfigs", "SkipTipsOfTheDay", false);
 
-	ExtConfigs::SortByTriggerName = CINI::FAData->GetBool("ExtConfigs", "SortByTriggerName");
-	ExtConfigs::SortByLabelName = CINI::FAData->GetBool("ExtConfigs", "SortByLabelName");
-	ExtConfigs::SortByLabelName_AITrigger = CINI::FAData->GetBool("ExtConfigs", "SortByLabelName.AITrigger");
-	ExtConfigs::SortByLabelName_Trigger = CINI::FAData->GetBool("ExtConfigs", "SortByLabelName.Trigger");
-	ExtConfigs::SortByLabelName_Tag = CINI::FAData->GetBool("ExtConfigs", "SortByLabelName.Tag");
-	ExtConfigs::SortByLabelName_Team = CINI::FAData->GetBool("ExtConfigs", "SortByLabelName.Team");
-	ExtConfigs::SortByLabelName_Taskforce = CINI::FAData->GetBool("ExtConfigs", "SortByLabelName.Taskforce");
-	ExtConfigs::SortByLabelName_Script = CINI::FAData->GetBool("ExtConfigs", "SortByLabelName.Script");
 
 	ExtConfigs::NewTriggerPlusID = CINI::FAData->GetBool("ExtConfigs", "NewTriggerPlusID");
 	ExtConfigs::DisplayTriggerEnableInfo = CINI::FAData->GetBool("ExtConfigs", "DisplayTriggerEnableInfo", true);
@@ -782,48 +766,6 @@ void ExtConfigs::UpdateOptionTranslations()
 		.DisplayName = Translations::TranslateOrDefault("Options.AttachedTriggerIsSelfCheck", "Check whether attached trigger is itself"),
 		.IniKey = "AttachedTriggerIsSelfCheck",
 		.Value = &ExtConfigs::AttachedTriggerIsSelfCheck,
-		.Type = ExtConfigs::SpecialOptionType::None});
-
-	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.SortByLabelName", "Sort selected labels in editors by name"),
-		.IniKey = "SortByLabelName",
-		.Value = &ExtConfigs::SortByLabelName,
-		.Type = ExtConfigs::SpecialOptionType::None});
-
-	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.SortByLabelName.AITrigger", "Sort AI triggers by label name, override global setting"),
-		.IniKey = "SortByLabelName.AITrigger",
-		.Value = &ExtConfigs::SortByLabelName_AITrigger,
-		.Type = ExtConfigs::SpecialOptionType::None});
-
-	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.SortByLabelName.Tag", "Sort Tags by label name, override global setting"),
-		.IniKey = "SortByLabelName.Tag",
-		.Value = &ExtConfigs::SortByLabelName_Tag,
-		.Type = ExtConfigs::SpecialOptionType::None});
-
-	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.SortByLabelName.Trigger", "Sort triggers by label name, override global setting"),
-		.IniKey = "SortByLabelName.Trigger",
-		.Value = &ExtConfigs::SortByLabelName_Trigger,
-		.Type = ExtConfigs::SpecialOptionType::None});
-
-	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.SortByLabelName.Team", "Sort teams by label name, override global setting"),
-		.IniKey = "SortByLabelName.Team",
-		.Value = &ExtConfigs::SortByLabelName_Team,
-		.Type = ExtConfigs::SpecialOptionType::None});
-
-	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.SortByLabelName.Taskforce", "Sort taskforces by label name, override global setting"),
-		.IniKey = "SortByLabelName.Taskforce",
-		.Value = &ExtConfigs::SortByLabelName_Taskforce,
-		.Type = ExtConfigs::SpecialOptionType::None});
-
-	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.SortByLabelName.Script", "Sort scripts by label name, override global setting"),
-		.IniKey = "SortByLabelName.Script",
-		.Value = &ExtConfigs::SortByLabelName_Script,
 		.Type = ExtConfigs::SpecialOptionType::None});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{

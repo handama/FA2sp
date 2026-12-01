@@ -271,12 +271,16 @@ void CNewTeamTypes::Initialize(HWND& hWnd)
     hl.SetBorderThickness(3);
     hl.SetBorderRadius(0);
 
-    vcbSelectedTeam.Attach(hSelectedTeam, &ExtConfigs::SortByLabelName_Team, false);
+    vcbSelectedTeam.Attach(hSelectedTeam, false);
+    vcbSelectedTeam.EnableSortMenu("ComboSort.TeamEditor.SelectedTeam", "SortByLabelName.Team");
     vcbTaskForce.Attach(hTaskforce);
+    vcbTaskForce.EnableSortMenu("ComboSort.TeamEditor.Taskforce", "SortByLabelName.Taskforce");
     vcbTaskForce.SetPreFilterCallback([]() { RebuildTaskforceList(); });
     vcbScript.Attach(hScript);
+    vcbScript.EnableSortMenu("ComboSort.TeamEditor.Script", "SortByLabelName.Script");
     vcbScript.SetPreFilterCallback([]() { RebuildScriptList(); });
     vcbTag.Attach(hTag);
+    vcbTag.EnableSortMenu("ComboSort.TeamEditor.Tag", "SortByLabelName.Tag");
     vcbTag.SetPreFilterCallback([]() { RebuildTagList(); });
     vcbHouse.Attach(hHouse);
     vcbWaypoint.Attach(hWaypoint);
@@ -339,10 +343,7 @@ void CNewTeamTypes::Update(HWND& hWnd)
             labels.emplace_back(std::make_pair(pair.first, ExtraWindow::GetTagDisplayName(pair.first)));
         }
     }
-    bool tmp2 = ExtConfigs::SortByLabelName;
-    ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Tag;
-    ExtraWindow::SortLabels(labels, false);
-    ExtConfigs::SortByLabelName = tmp2;
+    std::sort(labels.begin(), labels.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     vcbTag.AddBatch(labels.size() + 1, [&] {
         vcbTag.AddString("None");
         for (const auto& [id, name] : labels)
@@ -1356,10 +1357,7 @@ void CNewTeamTypes::RebuildTagList()
             labels.emplace_back(std::make_pair(pair.first, ExtraWindow::GetTagDisplayName(pair.first)));
         }
     }
-    bool tmp2 = ExtConfigs::SortByLabelName;
-    ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Tag;
-    ExtraWindow::SortLabels(labels, false);
-    ExtConfigs::SortByLabelName = tmp2;
+    std::sort(labels.begin(), labels.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     vcbTag.AddBatch(labels.size() + 1, [&] {
         vcbTag.AddString("None");
         for (const auto& [id, name] : labels)

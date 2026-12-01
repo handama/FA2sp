@@ -59,14 +59,6 @@ public:
     static bool TutorialTexts_Fix;
     static bool TutorialTexts_Viewer;
     static bool SkipTipsOfTheDay;
-    static bool SortByTriggerName;
-    static bool SortByLabelName;
-    static bool SortByLabelName_AITrigger;
-    static bool SortByLabelName_Trigger;
-    static bool SortByLabelName_Tag;
-    static bool SortByLabelName_Team;
-    static bool SortByLabelName_Taskforce;
-    static bool SortByLabelName_Script;
     static bool NewTriggerPlusID;
     static bool DisplayTriggerEnableInfo;
     static bool AttachedTriggerIsSelfCheck;

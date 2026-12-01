@@ -78,6 +78,7 @@ public:
         return CBatchTrigger::m_hwnd;
     }
     static void RefreshTrigger(int index);
+    static void ScheduleTriggerListRefresh();
     static void OnDroppedIntoCell(int row, int col, const FString& value);
     static bool OnEnterKeyDown(HWND& hWnd);
 
@@ -95,7 +96,7 @@ protected:
     static void OnSearchEditChanged();
     static void OnClickUseID();
     static void OnClickDisplayID();
-    static void UpdateListBox();
+    static void UpdateListBox(bool preserveSelection = false, std::optional<LabelSortOrder> order = std::nullopt);
     static void OnClickMove(bool isUp);
     static void OnClickClearHighlight();
     static void OnClickHelp();

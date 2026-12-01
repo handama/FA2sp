@@ -186,7 +186,8 @@ void CNewScript::Initialize(HWND& hWnd)
         OrigDragDotProc = (WNDPROC)SetWindowLongPtr(hDragPoint, GWLP_WNDPROC, (LONG_PTR)DragDotProc);
     }
 
-    vcbSelectedScript.Attach(hSelectedScript, &ExtConfigs::SortByLabelName_Script, false);
+    vcbSelectedScript.Attach(hSelectedScript, false);
+    vcbSelectedScript.EnableSortMenu("ComboSort.ScriptEditor.SelectedScript", "SortByLabelName.Script");
     vcbActionType.Attach(hActionType);
     vcbActionType.SetAutoSearchRestriction(&ExtConfigs::SearchCombobox_AllowNonParams);
     vcbActionParam.Attach(hActionParam);
@@ -813,6 +814,8 @@ void CNewScript::OnSelchangeActionListbox()
 {
     if (SelectedScriptIndex < 0 || SendMessage(hActionsListBox, LB_GETCARETINDEX, NULL, NULL) < 0 || SendMessage(hActionsListBox, LB_GETCOUNT, NULL, NULL) <= 0)
     {
+        vcbActionParam.EnableSortMenu(nullptr);
+        vcbActionExtraParam.EnableSortMenu(nullptr);
         SendMessage(hActionType, CB_SETCURSEL, -1, NULL);
         SendMessage(hActionParam, CB_SETCURSEL, -1, NULL);
         SendMessage(hActionExtraParam, CB_SETCURSEL, -1, NULL);
@@ -1043,6 +1046,8 @@ void CNewScript::OnSelchangeScript(bool edited, int specificIdx)
 {
     auto clear = []()
     {
+        vcbActionParam.EnableSortMenu(nullptr);
+        vcbActionExtraParam.EnableSortMenu(nullptr);
         SendMessage(hActionType, CB_SETCURSEL, -1, NULL);
         SendMessage(hActionParam, CB_SETCURSEL, -1, NULL);
         SendMessage(hActionExtraParam, CB_SETCURSEL, -1, NULL);
@@ -1613,6 +1618,19 @@ void CNewScript::UpdateActionAndParam(int actionChanged, int listBoxCurChanged, 
     auto atoms = FString::SplitString(value, 1);
     CNewScript::ActionParamType[0] = ParamType::None;
     CNewScript::ActionParamType[1] = ParamType::None;
+    bool paramLoaded[2]{};
+    auto loadParameter = [&paramLoaded](int index, const FString& type)
+    {
+        auto& combo = index == 0 ? vcbActionParam : vcbActionExtraParam;
+        ExtraWindow::LoadParams(combo, type);
+        ActionParamType[index] = ExtraWindow::GetParamType(type);
+        ParamAutodrop[index] = ExtConfigs::SearchCombobox_Waypoint || ActionParamType[index] != ParamType::Waypoint;
+        paramLoaded[index] = true;
+
+        FString sortKey;
+        sortKey.Format("ComboSort.ScriptEditor.Param.Type%d", atoi(type));
+        combo.EnableSortMenu(combo.GetCount() > 0 ? sortKey.c_str() : nullptr);
+    };
     if (auto pSection = fadata.GetSection(ExtraWindow::GetTranslatedSectionName("ScriptsRA2")))
     {
         FString action;
@@ -1655,26 +1673,20 @@ void CNewScript::UpdateActionAndParam(int actionChanged, int listBoxCurChanged, 
                 if (param.size() >= 2)
                 {
                     SendMessage(hActionParamDes, WM_SETTEXT, 0, (LPARAM)param[0]);
-                    ExtraWindow::LoadParams(vcbActionParam, param[1]); 
-                    CNewScript::ActionParamType[0] = ExtraWindow::GetParamType(param[1]);
-                    if (!ExtConfigs::SearchCombobox_Waypoint && CNewScript::ActionParamType[0] == ParamType::Waypoint) // waypoints
-                    {
-                        CNewScript::ParamAutodrop[0] = false;
-                    }
+                    loadParameter(0, param[1]);
+                }
+                const bool hasExtraParam = ActionHasExtraParam[name] && param.size() >= 4;
+                if (hasExtraParam)
+                {
+                    EnableWindow(hActionExtraParam, TRUE);
+                    SendMessage(hActionExtraParamDes, WM_SETTEXT, 0, (LPARAM)param[2]);
+                    loadParameter(1, param[3]);
                 }
                 if (ActionIsStringParam[atoms[0]])
                 {
-                    if (ActionHasExtraParam[name] && param.size() >= 4)
+                    if (hasExtraParam)
                     {
                         auto atoms = FString::SplitString(value, 2);
-                        EnableWindow(hActionExtraParam, TRUE);
-                        SendMessage(hActionExtraParamDes, WM_SETTEXT, 0, (LPARAM)param[2]);
-                        ExtraWindow::LoadParams(vcbActionExtraParam, param[3]);
-                        CNewScript::ActionParamType[1] = ExtraWindow::GetParamType(param[3]);
-                        if (!ExtConfigs::SearchCombobox_Waypoint && CNewScript::ActionParamType[1] == ParamType::Waypoint) // waypoints
-                        {
-                            CNewScript::ParamAutodrop[1] = false;
-                        }
                         buffer.Format("%s - ", atoms[1]);
                         int idx = vcbActionParam.FindStringExactStart(buffer);
                         if (idx == CB_ERR)
@@ -1714,16 +1726,8 @@ void CNewScript::UpdateActionAndParam(int actionChanged, int listBoxCurChanged, 
                 }
                 else
                 {
-                    if (ActionHasExtraParam[name] && param.size() >= 4)
+                    if (hasExtraParam)
                     {
-                        EnableWindow(hActionExtraParam, TRUE);
-                        SendMessage(hActionExtraParamDes, WM_SETTEXT, 0, (LPARAM)param[2]);
-                        ExtraWindow::LoadParams(vcbActionExtraParam, param[3]);
-                        CNewScript::ActionParamType[1] = ExtraWindow::GetParamType(param[3]);
-                        if (!ExtConfigs::SearchCombobox_Waypoint && CNewScript::ActionParamType[1] == ParamType::Waypoint) // waypoints
-                        {
-                            CNewScript::ParamAutodrop[1] = false;
-                        }
                         int actionParam = atoi(atoms[1]);
                         int low = LOWORD(actionParam);
                         int high = HIWORD(actionParam);
@@ -1792,6 +1796,10 @@ void CNewScript::UpdateActionAndParam(int actionChanged, int listBoxCurChanged, 
         }
     }
 
+    if (!paramLoaded[0])
+        vcbActionParam.EnableSortMenu(nullptr);
+    if (!paramLoaded[1])
+        vcbActionExtraParam.EnableSortMenu(nullptr);
     UpdateJumpButtons();
 }
 

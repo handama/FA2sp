@@ -178,7 +178,7 @@ BOOL CNewPropertyBuilding::OnInitDialog(HWND hDlg)
     if (hDirection)
     {
         auto vcb = std::make_unique<VirtualComboBoxEx>();
-        vcb->Attach(hDirection, nullptr, true);
+        vcb->Attach(hDirection, true);
         vcb->SetAutoSearchRestriction(&allowFilter);
         const char* directionKeys[] = {
             "Direction.NorthEast", "Direction.East", "Direction.SouthEast", "Direction.South",
@@ -211,7 +211,7 @@ BOOL CNewPropertyBuilding::OnInitDialog(HWND hDlg)
     if (hRebuild)
     {
         auto vcb = std::make_unique<VirtualComboBoxEx>();
-        vcb->Attach(hRebuild, nullptr, true);
+        vcb->Attach(hRebuild, true);
         vcb->SetAutoSearchRestriction(&allowFilter);
         vcb->AddString("0");
         vcb->AddString("1");
@@ -231,7 +231,7 @@ BOOL CNewPropertyBuilding::OnInitDialog(HWND hDlg)
     if (hPowered)
     {
         auto vcb = std::make_unique<VirtualComboBoxEx>();
-        vcb->Attach(hPowered, nullptr, true);
+        vcb->Attach(hPowered, true);
         vcb->SetAutoSearchRestriction(&allowFilter);
         vcb->AddString("0");
         vcb->AddString("1");
@@ -251,7 +251,7 @@ BOOL CNewPropertyBuilding::OnInitDialog(HWND hDlg)
     if (hUpgradeCount)
     {
         auto vcb = std::make_unique<VirtualComboBoxEx>();
-        vcb->Attach(hUpgradeCount, nullptr, true);
+        vcb->Attach(hUpgradeCount, true);
         vcb->SetAutoSearchRestriction(&allowFilter);
         vcb->AddString("0");
         vcb->AddString("1");
@@ -273,7 +273,7 @@ BOOL CNewPropertyBuilding::OnInitDialog(HWND hDlg)
     if (hSpotlight)
     {
         auto vcb = std::make_unique<VirtualComboBoxEx>();
-        vcb->Attach(hSpotlight, nullptr, true);
+        vcb->Attach(hSpotlight, true);
         vcb->SetAutoSearchRestriction(&allowFilter);
         vcb->AddString(Translations::TranslateOrDefault("StructSpotlight.0", "0 - No spotlight"));
         vcb->AddString(Translations::TranslateOrDefault("StructSpotlight.1", "1 - Rules.ini setting"));
@@ -294,7 +294,7 @@ BOOL CNewPropertyBuilding::OnInitDialog(HWND hDlg)
     if (hAIRepairs)
     {
         auto vcb = std::make_unique<VirtualComboBoxEx>();
-        vcb->Attach(hAIRepairs, nullptr, true);
+        vcb->Attach(hAIRepairs, true);
         vcb->SetAutoSearchRestriction(&allowFilter);
         vcb->AddString("0");
         vcb->AddString("1");
@@ -314,7 +314,7 @@ BOOL CNewPropertyBuilding::OnInitDialog(HWND hDlg)
     if (hNominal)
     {
         auto vcb = std::make_unique<VirtualComboBoxEx>();
-        vcb->Attach(hNominal, nullptr, true);
+        vcb->Attach(hNominal, true);
         vcb->SetAutoSearchRestriction(&allowFilter);
         vcb->AddString("0");
         vcb->AddString("1");
@@ -335,7 +335,7 @@ BOOL CNewPropertyBuilding::OnInitDialog(HWND hDlg)
     {
         TempValueHolder tmp(CMapDataExt::IsInitingPropertyDialog, true);
         auto vcb = std::make_unique<VirtualComboBoxEx>();
-        vcb->Attach(hHouse, nullptr, false);
+        vcb->Attach(hHouse, false);
         ExtraWindow::LoadParams_Houses(*vcb, CMapData::Instance->IsMultiOnly(), false, ExtConfigs::PlayerAtXForTechnos);
         m_comboBoxes[hHouse] = std::move(vcb);
         if (!CString_House.IsEmpty())
@@ -353,7 +353,8 @@ BOOL CNewPropertyBuilding::OnInitDialog(HWND hDlg)
     if (hTag)
     {
         auto vcb = std::make_unique<VirtualComboBoxEx>();
-        vcb->Attach(hTag, &ExtConfigs::SortByLabelName_Tag, true);
+        vcb->Attach(hTag);
+        vcb->EnableSortMenu("ComboSort.BuildingProperties.Tag", "SortByLabelName.Tag");
         ExtraWindow::LoadParams_Tags(*vcb, true);
         m_comboBoxes[hTag] = std::move(vcb);
 
@@ -383,7 +384,7 @@ BOOL CNewPropertyBuilding::OnInitDialog(HWND hDlg)
     if (hSellable)
     {
         auto vcb = std::make_unique<VirtualComboBoxEx>();
-        vcb->Attach(hSellable, nullptr, true);
+        vcb->Attach(hSellable, true);
         vcb->SetAutoSearchRestriction(&allowFilter);
         vcb->AddString("0");
         vcb->AddString("1");
@@ -406,7 +407,7 @@ BOOL CNewPropertyBuilding::OnInitDialog(HWND hDlg)
         if (hUpgrades[idx])
         {
             auto vcb = std::make_unique<VirtualComboBoxEx>();
-            vcb->Attach(hUpgrades[idx], nullptr, true);
+            vcb->Attach(hUpgrades[idx], true);
             vcb->SetAutoSearchRestriction(&allowFilter);
             m_comboBoxes[hUpgrades[idx]] = std::move(vcb);
         }

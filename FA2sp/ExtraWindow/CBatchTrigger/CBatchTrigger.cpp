@@ -18,6 +18,7 @@
 #include "../../Ext/CFinalSunApp/Body.h"
 #include "../../Miscs/DialogStyle.h"
 #include "../../Helpers/Helper.h"
+#include <windowsx.h>
 
 HWND CBatchTrigger::m_hwnd;
 CFinalSunDlg* CBatchTrigger::m_parent;
@@ -58,6 +59,10 @@ bool CBatchTrigger::NeedClear = false;
 bool CBatchTrigger::IsUpdating = false;
 bool CBatchTrigger::bUseID = false;
 bool CBatchTrigger::bDisplayID = false;
+
+static constexpr char TriggerListSortKey[] = "ListSort.BatchTrigger.TriggerList";
+static constexpr char LegacyTriggerListSortKey[] = "SortByLabelName.Trigger";
+static constexpr UINT_PTR TriggerListRefreshTimer = 1;
 static std::vector<ObjInfo> objects;
 std::vector<ObjInfo> CBatchTrigger::objects;
 FHashMap<ObjInfo*> CBatchTrigger::idIndex;
@@ -434,6 +439,14 @@ BOOL CALLBACK CBatchTrigger::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
         }
         break;
     }
+    case WM_TIMER:
+        if (wParam == TriggerListRefreshTimer)
+        {
+            KillTimer(hWnd, TriggerListRefreshTimer);
+            UpdateListBox(true);
+            return TRUE;
+        }
+        break;
     case WM_CLOSE:
     {
         CBatchTrigger::Close(hWnd);
@@ -458,6 +471,21 @@ LRESULT CALLBACK CBatchTrigger::ListBoxSubclassProc(HWND hWnd, UINT message, WPA
 {
     switch (message)
     {
+    case WM_RBUTTONUP:
+    {
+        POINT point{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+        ClientToScreen(hWnd, &point);
+        const auto current = ExtraWindow::ReadLabelSort(TriggerListSortKey, LegacyTriggerListSortKey).value_or(LabelSortOrder{});
+        if (auto choice = ExtraWindow::ShowLabelSortMenu(hWnd, point, current))
+        {
+            if (hWnd == hListbox && IsWindow(hWnd))
+            {
+                ExtraWindow::WriteLabelSort(TriggerListSortKey, *choice);
+                UpdateListBox(true, choice);
+            }
+        }
+        return 0;
+    }
     case WM_MOUSEWHEEL:
     {
         POINT pt;
@@ -798,40 +826,48 @@ void CBatchTrigger::Update(bool afterInit, bool updateTrigger)
     return;
 }
 
-void CBatchTrigger::UpdateListBox()
+void CBatchTrigger::ScheduleTriggerListRefresh()
 {
-    while (SendMessage(hListbox, LB_DELETESTRING, 0, NULL) != CB_ERR);
-    std::vector<std::pair<FString, FString>> items;
+    if (m_hwnd)
+        SetTimer(m_hwnd, TriggerListRefreshTimer, 75, nullptr);
+}
 
-    for (auto& [_, trigger] : CMapDataExt::Triggers) {
-        FString label = bDisplayID
-            ? ExtraWindow::GetTriggerDisplayName(trigger->ID)
-            : trigger->Name;
-
-        items.emplace_back(label, trigger->ID);
-    }
-
-    bool tmp = ExtConfigs::SortByLabelName;
-    ExtConfigs::SortByLabelName = ExtConfigs::SortByLabelName_Trigger;
-
-    if (bDisplayID)
+void CBatchTrigger::UpdateListBox(bool preserveSelection, std::optional<LabelSortOrder> order)
+{
+    FSet selectedIds;
+    if (preserveSelection)
     {
-        ExtraWindow::SortLabels(items);
+        for (int index : GetListBoxSelected())
+        {
+            const LRESULT data = SendMessage(hListbox, LB_GETITEMDATA, index, 0);
+            if (data != LB_ERR && data != 0)
+                selectedIds.insert(*reinterpret_cast<const FString*>(data));
+        }
     }
+
+    if (!order)
+        order = ExtraWindow::ReadLabelSort(TriggerListSortKey, LegacyTriggerListSortKey).value_or(LabelSortOrder{});
+
+    std::vector<std::pair<FString, FString>> items;
+    items.reserve(CMapDataExt::Triggers.size());
+    for (const auto& [key, trigger] : CMapDataExt::Triggers)
+        items.emplace_back(trigger->Name, trigger->ID);
+
+    if (order->byName)
+        ExtraWindow::SortRawStrings(items, true, order->descending);
     else
     {
-        ExtraWindow::SortRawStrings(items);
+        std::sort(items.begin(), items.end(), [&](const auto& a, const auto& b) {
+            return order->descending ? b.second < a.second : a.second < b.second;
+        });
     }
-
-    ExtConfigs::SortByLabelName = tmp;
 
     char buffer[512]{};
     SendMessage(hSearch, WM_GETTEXT, (WPARAM)512, (LPARAM)buffer);
 
-    ListboxTriggerID.clear();
-
     SendMessage(hListbox, WM_SETREDRAW, FALSE, 0);
     SendMessage(hListbox, LB_RESETCONTENT, 0, 0);
+    ListboxTriggerID.clear();
     SendMessage(hListbox, LB_INITSTORAGE, items.size(), 256);
 
     int MaxWidth = 0;
@@ -841,19 +877,20 @@ void CBatchTrigger::UpdateListBox()
 
     int idx = 0;
     LabelMatcher matcher(buffer);
-    for (auto& [label, id] : items)
+    for (const auto& [name, id] : items)
     {
-        auto& data = ListboxTriggerID.emplace_back(id);
-        if (!strlen(buffer) 
-            || matcher.Match(id)
-            || matcher.Match(ExtraWindow::GetTriggerName(id)))
+        if (!buffer[0] || matcher.Match(id) || matcher.Match(name))
         {
+            const FString label = bDisplayID ? ExtraWindow::FormatTriggerDisplayName(id, name) : name;
+            auto& data = ListboxTriggerID.emplace_back(id);
             SIZE sz{};
             GetTextExtentPoint32(hdc, label, label.length(), &sz);
             MaxWidth = std::max(MaxWidth, (int)sz.cx);
 
             SendMessage(hListbox, LB_INSERTSTRING, idx, label);
             SendMessage(hListbox, LB_SETITEMDATA, idx, (LPARAM)&data);
+            if (selectedIds.find(id) != selectedIds.end())
+                SendMessage(hListbox, LB_SETSEL, TRUE, idx);
             idx++;
         }
     }
@@ -1108,8 +1145,8 @@ void CBatchTrigger::OnClickUseID()
 
 void CBatchTrigger::OnClickDisplayID()
 {
-    bDisplayID = SendMessage(hDisplayID, BM_GETCHECK, 0, 0); 
-    UpdateListBox();
+    bDisplayID = SendMessage(hDisplayID, BM_GETCHECK, 0, 0);
+    UpdateListBox(true);
 }
 
 void CBatchTrigger::SelectListViewRows(const std::vector<int>& indices)
@@ -1560,16 +1597,14 @@ void CBatchTrigger::SaveTrigger(int row, int col, bool& changed)
         changed = false;
         return;
     }
+    if (col == Lists::Name)
+        CNewTrigger::UpdateTriggerChoiceName(*trigger);
+
     for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
     {
         auto o = &CNewTrigger::Instance[i];
         if (o->CurrentTriggerID == trigger->ID && o->GetHandle())
         {
-            auto newName = ExtraWindow::FormatTriggerDisplayName(o->CurrentTrigger->ID, o->CurrentTrigger->Name);
-            o->vcbSelectedTrigger.ReplaceString(o->SelectedTriggerIndex, newName);
-            o->vcbSelectedTrigger.SetEditText(newName);
-            int indexE = o->SelectedEventIndex;
-            int indexA = o->SelectedActionIndex;
             o->OnSelchangeTrigger(false,
                 o->SelectedEventIndex,
                 o->SelectedActionIndex,

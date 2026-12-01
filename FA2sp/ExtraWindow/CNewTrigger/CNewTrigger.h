@@ -391,6 +391,7 @@ public:
         return m_hwnd;
     }
     static CNewTrigger& GetFirstValidInstance();
+    static void UpdateTriggerChoiceName(const Trigger& trigger, CNewTrigger* source = nullptr);
     // Handles Alt+X / Alt+C / Alt+V when one of the trigger editors is the active
     // window, no matter which of its controls currently owns the keyboard focus.
     static bool HandleClipboardShortcut(WPARAM vk);
@@ -659,6 +660,12 @@ public:
     static bool IsMultiPlay;
 
 private:
+    void LoadEditorParameter(int index, bool isEvent, const FString& type);
+    void ForEachTriggerParameter(const std::function<void(VirtualComboBoxEx&)>& apply);
+    void RefreshTriggerSubtext();
+
+    bool m_eventUsesTriggerList[EVENT_PARAM_COUNT]{};
+    bool m_actionUsesTriggerList[ACTION_PARAM_COUNT]{};
     int ActionParamsCount;
     int LastActionParamsCount;
     bool WindowShown;

@@ -1631,7 +1631,8 @@ struct InsertStringInfo
 
 static void SortStringInfo(std::vector<InsertStringInfo>& stringList)
 {
-    std::sort(stringList.begin(), stringList.end(),
+    // Preserve registration order for objects with the same category path.
+    std::stable_sort(stringList.begin(), stringList.end(),
         [](const InsertStringInfo& a, const InsertStringInfo& b)
         {
             size_t maxLen = std::max(a.layers.size(), b.layers.size());

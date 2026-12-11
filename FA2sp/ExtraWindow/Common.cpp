@@ -1530,6 +1530,39 @@ bool ExtraWindow::IsEntryClipboardShortcutChar(WPARAM ch)
     return c == 'x' || c == 'c' || c == 'v';
 }
 
+WPARAM ExtraWindow::ShowEntryClipboardMenu(HWND hList, LPARAM clickPosition)
+{
+    POINT point{ GET_X_LPARAM(clickPosition), GET_Y_LPARAM(clickPosition) };
+    RECT client;
+    if (!GetClientRect(hList, &client) || !PtInRect(&client, point) || !ClientToScreen(hList, &point))
+        return 0;
+
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return 0;
+
+    auto appendItem = [menu](UINT key, const char* translationKey, const char* defaultLabel)
+    {
+        FString label = Translations::TranslateOrDefault(translationKey, defaultLabel);
+        // Reuse the Edit menu's translation with the entry-list shortcut.
+        const int tab = label.Find('\t');
+        if (tab >= 0)
+            label.resize(tab);
+        label += "\tAlt+";
+        label += static_cast<char>(key);
+        AppendMenuA(menu, MF_STRING, key, label);
+    };
+
+    appendItem('X', "Menu.Edit.Cut", "Cut");
+    appendItem('C', "Menu.Edit.Copy", "Copy");
+    appendItem('V', "Menu.Edit.Paste", "Paste");
+
+    const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+        point.x, point.y, 0, hList, nullptr);
+    DestroyMenu(menu);
+    return IsWindow(hList) ? command : 0;
+}
+
 bool ExtraWindow::SetEntryClipboard(EntryClipKind kind, const std::vector<FString>& entries)
 {
     if (kind == EntryClipKind::None || entries.empty())

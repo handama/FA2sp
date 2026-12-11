@@ -549,6 +549,7 @@ protected:
     // Alt+X / Alt+C / Alt+V on the event / action listbox.
     void CopyEntries(bool isEvent, bool cut);
     void PasteEntries(bool isEvent);
+    void ExecuteClipboardCommand(bool isEvent, WPARAM command);
     bool ResolveClipboardTargetList(WPARAM vk);
     void RebuildEventListBox();
     void RebuildActionListBox();

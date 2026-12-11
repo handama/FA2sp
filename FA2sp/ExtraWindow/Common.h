@@ -204,6 +204,7 @@ public:
     // Alt+X / Alt+C / Alt+V entry-list clipboard shortcuts.
     static bool IsEntryClipboardShortcut(WPARAM vk);      // WM_SYSKEYDOWN wParam
     static bool IsEntryClipboardShortcutChar(WPARAM ch);  // WM_SYSCHAR wParam
+    static WPARAM ShowEntryClipboardMenu(HWND hList, LPARAM clickPosition);
 
     static void RegisterDropTarget(HWND hWnd, DropType type, CNewTrigger* trigger = nullptr);
     static void UpdateDropTargetRect(HWND hWnd);

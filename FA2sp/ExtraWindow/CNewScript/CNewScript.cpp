@@ -552,6 +552,9 @@ LRESULT CALLBACK CNewScript::ListBoxSubclassProc(HWND hWnd, UINT message, WPARAM
 {
     switch (message)
     {
+    case WM_RBUTTONUP:
+        ExecuteClipboardCommand(ExtraWindow::ShowEntryClipboardMenu(hWnd, lParam));
+        return 0;
     case WM_SYSKEYDOWN:
     {
         if (HandleClipboardShortcut(wParam))
@@ -2154,19 +2157,22 @@ bool CNewScript::HandleClipboardShortcut(WPARAM vk)
     if (!hFocus || (hFocus != m_hwnd && !::IsChild(m_hwnd, hFocus)))
         return false;
 
-    if (vk == 'X')
-    {
-        CopySelectedActionsToClipboard(true);
-        return true;
-    }
-    if (vk == 'C')
-    {
-        CopySelectedActionsToClipboard(false);
-        return true;
-    }
-
-    PasteActionsFromClipboard();
+    ExecuteClipboardCommand(vk);
     return true;
+}
+
+void CNewScript::ExecuteClipboardCommand(WPARAM command)
+{
+    switch (command)
+    {
+    case 'X':
+    case 'C':
+        CopySelectedActionsToClipboard(command == 'X');
+        break;
+    case 'V':
+        PasteActionsFromClipboard();
+        break;
+    }
 }
 
 void CNewScript::CopySelectedActionsToClipboard(bool cut)

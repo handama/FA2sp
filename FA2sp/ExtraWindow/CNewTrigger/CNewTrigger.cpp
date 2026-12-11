@@ -1122,6 +1122,9 @@ LRESULT CALLBACK CNewTrigger::HandleListBoxAction(HWND hWnd, UINT message, WPARA
 
     switch (message)
     {
+    case WM_RBUTTONUP:
+        ExecuteClipboardCommand(false, ExtraWindow::ShowEntryClipboardMenu(hWnd, lParam));
+        return 0;
     case WM_MOUSEWHEEL:
     {
         POINT pt;
@@ -1396,6 +1399,9 @@ LRESULT CALLBACK CNewTrigger::HandleListBoxEvent(HWND hWnd, UINT message, WPARAM
 
     switch (message)
     {
+    case WM_RBUTTONUP:
+        ExecuteClipboardCommand(true, ExtraWindow::ShowEntryClipboardMenu(hWnd, lParam));
+        return 0;
     case WM_MOUSEWHEEL:
     {
         POINT pt;
@@ -3702,16 +3708,22 @@ bool CNewTrigger::HandleClipboardShortcut(WPARAM vk)
     if (!target || !target->CurrentTrigger || target->HeadlessMode)
         return false;
 
-    bool isEvent = target->ResolveClipboardTargetList(vk);
-
-    if (vk == 'X')
-        target->CopyEntries(isEvent, true);
-    else if (vk == 'C')
-        target->CopyEntries(isEvent, false);
-    else
-        target->PasteEntries(isEvent);
-
+    target->ExecuteClipboardCommand(target->ResolveClipboardTargetList(vk), vk);
     return true;
+}
+
+void CNewTrigger::ExecuteClipboardCommand(bool isEvent, WPARAM command)
+{
+    switch (command)
+    {
+    case 'X':
+    case 'C':
+        CopyEntries(isEvent, command == 'X');
+        break;
+    case 'V':
+        PasteEntries(isEvent);
+        break;
+    }
 }
 
 bool CNewTrigger::ResolveClipboardTargetList(WPARAM vk)

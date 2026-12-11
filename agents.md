@@ -4,6 +4,8 @@
 > [!IMPORTANT]
 > **Always verify that the solution compiles with 0 errors and all unit tests PASS before submitting changes, finishing tasks, or committing code, unless the user explicitly requests to skip the verification step.**
 
+For changes confined to `MapGenerator/`, build MapGenerator and run its relevant regression checks. The FA2sp host build and host unit tests are required only when the change also affects FA2sp or its integration with MapGenerator.
+
 ## 2. Project Architecture & Context
 - **Project**: FA2sp (FinalAlert 2 Special / Modernized Yuri's Revenge Map Editor extension).
 - **Host Target**: `FinalAlert2YR.dat` (32-bit x86 Windows executable located in `Supplementary/`).

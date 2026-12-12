@@ -760,7 +760,10 @@ void CopyPaste::LoadTileConvertRule(char sourceTheater, char currentTheater)
 	CurrentTileConvertTheaters[0] = sourceTheater;
 	CurrentTileConvertTheaters[1] = currentTheater;
 	TileConvertRules.clear();
-	bool reverse = false;
+    if (sourceTheater == currentTheater)
+        return;
+
+    bool reverse = false;
     FString iniSection;
     iniSection.Format("%s2%sTileRules", 
         TheaterHelpers::GetSuffix(sourceTheater), 
@@ -969,10 +972,7 @@ DEFINE_HOOK(4C3850, CMapData_PasteAt, 8)
             const auto length = reinterpret_cast<size_t*>(ptr)[1];
             const int identifier = reinterpret_cast<int*>(ptr)[2];
             const int recordType = reinterpret_cast<int*>(ptr)[3];
-            if (identifier != CLoading::Instance->TheaterIdentifier)
-            {
-				CopyPaste::LoadTileConvertRule(identifier, CLoading::Instance->TheaterIdentifier);
-            }
+            CopyPaste::LoadTileConvertRule(identifier, CLoading::Instance->TheaterIdentifier);
             const auto p = reinterpret_cast<MyClipboardData*>(reinterpret_cast<char*>(ptr) + 16);
             if (GetAsyncKeyState(VK_CONTROL) & 0x8000)
                 CopyPaste::PasteArea(X, Y, nBaseHeight, p, length, recordType);

@@ -906,6 +906,22 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
             }
         };
 
+        auto drawRangeLabel = [&](const FString& leftLine, COLORREF color)
+        {
+            if (ExtConfigs::DirectXRendering)
+            {
+                CIsoViewExt::TextOutDirectX(rect.left + tab, rect.top + 10 + lineHeight * leftIndex,
+                                            leftLine, fontSize, RGB(0, 0, 0), (COLORREF)color);
+                leftIndex++;
+            }
+            else
+            {
+                SetBkColor(hDC, color);
+                ::TextOut(hDC, rect.left + tab, rect.top + 10 + lineHeight * leftIndex++, leftLine, leftLine.GetLength());
+                SetBkColor(hDC, 0xFFFFFF);
+            }
+        };
+
         auto drawOtherRange = [&](FString ID, FString objectX, FString objectY, int drawCase, bool isBuilding = false, bool elite = false)
         {
             float range = 0.0f;
@@ -999,18 +1015,7 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
                     YCenter = atoi(objectY);
                 }
                 drawRange(XCenter, YCenter, range, color, isBuilding, objectX, objectY);
-                if (ExtConfigs::DirectXRendering)
-                {
-                    CIsoViewExt::TextOutDirectX(rect.left + tab, rect.top + 10 + lineHeight * leftIndex,
-                                                leftLine, fontSize, RGB(0, 0, 0), (COLORREF)color);
-                    leftIndex++;
-                }
-                else
-                {
-                    SetBkColor(hDC, color);
-                    ::TextOut(hDC, rect.left + tab, rect.top + 10 + lineHeight * leftIndex++, leftLine, leftLine.GetLength());
-                    SetBkColor(hDC, 0xFFFFFF);
-                }
+                drawRangeLabel(leftLine, color);
             }
         };
 
@@ -2346,6 +2351,18 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
 
                     if (point.X == WPX && point.Y == WPY)
                     {
+                        const float radius = Variables::RulesMap.GetSingle("General", "RevealTriggerRadius");
+                        if (radius > 0)
+                        {
+                            // Shift in map space, then let drawRange project at the destination cell height.
+                            const float shift = cell->Height * 0.5f;
+                            const auto color = ExtConfigs::SightRangeBound_Color;
+                            drawRange(WPX - shift, WPY - shift, radius, color, false, "", "");
+                            SetTextAlign(hDC, TA_LEFT);
+                            drawRangeLabel(Translations::TranslateOrDefault("ViewSightRangeInfo", "Sight Range"), color);
+                            SetTextAlign(hDC, TA_RIGHT);
+                        }
+
                         const int offset = 18;
                         int i = 1;
                         FString pSrc;

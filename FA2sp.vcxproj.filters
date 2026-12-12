@@ -108,6 +108,9 @@
     <ClInclude Include="FA2sp\Miscs\MapLighting.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="FA2sp\Miscs\SHPFrame.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="FA2sp\Miscs\Palettes.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -160,6 +163,9 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="FA2sp\Ext\CMapData\MapFormat.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\Ext\CMapData\IndexedCellStore.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="FA2sp\Ext\CFinalSunApp\Body.h">
@@ -364,6 +370,15 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="FA2sp\Ext\CIsoView\DirectXCore.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\Ext\CIsoView\OrderedQuadPass.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\Ext\CIsoView\RenderPreparation.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\Ext\CIsoView\SoftwareShadow.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="FA2sp\ExtraWindow\CNewTag\CNewTag.h">

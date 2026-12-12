@@ -14,6 +14,8 @@
 #include "../CMapData/Body.h"
 #include "../CTileSetBrowserFrame/Body.h"
 #include "RendererTypes.h"
+#include "RenderPreparation.h"
+#include <bitset>
 #include <CLoading.h>
 #include <CPalette.h>
 #include <Drawing.h>
@@ -25,6 +27,7 @@
 #include <functional>
 #include <optional>
 #include <thread>
+#include <type_traits>
 #include <CUpdateProgress.h>
 
 static CRect window;
@@ -60,12 +63,9 @@ static std::vector<Veterancy> DrawVeterancies;
 static std::vector<CellInfo> visibleCells;
 static std::vector<BaseNodeDataExt> DrawnBaseNodes;
 static std::vector<WORD> coordToIndex;
-static std::vector<char> shadowMask_Building_Infantry;
-static std::vector<char> shadowMask_Terrain;
-static std::vector<char> shadowMask_Overlay;
 static std::vector<byte> shadowMask;
 static std::vector<byte> shadowHeightMask;
-static std::vector<int> cellHeightMask;
+static std::vector<SoftwareShadow::CellHeight> cellHeightMask;
 static std::vector<char> objectOverlapMask;
 static std::vector<MapCoord> RedrawCoords;
 static std::vector<ppmfc::CString *> Celltags;
@@ -76,9 +76,9 @@ static std::list<CBuildingDataFS> pasteBuildingFSs;
 
 struct CellLabelEntries : private INIStringDict::_Imp
 {
-	static void Collect(INIStringDict &entries, auto &labels, auto member)
+	static void Collect(INIStringDict &entries, auto &labels, auto member, size_t count)
 	{
-		labels.reserve(entries.size());
+		labels.reserve(std::min<size_t>(entries.size(), count));
 		// Walk the current tree in iterator order with one lock for the snapshot.
 		const std::_Lockit lock;
 		auto *const nil = *_Nil();
@@ -86,6 +86,8 @@ struct CellLabelEntries : private INIStringDict::_Imp
 		for (auto *node = entries.begin()._Mynode(); node != end;)
 		{
 			labels.push_back(&(_Value(node).*member));
+			if (labels.size() == count)
+				break;
 			if (_Right(node) != nil)
 			{
 				node = _Right(node);
@@ -615,6 +617,26 @@ static void DrawTechnoAttachments(
 	}
 }
 
+// Most objects have no attachments. Delay the recursion set, callback
+// conversion and text facing parse until we actually enter the attachment pass.
+template<class Facing>
+static void DrawRootAttachments(const auto& originalDraw, Renderer::TechnoType* pType,
+	const Facing& facing, CellData* cell, LPVOID surface, DDBoundary& boundary,
+	int x, int y, RemapColor color, bool shadow)
+{
+	if (!pType->TechnoAttachmentInfo || pType->TechnoAttachmentInfo->empty())
+		return;
+
+	int direction;
+	if constexpr (std::is_integral_v<Facing>)
+		direction = facing;
+	else
+		direction = atoi(facing);
+
+	FSet stack;
+	DrawTechnoAttachments(originalDraw, stack, pType, direction, cell, surface, boundary, x, y, color, shadow);
+}
+
 static void InitAllObjects()
 {
 	if (!ExtConfigs::LoadObjectsOnInit)
@@ -738,8 +760,7 @@ static void InitAllObjects()
 					{
 						if (ImageDataClassSafe::IsValidImage(pData.get()))
 						{
-							auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, color);
-							pData->GetBuildingColoredTextures(newPal, color);
+							pData->GetBuildingColoredTextures(pData->pPalette, color, true);
 						}
 					}
 
@@ -843,8 +864,7 @@ static void DrawUnit(Renderer::VehicleType* pType,
 				}
 			}
 
-			FSet drawn;
-			DrawTechnoAttachments([] {}, drawn, pType, atoi(obj.Facing),
+			DrawRootAttachments([] {}, pType, obj.Facing,
 									cell, ddsd.lpSurface, boundary,
 									x1, y1 + 15, 0xffffff, true);
 		}
@@ -911,16 +931,14 @@ static void DrawUnit(Renderer::VehicleType* pType,
 				veter.ID = obj.TypeID;
 			}
 
-			FSet drawn;
-			DrawTechnoAttachments(draw, drawn, pType, atoi(obj.Facing),
+			DrawRootAttachments(draw, pType, obj.Facing,
 									cell, ddsd.lpSurface, boundary,
 									x, y + 15 - (HoveringUnit ? 10 : 0) - (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround == "1" ? 60 : 0),
 									color, false);
 		}
 		else
 		{
-			FSet drawn;
-			DrawTechnoAttachments([] {}, drawn, pType, atoi(obj.Facing),
+			DrawRootAttachments([] {}, pType, obj.Facing,
 									cell, ddsd.lpSurface, boundary,
 									x, y + 15 - (HoveringUnit ? 10 : 0) - (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround == "1" ? 60 : 0),
 									color, false);
@@ -965,12 +983,11 @@ static void DrawInfantry(Renderer::InfantryType* pType,
 				{
 					CIsoViewExt::MaskShadowPixels(window,
 												  x1 - pData->FullWidth / 2, y1 - pData->FullHeight / 2, pData,
-												  shadowMask_Building_Infantry,
+												  SoftwareShadow::Layer::BuildingInfantry, shadowMask,
 												  shadowHeightMask, cell->Height);
 				}
 			}
-			FSet drawn;
-			DrawTechnoAttachments([] {}, drawn, pType, atoi(obj.Facing),
+			DrawRootAttachments([] {}, pType, obj.Facing,
 								  cell, ddsd.lpSurface, boundary,
 								  x1, y1, 0xffffff, true);
 		}
@@ -1038,16 +1055,14 @@ static void DrawInfantry(Renderer::InfantryType* pType,
 				veter.ID = obj.TypeID;
 			}
 
-			FSet drawn;
-			DrawTechnoAttachments(draw, drawn, pType, atoi(obj.Facing),
+			DrawRootAttachments(draw, pType, obj.Facing,
 								  cell, ddsd.lpSurface, boundary,
 								  x1, y1,
 								  color, false);
 		}
 		else
 		{
-			FSet drawn;
-			DrawTechnoAttachments([] {}, drawn, pType, atoi(obj.Facing),
+			DrawRootAttachments([] {}, pType, obj.Facing,
 								  cell, ddsd.lpSurface, boundary,
 								  x1, y1,
 								  color, false);
@@ -1071,10 +1086,9 @@ static void DrawAircraft(Renderer::AircraftType* pType,
 	y += GetRampYOffset(rampType);
 	if (shadow)
 	{
-		if (!isCloakable(pType) && pType->TechnoAttachmentInfo)
+		if (!isCloakable(pType))
 		{
-			FSet drawn;
-			DrawTechnoAttachments([] {}, drawn, pType, atoi(obj.Facing),
+			DrawRootAttachments([] {}, pType, obj.Facing,
 								  cell, ddsd.lpSurface, boundary,
 								  x, y + 15, 0xffffff, true);
 		}
@@ -1113,16 +1127,14 @@ static void DrawAircraft(Renderer::AircraftType* pType,
 				veter.ID = obj.TypeID;
 			}
 	
-			FSet drawn;
-			DrawTechnoAttachments(draw, drawn, pType, atoi(obj.Facing),
+			DrawRootAttachments(draw, pType, obj.Facing,
 									cell, ddsd.lpSurface, boundary,
 									x, y + 15,
 									color, false);
 		}
 		else
 		{
-			FSet drawn;
-			DrawTechnoAttachments([] {}, drawn, pType, atoi(obj.Facing),
+			DrawRootAttachments([] {}, pType, obj.Facing,
 									cell, ddsd.lpSurface, boundary,
 									x, y + 15,
 									color, false);
@@ -1221,6 +1233,8 @@ static void DrawBuilding(Renderer::BuildingType* pType,
 		}
 	}
 	int partCount = std::min(DataExt.BottomCoords.size(), clips.size());
+	const bool objectsOnBuilding = partCount > 0 &&
+		RenderPreparation::HasOccupants(CMapData::Instance(), DataExt, objRender.X, objRender.Y);
 	for (int i = 0; i < partCount; ++i)
 	{
 		auto pData = clips[i].get();
@@ -1243,39 +1257,6 @@ static void DrawBuilding(Renderer::BuildingType* pType,
 			coordInMap.Y = Y;
 		}
 		CellDataExtColdData *cellExt = nullptr;
-		bool objectsOnBuilding = false;
-		if (!DataExt.IsCustomFoundation())
-		{
-			for (int dy = 0; dy < DataExt.Width; ++dy)
-			{
-				for (int dx = 0; dx < DataExt.Height; ++dx)
-				{
-					const int x = objRender.X + dx;
-					const int y = objRender.Y + dy;
-					auto cell = CMapData::Instance->TryGetCellAt(x, y);
-					if (cell->Aircraft > -1 || cell->Unit > -1 || cell->Infantry[0] > -1 || cell->Infantry[1] > -1 || cell->Infantry[2] > -1)
-					{
-						objectsOnBuilding = true;
-						break;
-					}
-				}
-			}
-		}
-		else
-		{
-			for (const auto &block : *DataExt.Foundations)
-			{
-				const int x = objRender.X + block.Y;
-				const int y = objRender.Y + block.X;
-				auto cell = CMapData::Instance->TryGetCellAt(x, y);
-				if (cell->Aircraft > -1 || cell->Unit > -1 || cell->Infantry[0] > -1 || cell->Infantry[1] > -1 || cell->Infantry[2] > -1)
-				{
-					objectsOnBuilding = true;
-					break;
-				}
-			}
-		}
-
 		if (objectsOnBuilding)
 		{
 			cellExt = &CMapDataExt::GetCold
@@ -1346,13 +1327,12 @@ static void DrawBuilding(Renderer::BuildingType* pType,
 			{
 				CIsoViewExt::MaskShadowPixels(window,
 												x1 - pData->FullWidth / 2, y1 - pData->FullHeight / 2, pData,
-												shadowMask_Building_Infantry,
+												SoftwareShadow::Layer::BuildingInfantry, shadowMask,
 												shadowHeightMask, cell->Height);
 			}
 		}
 
-		FSet drawn;
-		DrawTechnoAttachments([] {}, drawn, pType, FacingCount == 1 ? 0 : objRender.Facing,
+		DrawRootAttachments([] {}, pType, FacingCount == 1 ? 0 : objRender.Facing,
 								cell, ddsd.lpSurface, boundary,
 								x1, y1, 0xffffff, true);
 
@@ -1384,7 +1364,7 @@ static void DrawBuilding(Renderer::BuildingType* pType,
 				{
 					CIsoViewExt::MaskShadowPixels(window,
 													x1 - pUpgData->FullWidth / 2, y1 - pUpgData->FullHeight / 2,
-													pUpgData, shadowMask_Building_Infantry,
+													pUpgData, SoftwareShadow::Layer::BuildingInfantry, shadowMask,
 													shadowHeightMask, cell->Height);
 				}
 			}
@@ -1464,7 +1444,7 @@ static void DrawTerrain(FString_view obj,
 	const CellInfo& info
 )
 {
-	auto cell = CMapDataExt::TryGetCellAt(X, Y);
+	auto cell = info.cell;
 	int rampType = GetRampType(cell->TileIndex, cell->TileSubIndex);
 	y += GetRampYOffset(rampType);
 	int extraHeight = GetRampExtraHeight(rampType);
@@ -1490,7 +1470,7 @@ static void DrawTerrain(FString_view obj,
 				{
 					CIsoViewExt::MaskShadowPixels(window,
 												  x1 - pData->FullWidth / 2, y1 - pData->FullHeight / 2 + (pType->IsTiberiumTree ? -1 : 15),
-												  pData, shadowMask_Terrain,
+												  pData, SoftwareShadow::Layer::Terrain, shadowMask,
 												  shadowHeightMask, info.cell->Height);
 				}
 			}
@@ -1636,12 +1616,6 @@ static void DrawMap()
 		pasteObjRenders.clear();
 		pasteBuildings.clear();
 		pasteBuildingFSs.clear();
-		if (CIsoViewExt::DrawCelltags)
-			if (auto pSection = CINIExt::CurrentDocument->GetSection("CellTags"))
-				CellLabelEntries::Collect(pSection->GetEntities(), Celltags, &INIStringDict::value_type::second);
-		if (CIsoViewExt::DrawWaypoints)
-			if (auto pSection = CINIExt::CurrentDocument->GetSection("Waypoints"))
-				CellLabelEntries::Collect(pSection->GetEntities(), Waypoints, &INIStringDict::value_type::first);
 
 		if (PalettesManager::NeedReloadLighting)
 		{
@@ -1745,6 +1719,11 @@ static void DrawMap()
 	if (softwareRendering)
 		lpSurface->GetDC(&hDC);
 
+	Renderer::FrameHouseColors houseColors;
+	// Footprint cells refer to the same building. Reload on its first visible
+	// cell each frame, before any of the ordered shadow and object passes.
+	std::bitset<std::size(Renderer::Buildings)> preparedBuildings;
+	short lastCellTag = -1, lastWaypoint = -1;
 	const auto bounds = GetVisibleCellBounds();
 	for (int sum = std::max(1, bounds.minSum + 1); sum < bounds.maxSum; ++sum)
 	{
@@ -1792,29 +1771,41 @@ static void DrawMap()
 									false});
 
 			cell->Flag.RedrawTerrain = false;
+			lastCellTag = std::max(lastCellTag, cell->CellTag);
+			lastWaypoint = std::max(lastWaypoint, cell->Waypoint);
 
-			if (cell->Structure > -1)
+			if (cell->Structure >= 0 && !preparedBuildings[cell->Structure])
 			{
+				preparedBuildings[cell->Structure] = true;
 				Renderer::Buildings[cell->Structure].Reload(cell->Structure);
 			}
 
 			if (cell->Unit > -1)
 			{
-				Renderer::Vehicles[cell->Unit].Reload(cell->Unit);
+				Renderer::Vehicles[cell->Unit].Reload(cell->Unit, &houseColors);
 			}
 			if (cell->Aircraft > -1)
 			{
-				Renderer::Aircrafts[cell->Aircraft].Reload(cell->Aircraft);
+				Renderer::Aircrafts[cell->Aircraft].Reload(cell->Aircraft, &houseColors);
 			}
 			for (int i = 0; i < 3; ++i)
 			{
 				if (cell->Infantry[i] > -1)
 				{
-					Renderer::Infantries[cell->Infantry[i]].Reload(cell->Infantry[i]);
+					Renderer::Infantries[cell->Infantry[i]].Reload(cell->Infantry[i], &houseColors);
 				}
 			}
 		}
 	}
+
+	// Indices refer to INI iteration order. Keep that exact prefix, and
+	// avoid walking either section when the viewport contains no such label.
+	if (CIsoViewExt::DrawCelltags && lastCellTag >= 0)
+		if (auto section = CINIExt::CurrentDocument->GetSection("CellTags"))
+			CellLabelEntries::Collect(section->GetEntities(), Celltags, &INIStringDict::value_type::second, lastCellTag + 1);
+	if (CIsoViewExt::DrawWaypoints && lastWaypoint >= 0)
+		if (auto section = CINIExt::CurrentDocument->GetSection("Waypoints"))
+			CellLabelEntries::Collect(section->GetEntities(), Waypoints, &INIStringDict::value_type::first, lastWaypoint + 1);
 
 	auto isCellHidden = [](CellData *pCell)
 	{
@@ -1827,62 +1818,31 @@ static void DrawMap()
 		return altIndex != 0 && CMapDataExt::IsBridgeTerrainTile(cell.TileIndex) ? 0 : altIndex;
 	};
 
-	auto getTileVirtualHeight = [&getTileAltIndex](CellData *cell) -> int
+	auto selectTile = [](int tileIndex, int altImage) -> const CTileTypeClass&
 	{
-		int altImage = getTileAltIndex(*cell);
-		int tileIndex = CMapDataExt::GetSafeTileIndex(cell->TileIndex);
-		int tileSubIndex = cell->TileSubIndex;
-		if (CFinalSunApp::Instance->FrameMode)
-		{
-			if (CMapDataExt::TileData[tileIndex].FrameModeIndex < CMapDataExt::TileDataCount)
-			{
-				tileIndex = CMapDataExt::TileData[tileIndex].FrameModeIndex;
-			}
-			else
-			{
-				tileIndex = CMapDataExt::TileSet_starts[CMapDataExt::HeightBase] + cell->Height;
-				tileSubIndex = 0;
-			}
-		}
-		tileIndex = CMapDataExt::GetSafeTileIndex(tileIndex);
-
-		CTileTypeClass tile = CMapDataExt::TileData[tileIndex];
-		int tileSet = tile.TileSet;
-		if (tile.AltTypeCount)
-		{
-			if (altImage > 0)
-			{
-				altImage = altImage < tile.AltTypeCount ? altImage : tile.AltTypeCount;
-				tile = tile.AltTypes[altImage - 1];
-			}
-		}
-		if (tileSubIndex < tile.TileBlockCount && tile.TileBlockDatas[tileSubIndex].ImageData != NULL)
-		{
-			auto &subTile = tile.TileBlockDatas[tileSubIndex];
-			return cell->Height - subTile.YMinusExY / 15;
-		}
-		return cell->Height;
+		const auto &tile = CMapDataExt::TileData[tileIndex];
+		if (altImage > 0 && tile.AltTypeCount)
+			return tile.AltTypes[std::min<int>(altImage, tile.AltTypeCount) - 1];
+		return tile;
 	};
 
+	RenderPreparation::FrameTileBlocks tileBlocks(CMapDataExt::TileBlockDataExt);
 	bool shadow = CIsoViewExt::DrawShadows && ExtConfigs::InGameDisplay_Shadow;
 
 	if (!ExtConfigs::DirectXRendering)
 	{
-		int shadowMask_width = window.right - window.left;
-		int shadowMask_height = window.bottom - window.top;
-		int shadowMask_size = shadowMask_width * shadowMask_height;
-
-		shadowMask_Building_Infantry.assign(shadowMask_size, 0);
-		shadowMask_Terrain.assign(shadowMask_size, 0);
-		shadowMask_Overlay.assign(shadowMask_size, 0);
-		shadowMask.assign(shadowMask_size, 0);
-
-		if (ExtConfigs::PreciseDepthCalculation)
+		const size_t pixels = size_t(window.right - window.left) * (window.bottom - window.top);
+		if (shadow)
 		{
-			shadowHeightMask.assign(shadowMask_size, 0);
-			cellHeightMask.assign(shadowMask_size, 0);
-			objectOverlapMask.assign(shadowMask_size, CHAR_MIN);
+			shadowMask.assign(pixels, 0);
+			if (ExtConfigs::PreciseDepthCalculation)
+			{
+				shadowHeightMask.assign(pixels, 0);
+				cellHeightMask.assign(pixels, 0);
+			}
 		}
+		if (ExtConfigs::PreciseDepthCalculation)
+			objectOverlapMask.assign(pixels, CHAR_MIN);
 	}
 
 	// loop1: tiles
@@ -1924,17 +1884,8 @@ static void DrawMap()
 		}
 		tileIndex = CMapDataExt::GetSafeTileIndex(tileIndex);
 
-		CTileTypeClass tile = CMapDataExt::TileData[tileIndex];
-		int tileSet = tile.TileSet;
-		if (tile.AltTypeCount)
-		{
-			if (altImage > 0)
-			{
-				altImage = altImage < tile.AltTypeCount ? altImage : tile.AltTypeCount;
-				tile = tile.AltTypes[altImage - 1];
-			}
-		}
-
+		const auto &tile = selectTile(tileIndex, altImage);
+		const int tileSet = CMapDataExt::TileData[tileIndex].TileSet;
 		if (tileSubIndex < tile.TileBlockCount && tile.TileBlockDatas[tileSubIndex].ImageData != NULL)
 		{
 			auto &subTile = tile.TileBlockDatas[tileSubIndex];
@@ -1968,31 +1919,9 @@ static void DrawMap()
 			virtualHeight = cell->Height;
 		}
 
-		for (int i = 1; i <= 2 + virtualHeight - cell->Height + cell->Height / 2; i++)
-		{
-			if (CMapData::Instance->IsCoordInMap(X - i, Y - i))
-			{
-				auto blockedCell = CMapData::Instance->GetCellAt(X - i, Y - i);
-				int blockedHeight = blockedCell->Height; //(getTileVirtualHeight(blockedCell));
-				if (virtualHeight - blockedHeight >= 2 * i || i == 1 && blockedCell->Flag.RedrawTerrain && virtualHeight > blockedHeight)
-					cell->Flag.RedrawTerrain = true;
-			}
-		}
-		for (int i = 0; i <= 2 + virtualHeight - cell->Height + cell->Height / 2; i++)
-		{
-			if (CMapData::Instance->IsCoordInMap(X - i - 1, Y - i))
-			{
-				auto blockedCell = CMapData::Instance->GetCellAt(X - i - 1, Y - i);
-				if (blockedCell->Flag.RedrawTerrain && virtualHeight - blockedCell->Height >= 2 * std::max(1, i))
-					cell->Flag.RedrawTerrain = true;
-			}
-			if (CMapData::Instance->IsCoordInMap(X - i, Y - i - 1))
-			{
-				auto blockedCell = CMapData::Instance->GetCellAt(X - i, Y - i - 1);
-				if (blockedCell->Flag.RedrawTerrain && virtualHeight - blockedCell->Height >= 2 * std::max(1, i))
-					cell->Flag.RedrawTerrain = true;
-			}
-		}
+		if (!cell->Flag.RedrawTerrain &&
+			RenderPreparation::NeedsTerrainRedraw(*pMap, X, Y, cell->Height, virtualHeight))
+			cell->Flag.RedrawTerrain = true;
 
 		if (!cell->Flag.RedrawTerrain || CFinalSunApp::Instance->FlatToGround)
 		{
@@ -2009,14 +1938,14 @@ static void DrawMap()
 					if (ExtConfigs::DirectXRendering)
 					{
 						CIsoViewExt::DirectXTerrain(x, y,
-													&subTile, isCellHidden(cell) ? 0.5f : 1.0f, cell->Height);
+													&subTile, tileBlocks.Get(&subTile), isCellHidden(cell) ? 0.5f : 1.0f, cell->Height);
 					}
 					else
 					{
 						Palette *pal = CMapDataExt::TileSetPalettes[tileSet];
 						CIsoViewExt::BlitTerrain(pThis, ddsd.lpSurface, window, boundary,
 												 x + subTile.XMinusExX, y + subTile.YMinusExY, &subTile, pal,
-												 isCellHidden(cell) ? 128 : 255, nullptr, nullptr, cell->Height, &cellHeightMask, tileSetOri);
+												 isCellHidden(cell) ? 128 : 255, nullptr, nullptr, cell->Height, shadow ? &cellHeightMask : nullptr, tileSetOri);
 					}
 
 					const auto animation = CMapDataExt::TileAnimations.find(tileIndex);
@@ -2156,16 +2085,7 @@ static void DrawMap()
 		}
 		tileIndex = CMapDataExt::GetSafeTileIndex(tileIndex);
 
-		CTileTypeClass tile = CMapDataExt::TileData[tileIndex];
-		int tileSet = tile.TileSet;
-		if (tile.AltTypeCount)
-		{
-			if (altImage > 0)
-			{
-				altImage = altImage < tile.AltTypeCount ? altImage : tile.AltTypeCount;
-				tile = tile.AltTypes[altImage - 1];
-			}
-		}
+		const auto &tile = selectTile(tileIndex, altImage);
 		if (tileSubIndex < tile.TileBlockCount && tile.TileBlockDatas[tileSubIndex].ImageData != NULL)
 		{
 			auto &subTile = tile.TileBlockDatas[tileSubIndex];
@@ -2179,14 +2099,14 @@ static void DrawMap()
 
 			if (subTile.HasValidImage)
 			{
-				auto &dataExt = CMapDataExt::TileBlockDataExt[&subTile];
+				auto &dataExt = tileBlocks.Get(&subTile);
 				auto pData = dataExt.pExtraImage;
 				if (ImageDataClassSafe::IsVisibleImage(pData))
 				{
 					if (ExtConfigs::DirectXRendering)
 					{
 						CIsoViewExt::DirectXTerrain(x, y,
-													&subTile, isCellHidden(cell) ? 0.5f : 1.0f, cell->Height, true);
+													&subTile, dataExt, isCellHidden(cell) ? 0.5f : 1.0f, cell->Height, true);
 					}
 					else
 					{
@@ -2269,7 +2189,7 @@ static void DrawMap()
 			auto& obj = pasteBuildingFSs.emplace_back();
 			CMapDataExt::GetBuildingDataFS(info.pCold->PasteBuilding, obj);
 			auto& pasteObjRender = pasteObjRenders.emplace_back();
-			pasteObjRender.HouseColor = CMapDataExt::GetHouseRemapColor(obj.House);
+			pasteObjRender.HouseColor = houseColors.Get(obj.House);
 			pasteObjRender.ID = obj.TypeID;
 			pasteObjRender.Strength = std::clamp(atoi(obj.Health), 0, 256);
 			pasteObjRender.Y = Y;
@@ -2376,7 +2296,7 @@ static void DrawMap()
 
 						auto &clips = *pType->GetImageData(224, 0);
 						Palette *pPal = nullptr;
-						const auto houseColor = CMapDataExt::GetHouseRemapColor(node.House);
+						const auto houseColor = houseColors.Get(node.House);
 
 						auto isTerrain = pType->IsTerrainPalette;
 
@@ -2398,6 +2318,8 @@ static void DrawMap()
 							}
 						}
 
+						const bool objectsOnBuilding = !DataExt.BottomCoords.empty() && !clips.empty() &&
+							RenderPreparation::HasOccupants(CMapData::Instance(), DataExt, node.X, node.Y);
 						for (int i = 0; i < std::min(DataExt.BottomCoords.size(), clips.size()); ++i)
 						{
 							auto pData = clips[i].get();
@@ -2419,38 +2341,6 @@ static void DrawMap()
 								coordInMap.Y = Y;
 							}
 							CellDataExtColdData *cellExt = nullptr;
-							bool objectsOnBuilding = false;
-							if (!DataExt.IsCustomFoundation())
-							{
-								for (int dy = 0; dy < DataExt.Width; ++dy)
-								{
-									for (int dx = 0; dx < DataExt.Height; ++dx)
-									{
-										const int x = node.X + dx;
-										const int y = node.Y + dy;
-										auto cell = CMapData::Instance->TryGetCellAt(x, y);
-										if (cell->Aircraft > -1 || cell->Unit > -1 || cell->Infantry[0] > -1 || cell->Infantry[1] > -1 || cell->Infantry[2] > -1)
-										{
-											objectsOnBuilding = true;
-											break;
-										}
-									}
-								}
-							}
-							else
-							{
-								for (const auto &block : *DataExt.Foundations)
-								{
-									const int x = node.X + block.Y;
-									const int y = node.Y + block.X;
-									auto cell = CMapData::Instance->TryGetCellAt(x, y);
-									if (cell->Aircraft > -1 || cell->Unit > -1 || cell->Infantry[0] > -1 || cell->Infantry[1] > -1 || cell->Infantry[2] > -1)
-									{
-										objectsOnBuilding = true;
-										break;
-									}
-								}
-							}
 							if (objectsOnBuilding)
 							{
 								cellExt = &CMapDataExt::GetCold
@@ -2635,7 +2525,7 @@ static void DrawMap()
 					else
 					{
 						CIsoViewExt::MaskShadowPixels(window,
-													  x1 - pData->FullWidth / 2, y1 - pData->FullHeight / 2, pData, shadowMask_Overlay,
+													  x1 - pData->FullWidth / 2, y1 - pData->FullHeight / 2, pData, SoftwareShadow::Layer::Overlay, shadowMask,
 													  shadowHeightMask, cell->Height);
 					}
 				}
@@ -2644,12 +2534,6 @@ static void DrawMap()
 	}
 	if (!ExtConfigs::DirectXRendering && shadow)
 	{
-		for (size_t i = 0; i < shadowMask.size(); ++i)
-		{
-			shadowMask[i] += shadowMask_Building_Infantry[i];
-			shadowMask[i] += shadowMask_Terrain[i];
-			shadowMask[i] += shadowMask_Overlay[i];
-		}
 		CIsoViewExt::DrawShadowMask(ddsd.lpSurface, boundary, window, shadowMask, shadowHeightMask, cellHeightMask);
 	}
 
@@ -2733,16 +2617,8 @@ static void DrawMap()
 					}
 					tileIndex = CMapDataExt::GetSafeTileIndex(tileIndex);
 
-					CTileTypeClass tile = CMapDataExt::TileData[tileIndex];
-					int tileSet = tile.TileSet;
-					if (tile.AltTypeCount)
-					{
-						if (altImage > 0)
-						{
-							altImage = altImage < tile.AltTypeCount ? altImage : tile.AltTypeCount;
-							tile = tile.AltTypes[altImage - 1];
-						}
-					}
+					const auto &tile = selectTile(tileIndex, altImage);
+					const int tileSet = CMapDataExt::TileData[tileIndex].TileSet;
 					if (tileSubIndex < tile.TileBlockCount && tile.TileBlockDatas[tileSubIndex].ImageData != NULL)
 					{
 						auto &subTile = tile.TileBlockDatas[tileSubIndex];
@@ -2758,7 +2634,7 @@ static void DrawMap()
 							if (ExtConfigs::DirectXRendering)
 							{
 								CIsoViewExt::DirectXTerrain(x1, y1,
-															&subTile, isCellHidden(cell) ? 0.5f : 1.0f,
+															&subTile, tileBlocks.Get(&subTile), isCellHidden(cell) ? 0.5f : 1.0f,
 															cell->Height);
 							}
 							else
@@ -2774,14 +2650,14 @@ static void DrawMap()
 
 							if (CMapDataExt::RedrawExtraTileSets.contains(tileSet))
 							{
-								auto &dataExt = CMapDataExt::TileBlockDataExt[&subTile];
+								auto &dataExt = tileBlocks.Get(&subTile);
 								auto pData = dataExt.pExtraImage;
 								if (ImageDataClassSafe::IsVisibleImage(pData))
 								{
 									if (ExtConfigs::DirectXRendering)
 									{
 										CIsoViewExt::DirectXTerrain(x1, y1,
-																	&subTile, isCellHidden(cell) ? 0.5f : 1.0f, cell->Height, true);
+																	&subTile, dataExt, isCellHidden(cell) ? 0.5f : 1.0f, cell->Height, true);
 									}
 									else
 									{
@@ -3071,8 +2947,7 @@ static void DrawMap()
 							}
 						};
 
-						FSet drawn;
-						DrawTechnoAttachments(draw, drawn, pType, pType->FacingCount <= 1 ? 0 : objRender.Facing,
+						DrawRootAttachments(draw, pType, pType->FacingCount <= 1 ? 0 : objRender.Facing,
 											  cell, ddsd.lpSurface, boundary,
 											  x1, y1,
 											  objRender.HouseColor, false);
@@ -3080,8 +2955,7 @@ static void DrawMap()
 				}
 				else if (part.IsBottom)
 				{
-					FSet drawn;
-					DrawTechnoAttachments([] {}, drawn, pType, pType->FacingCount <= 1 ? 0 : objRender.Facing,
+					DrawRootAttachments([] {}, pType, pType->FacingCount <= 1 ? 0 : objRender.Facing,
 										  cell, ddsd.lpSurface, boundary,
 										  x1, y1,
 										  objRender.HouseColor, false);
@@ -3311,7 +3185,7 @@ static void DrawMap()
 					 x, y,
 					 info,
 					 false,
-					 CMapDataExt::GetHouseRemapColor(obj.House));
+					 houseColors.Get(obj.House));
 		}
 		if (cell->Unit > -1 && Renderer::Vehicles[cell->Unit].IsVisible() 
 		&& (info.isInMap || ExtConfigs::DisplayObjectsOutside) 
@@ -3349,7 +3223,7 @@ static void DrawMap()
 					 x, y,
 					 info,
 					 false,
-					 CMapDataExt::GetHouseRemapColor(obj.House));
+					 houseColors.Get(obj.House));
 		}
 		if (cell->Aircraft > -1 && Renderer::Aircrafts[cell->Aircraft].IsVisible()
 			&& (info.isInMap || ExtConfigs::DisplayObjectsOutside)
@@ -3389,7 +3263,7 @@ static void DrawMap()
 						 x, y, i, atoi(obj.SubCell),
 						 info,
 						 false,
-						 CMapDataExt::GetHouseRemapColor(obj.House));
+						 houseColors.Get(obj.House));
 			}
 			if (cell->Infantry[i] > -1 && Renderer::Infantries[cell->Infantry[i]].IsVisible() 
 				&& (info.isInMap || ExtConfigs::DisplayObjectsOutside

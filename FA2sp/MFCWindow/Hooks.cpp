@@ -531,7 +531,8 @@ namespace ObjectBrowserSearch
         ::SetWindowLong(hTree, GWL_STYLE, treeStyle);
 
         if (ExtConfigs::EnableDarkMode) {
-            SetWindowTheme(hTree, L"DarkMode_Explorer", NULL);
+            if (!DarkTheme::ApplyNativeControlTheme(hTree))
+                SetWindowTheme(hTree, L"DarkMode_Explorer", NULL);
             ::SetWindowLong(hTree, GWL_STYLE, treeStyle);
             ::SendMessage(hTree, TVM_SETBKCOLOR, 0, RGB(32, 32, 32));
             ::SendMessage(hTree, TVM_SETTEXTCOLOR, 0, RGB(220, 220, 220));
@@ -988,6 +989,7 @@ DEFINE_HOOK(4D2680, CMyViewFrame_OnCreateClient, 5)
 
                 if (bRes = pThis->StatusBar.CreateEx(pThis, 0x900))
                 {
+                    DarkTheme::ApplyNativeControlTheme(pThis->StatusBar.GetSafeHwnd());
                     pThis->ppmfc::CFrameWnd::OnCreateClient(lpcs, pContent);
                 }
             }

@@ -1651,6 +1651,7 @@ DEFINE_HOOK(47FACE, CLoading_OnInitDialog_ProgramInfo, 7)
 
 	pThis->CSCVersion.SetWindowText(LOADING_VERSION);
 	pThis->CSCBuiltby.SetWindowText(LOADING_AUTHOR);
+	DarkTheme::ApplyNativeControlTheme(::GetDlgItem(pThis->GetSafeHwnd(), 1101));
 	pThis->SetDlgItemText(1300, LOADING_WEBSITE);
 
 	return 0;

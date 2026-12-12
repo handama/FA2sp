@@ -2675,6 +2675,11 @@ void VirtualComboBoxEx::Attach(HWND hwnd, bool allowFreeText)
     hEdit = cbi.hwndItem;
     hList = cbi.hwndList;
 
+    // Install the theme proc below ComboProc so virtual selection and edit
+    // colors still take precedence over the default control behavior.
+    if (ExtConfigs::EnableDarkMode)
+        DarkTheme::AttachToComboBox(hCombo, true);
+
     SetWindowLongPtr(hCombo, GWLP_USERDATA, (LONG_PTR)this);
     oldComboProc = (WNDPROC)SetWindowLongPtr(hCombo, GWLP_WNDPROC, (LONG_PTR)ComboProc);
 
@@ -2692,9 +2697,11 @@ void VirtualComboBoxEx::Attach(HWND hwnd, bool allowFreeText)
     m_programmaticPostDropdown = false;
     m_sortMenuOpen = false;
     m_allowFreeText = allowFreeText;
-    RefreshList();
+    RefreshList(false);
 
 	VirtualComboBoxExMap[hCombo] = this;
+    if (ExtConfigs::EnableDarkMode)
+        InvalidateRect(hCombo, nullptr, TRUE);
 }
 
 void VirtualComboBoxEx::SetAutoSearchRestriction(bool* restrict)
@@ -2998,7 +3005,7 @@ void VirtualComboBoxEx::AddStrings(const std::vector<FString>& ret, const char* 
     m_cachedMaxWidth = 0;
     m_dashIdSort = DashIdSort::Unchecked;
     m_listDirty = true;
-    RefreshList();
+    RefreshList(false);
 
     if(oriText)
         SendMessage(hCombo, CB_SETCURSEL, index, NULL);
@@ -3259,7 +3266,7 @@ void VirtualComboBoxEx::Clear()
     m_dashIdSort = DashIdSort::Unchecked;
     m_listDirty = true;
     if (m_sortKey.empty() || IsWindowVisible(hList))
-        RefreshList();
+        RefreshList(false);
 }
 
 int VirtualComboBoxEx::GetCurSel() const
@@ -3335,12 +3342,28 @@ static void SortLabelRows(std::span<VCBItemEntry> entries, std::vector<int>& row
     });
 }
 
-void VirtualComboBoxEx::RefreshList()
+bool VirtualComboBoxEx::CanDeferList() const
 {
-    if (!m_listDirty)
-        return;
+    // Editable combos display the selection in a separate edit control.
+    // Other styles may need the native selected row even when closed.
+    return hEdit && hEdit != hCombo && hList && !IsWindowVisible(hList);
+}
 
+void VirtualComboBoxEx::RefreshList(bool requireNative)
+{
+    if (m_listDirty)
+        RebuildRows();
+    if (m_nativeListDirty && (requireNative || !CanDeferList()))
+    {
+        m_nativeListDirty = false;
+        SyncListCount();
+    }
+}
+
+void VirtualComboBoxEx::RebuildRows()
+{
     m_listDirty = false;
+    m_nativeListDirty = true;
     filtered.clear();
     const auto entries = Items();
     filtered.reserve(entries.size());
@@ -3379,12 +3402,12 @@ void VirtualComboBoxEx::RefreshList()
         if (canSort)
             SortLabelRows(MutableItems(), filtered, order, numericIds);
     }
-
-    SyncListCount();
 }
 
 int VirtualComboBoxEx::FindVisibleRow(int itemIndex) const
 {
+    if (itemIndex < 0)
+        return LB_ERR;
     const auto it = std::find(filtered.begin(), filtered.end(), itemIndex);
     return it == filtered.end() ? LB_ERR : (int)(it - filtered.begin());
 }
@@ -3395,15 +3418,32 @@ void VirtualComboBoxEx::SyncListCount()
         return;
 
     TempValueHolder<bool> fixingSelection(m_inFixSelection, true);
-    if (SendMessage(hList, LB_GETCOUNT, 0, 0) != (LRESULT)filtered.size())
+    int count = (int)SendMessage(hList, LB_GETCOUNT, 0, 0);
+    const int wanted = (int)filtered.size();
+    if (count != wanted)
     {
         SendMessage(hList, WM_SETREDRAW, FALSE, 0);
-        SendMessage(hList, LB_RESETCONTENT, 0, 0);
-        SendMessage(hList, LB_INITSTORAGE, filtered.size(), filtered.size() * 32);
-
-        for (size_t i = 0; i < filtered.size(); ++i)
-            SendMessageA(hList, LB_ADDSTRING, 0, (LPARAM)"");
-
+        // Rows are identical placeholders. Only the filtered index maps them
+        // to actual items. Keep the common prefix when the filter changes.
+        if (count < 0 || count - wanted > wanted)
+        {
+            SendMessage(hList, LB_RESETCONTENT, 0, 0);
+            count = 0;
+        }
+        if (count < wanted)
+        {
+            const int added = wanted - count;
+            SendMessage(hList, LB_INITSTORAGE, added, added * 32);
+            for (int i = 0; i < added; ++i)
+                SendMessageA(hList, LB_ADDSTRING, 0, (LPARAM)"");
+        }
+        else
+        {
+            while (count > wanted)
+                SendMessage(hList, LB_DELETESTRING, --count, 0);
+        }
+        if (wanted)
+            SendMessage(hList, LB_SETTOPINDEX, 0, 0);
         SendMessage(hList, WM_SETREDRAW, TRUE, 0);
     }
 
@@ -3641,6 +3681,8 @@ int VirtualComboBoxEx::CalcMaxItemWidth()
 
         if (itemW > maxW)
             maxW = itemW;
+        if (maxW >= ExtConfigs::AdjustDropdownWidth_Max)
+            break;
     }
 
     SelectObject(hdc, oldFont);
@@ -3656,6 +3698,10 @@ int VirtualComboBoxEx::CalcMaxItemWidth()
 
 int VirtualComboBoxEx::CalcItemWidth(int index)
 {
+    // A pending full measurement must include earlier entries. Measuring
+    // only a later insertion would turn a partial width into a cache hit.
+    if (!m_cachedMaxWidth && m_nativeListDirty && CanDeferList())
+        return 0;
     if (index < 0 || index >= (int)Items().size())
         return 0;
 
@@ -3733,7 +3779,7 @@ void VirtualComboBoxEx::SetDropWidthMode(DropWidthMode mode)
 
 int VirtualComboBoxEx::GetAdjacentItemIndex(int index)
 {
-    RefreshList();
+    RefreshList(false);
     const int row = FindVisibleRow(index);
     if (row == LB_ERR)
         return filtered.empty() ? -1 : filtered.front();
@@ -3881,9 +3927,25 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
         pThis->Detach();
         return CallWindowProc(original, hwnd, msg, wParam, lParam);
     }
+    // Populate the native list before the combo sizes its popup. Filtering,
+    // arrow navigation and the mouse wheel also call RefreshList directly.
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+        pThis->RefreshList();
+        break;
+    case CB_SHOWDROPDOWN:
+        if (wParam)
+            pThis->RefreshList();
+        break;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+        if (wParam == VK_F4 || wParam == VK_DOWN || wParam == VK_UP ||
+            wParam == VK_PRIOR || wParam == VK_NEXT)
+            pThis->RefreshList();
+        break;
     case CB_SETCURSEL:
     {
-        const bool deferList = pThis->m_listDirty && pThis->m_sharedItems && !IsWindowVisible(pThis->hList);
+        const bool deferList = (pThis->m_listDirty || pThis->m_nativeListDirty) && pThis->CanDeferList();
         if (!deferList)
             pThis->RefreshList();
         const int idx = (int)wParam;
@@ -5122,6 +5184,16 @@ void TransparencyHelper::SetTransparency(HWND hWnd, int alpha)
 	{
 		dwEx |= WS_EX_LAYERED;
 		::SetWindowLong(hWnd, GWL_EXSTYLE, dwEx);
+	}
+	else
+	{
+		// Reapplying the same alpha on every mouse move recomposes the window.
+		// Query the HWND itself since multiple instances can change opacity.
+		BYTE current = 0;
+		DWORD flags = 0;
+		if (::GetLayeredWindowAttributes(hWnd, nullptr, &current, &flags)
+			&& flags == LWA_ALPHA && current == alpha)
+			return;
 	}
 	::SetLayeredWindowAttributes(hWnd, 0, alpha, LWA_ALPHA);
 }

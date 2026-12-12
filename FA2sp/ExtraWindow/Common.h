@@ -552,6 +552,7 @@ private:
     DashIdSort m_dashIdSort = DashIdSort::Unchecked;
     FString m_filterText;
     bool m_listDirty = true;
+    bool m_nativeListDirty = true;
     bool m_sortMenuOpen = false;
     bool m_showSubtext = true;
     bool m_allowFreeText = false;
@@ -571,7 +572,9 @@ private:
 
 private:
     void Filter(const char* text);
-    void RefreshList();
+    bool CanDeferList() const;
+    void RebuildRows();
+    void RefreshList(bool requireNative = true);
     std::span<const VCBItemEntry> Items() const;
     std::span<VCBItemEntry> MutableItems();
     void UseSharedItems(std::shared_ptr<SharedItems> shared, int offset, int maxWidth = 0);

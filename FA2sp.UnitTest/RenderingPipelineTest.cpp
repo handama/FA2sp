@@ -1,0 +1,330 @@
+#include "TestCommon.h"
+#include "Ext/CIsoView/OrderedQuadPass.h"
+#include "Ext/CIsoView/RenderPreparation.h"
+#include "Ext/CMapData/IndexedCellStore.h"
+#include "Ext/CIsoView/SoftwareShadow.h"
+#include "Miscs/SHPFrame.h"
+
+#include <array>
+#include <limits>
+#include <vector>
+
+TEST(OrderedQuadPassTest, PreservesInterleavedTexturesEqualDepthAndFinalState)
+{
+    struct Quad
+    {
+        int id, texture, depth;
+        float x;
+        bool overlap;
+    };
+    const Quad quads[] = {
+        {0, 7, 10, 0, true}, {1, 1, 10, 0, true}, {2, 7, 8, -3, true},
+        {3, 1, 7, 0, false}, {4, 7, 10, 0, true}, {5, 3, 9, 1.5f, true},
+        {6, 5, 7, 4, true}, {7, 1, 10, 0, false}
+    };
+    std::vector<const Quad*> commands;
+    for (const auto& quad : quads)
+        commands.push_back(&quad);
+
+    std::vector<int> applied, drawn;
+    OrderedQuadPass::Submit(commands, [](const Quad& q) { return q.overlap; },
+        [](const Quad& q, float (&m)[16]) {
+            m[0] = m[5] = 1;
+            m[12] = q.x;
+            m[13] = 0;
+            m[14] = float(q.depth);
+        },
+        [&](const Quad& q, const float (&m)[16]) {
+            EXPECT_EQ(m[12], q.x);
+            EXPECT_EQ(m[14], float(q.depth));
+            applied.push_back(q.id);
+        },
+        [&] { drawn.push_back(applied.back()); });
+
+    EXPECT_EQ(drawn, (std::vector<int>{0, 1, 4, 5}));
+    EXPECT_EQ(applied, (std::vector<int>{0, 1, 4, 5, 6}));
+}
+
+TEST(OrderedQuadPassTest, ReusesSlotsWithoutMovingDrawsAcrossStencilChanges)
+{
+    using namespace OrderedQuadPass;
+    std::vector<TextureBatch> batches;
+    EXPECT_EQ(AppendTexture(batches, 1, 7), 0u);
+    EXPECT_EQ(AppendTexture(batches, 1, 3), 1u);
+    EXPECT_EQ(AppendTexture(batches, 1, 7), 0u);
+    EXPECT_EQ(AppendTexture(batches, 129, 7), 0u);
+    EXPECT_EQ(AppendTexture(batches, 1, 3), 0u);
+    ASSERT_EQ(batches.size(), 3u);
+    EXPECT_EQ(batches[0].count, 3u);
+    EXPECT_EQ(batches[0].textureCount, 2u);
+    EXPECT_EQ(batches[1].ref, 129);
+    EXPECT_EQ(batches[2].textures[0], 3u);
+}
+
+TEST(OrderedQuadPassTest, FullBatchAcceptsRepeatsAndSplitsBeforeFirstNewTexture)
+{
+    using namespace OrderedQuadPass;
+    std::vector<TextureBatch> batches;
+    for (unsigned slot = 0; slot < TextureBatch::Capacity; ++slot)
+        ASSERT_EQ(AppendTexture(batches, 5, slot + 10), slot);
+    EXPECT_EQ(AppendTexture(batches, 5, 12), 2u);
+    EXPECT_EQ(AppendTexture(batches, 5, 90), 0u);
+    EXPECT_EQ(AppendTexture(batches, 5, 12), 1u);
+    ASSERT_EQ(batches.size(), 2u);
+    EXPECT_EQ(batches[0].count, TextureBatch::Capacity + 1);
+    EXPECT_EQ(batches[1].count, 2u);
+    EXPECT_EQ(batches[1].textures[0], 90u);
+    EXPECT_EQ(batches[1].textures[1], 12u);
+}
+
+TEST(OrderedQuadPassTest, CullsOnlyStrictlyOutsideTheViewport)
+{
+    using OrderedQuadPass::IsQuadOutsideClip;
+    EXPECT_FALSE(IsQuadOutsideClip(-1.5f, 0, 1, 1));
+    EXPECT_FALSE(IsQuadOutsideClip(0, 1.5000005f, 1, -1));
+    EXPECT_TRUE(IsQuadOutsideClip(-1.51f, 0, -1, 1));
+    EXPECT_TRUE(IsQuadOutsideClip(0, 1.51f, 1, 1));
+    EXPECT_FALSE(IsQuadOutsideClip(std::numeric_limits<float>::infinity(), 2, 1, 1));
+}
+
+TEST(SHPFrameTest, RowCopiesMatchPerPixelClippingAndClearPadding)
+{
+    for (int w : {1, 4, 7})
+    for (int h : {1, 3, 6})
+    for (int x = -w; x <= 4; ++x)
+    for (int y = -h; y <= 3; ++y)
+    {
+        std::vector<unsigned char> src(w * h);
+        for (int i = 0; i < w * h; ++i)
+            src[i] = static_cast<unsigned char>(i % 7);
+        std::array<unsigned char, 12> dst;
+        dst.fill(0xff);
+        SHPFrame::CopyToCanvas(dst.data(), 4, 3, src.data(), x, y, w, h);
+        for (int j = 0; j < 3; ++j)
+        for (int i = 0; i < 4; ++i)
+        {
+            const bool inside = i >= x && i < x + w && j >= y && j < y + h;
+            const int expected = inside ? src[(j - y) * w + i - x] : 0;
+            ASSERT_EQ(dst[j * 4 + i], expected);
+        }
+    }
+}
+
+TEST(SHPFrameTest, RowBoundsMatchLegacyPixelScanIncludingEmptyAndSingleColumn)
+{
+    struct Row { short First, Last; };
+    struct Image
+    {
+        Row pPixelValidRanges[3];
+        short ValidX, ValidY, ValidWidth, ValidHeight;
+    };
+    for (int w = 1; w <= 4; ++w)
+    for (int mask = 0; mask < (1 << (w * 3)); ++mask)
+    {
+        Image image{};
+        unsigned char data[12]{};
+        int left = w - 1, top = 2, right = 0, bottom = 0;
+        for (int y = 0; y < 3; ++y)
+        {
+            auto& row = image.pPixelValidRanges[y];
+            row.First = static_cast<short>(w - 1);
+            for (int x = 0; x < w; ++x)
+            {
+                if (!(mask & (1 << (y * w + x))))
+                    continue;
+                data[y * w + x] = 1;
+                row.First = (std::min)(row.First, static_cast<short>(x));
+                row.Last = static_cast<short>(x);
+                left = (std::min)(left, x);
+                right = (std::max)(right, x);
+                top = (std::min)(top, y);
+                bottom = y;
+            }
+        }
+        ASSERT_EQ(SHPFrame::UpdateBounds(image, data, w, 3), mask != 0);
+        ASSERT_EQ(image.ValidX, left);
+        ASSERT_EQ(image.ValidY, top);
+        ASSERT_EQ(image.ValidWidth, right - left + 1);
+        ASSERT_EQ(image.ValidHeight, bottom - top + 1);
+    }
+}
+
+TEST(SHPFrameTest, ZeroDimensionsNeedNoRowStorage)
+{
+    struct Row { short First, Last; };
+    struct Image
+    {
+        Row* pPixelValidRanges = nullptr;
+        short ValidX, ValidY, ValidWidth, ValidHeight;
+    } image{};
+
+    EXPECT_FALSE(SHPFrame::UpdateBounds(image, nullptr, 0, 3));
+    EXPECT_EQ(image.ValidX, -1);
+    EXPECT_EQ(image.ValidY, 2);
+    EXPECT_FALSE(SHPFrame::UpdateBounds(image, nullptr, 3, 0));
+    EXPECT_EQ(image.ValidX, 2);
+    EXPECT_EQ(image.ValidY, -1);
+}
+
+TEST(OrderedQuadPassTest, InstanceRunsNeverCrossAStencilOrTextureChange)
+{
+    struct Quad
+    {
+        int texRes, pCustomDSState;
+        struct { int stencilRef; } params;
+        int depth;
+    };
+    const Quad quads[] = {
+        {1, 2, {0}, 12}, {1, 2, {0}, 12}, {1, 2, {0}, 8}, {1, 2, {1}, 8},
+        {1, 3, {1}, 8}, {2, 3, {1}, 8}, {1, 3, {1}, 8}, {1, 3, {1}, 9}
+    };
+    std::vector<const Quad*> sequence;
+    for (const auto& q : quads)
+        sequence.push_back(&q);
+    const std::span<const Quad* const> commands(sequence);
+    std::vector<size_t> ends;
+    for (size_t i = 0; i < commands.size();)
+    {
+        i = OrderedQuadPass::StencilBatchEnd(commands, i);
+        ends.push_back(i);
+    }
+    EXPECT_EQ(ends, (std::vector<size_t>{3, 4, 5, 6, 8}));
+    EXPECT_EQ(OrderedQuadPass::StencilBatchEnd(commands.first(2), 0), 2u);
+}
+
+TEST(SoftwareShadowTest, RepeatedLayersShareCoverageAndLastWriterSetsHeight)
+{
+    using namespace SoftwareShadow;
+    unsigned char mask[3]{}, heights[3]{};
+    const unsigned char first[] = {1, 1, 0}, second[] = {2, 0, 0};
+    MarkRow(first, 3, Layer::Terrain, mask, heights, 5);
+    MarkRow(second, 3, Layer::Overlay, mask, heights, 2);
+    MarkRow(first, 3, Layer::Terrain, mask, heights, 1);
+    EXPECT_EQ(Attenuation[mask[0]], 63);
+    EXPECT_EQ(Attenuation[mask[1]], 127);
+    EXPECT_EQ(Attenuation[mask[2]], 256);
+    EXPECT_EQ(heights[0], 1);
+    EXPECT_EQ(heights[1], 1);
+    EXPECT_EQ(heights[2], 0);
+}
+
+TEST(SoftwareShadowTest, PackedRowsMatchThreeMasksIncludingDepthCutoffAndTail)
+{
+    using namespace SoftwareShadow;
+    for (bool precise : {false, true})
+    for (int width = 1; width <= 65; ++width)
+    {
+        std::array<unsigned char, 65> masks{}, heights{};
+        std::array<CellHeight, 65> cells{};
+        std::array<unsigned char, 65 * 4> surface{};
+        surface.fill(211);
+        auto expected = surface;
+        for (int x = 0; x < width; ++x)
+        {
+            masks[x] = static_cast<unsigned char>(x % 8);
+            heights[x] = static_cast<unsigned char>(x % 5);
+            cells[x] = 30 * heights[x] + 29 + x % 3;
+            if (precise && cells[x] > 30 * heights[x] + 30)
+                continue;
+            int factor = 256;
+            for (int bit : {1, 2, 4})
+                if (masks[x] & bit)
+                    factor = factor * 127 / 255;
+            for (int c = 0; c < 3; ++c)
+                expected[x * 4 + c] = static_cast<unsigned char>(211 * factor / 256);
+        }
+        DrawRow(surface.data(), masks.data(), width, precise ? heights.data() : nullptr,
+            precise ? cells.data() : nullptr);
+        ASSERT_EQ(surface, expected);
+    }
+}
+
+TEST(RenderPreparationTest, IndexedCellsSurviveRehashAndForgetErasedRecords)
+{
+    struct Record
+    {
+        int value = 0;
+        bool IsEmpty() const { return value == 0; }
+    };
+    IndexedCellStore<Record> cells;
+    cells.Reset(128);
+    auto* first = &cells.Get(0);
+    first->value = 7;
+    for (int i = 1; i < 3000; ++i)
+        cells.Get(i).value = i;
+    cells.Get(-1).value = 2;
+    EXPECT_EQ(first, cells.Find(0));
+    EXPECT_EQ(first->value, 7);
+    cells.ClearFields([](auto& record) { if (record.value % 2 == 0) record.value = 0; });
+    EXPECT_EQ(nullptr, cells.Find(-1));
+    EXPECT_EQ(nullptr, cells.Find(42));
+    EXPECT_EQ(nullptr, cells.Find(128));
+    EXPECT_EQ(&cells.Get(129), cells.Find(129));
+    cells.Get(43).value = 0;
+    cells.PruneIfEmpty(43);
+    EXPECT_EQ(nullptr, cells.Find(43));
+    cells.Get(43).value = 3;
+    EXPECT_EQ(3, cells.Find(43)->value);
+    cells.Reset(1);
+    EXPECT_TRUE(cells.Entries().empty());
+    EXPECT_EQ(nullptr, cells.Find(0));
+    EXPECT_EQ(nullptr, cells.Find(43));
+}
+
+TEST(RenderPreparationTest, RepeatedTileBlocksKeepTheirOwnDataAcrossCollisions)
+{
+    std::array<int, 2049> blocks{};
+    std::unordered_map<int*, int> data;
+    RenderPreparation::FrameTileBlocks cache(data);
+    for (int i = 0; i < static_cast<int>(blocks.size()); ++i)
+        cache.Get(&blocks[i]) = i;
+    for (int i = 0; i < static_cast<int>(blocks.size()); ++i)
+        ASSERT_EQ(i, cache.Get(&blocks[i]));
+    data[&blocks[0]] = 42;
+    EXPECT_EQ(42, cache.Get(&blocks[0]));
+}
+
+TEST(RenderPreparationTest, PreservesSingleStepPropagationAndSideHeightThreshold)
+{
+    struct Cell { unsigned char Height = 0; struct { bool RedrawTerrain = false; } Flag; };
+    struct Map
+    {
+        Cell cells[5][5];
+        bool IsCoordInMap(int x, int y) { return x >= 0 && x < 5 && y >= 0 && y < 5; }
+        Cell* GetCellAt(int x, int y) { return &cells[x][y]; }
+    } map;
+    using RenderPreparation::NeedsTerrainRedraw;
+    map.cells[2][2].Flag.RedrawTerrain = true;
+    EXPECT_TRUE(NeedsTerrainRedraw(map, 3, 3, 1, 1));
+    map.cells[2][2].Height = 2;
+    map.cells[2][3].Flag.RedrawTerrain = true;
+    EXPECT_FALSE(NeedsTerrainRedraw(map, 3, 3, 1, 1));
+    EXPECT_TRUE(NeedsTerrainRedraw(map, 3, 3, 2, 2));
+    EXPECT_FALSE(NeedsTerrainRedraw(map, 3, 3, 12, 2));
+    EXPECT_FALSE(NeedsTerrainRedraw(map, 0, 0, 3, 4));
+}
+
+TEST(RenderPreparationTest, ChecksRectangularAndCustomFootprintsInMapAxes)
+{
+    struct Cell { int Aircraft = -1, Unit = -1, Infantry[3] = {-1, -1, -1}; };
+    struct Map
+    {
+        Cell cells[4][4];
+        Cell* TryGetCellAt(int x, int y) { return &cells[x][y]; }
+    } map;
+    struct Offset { int X, Y; };
+    struct Foundation
+    {
+        int Width = 3, Height = 1;
+        std::vector<Offset>* Foundations = nullptr;
+        bool IsCustomFoundation() const { return Foundations != nullptr; }
+    } foundation;
+    using RenderPreparation::HasOccupants;
+    map.cells[1][3].Infantry[2] = 7;
+    EXPECT_TRUE(HasOccupants(map, foundation, 1, 1));
+    std::vector<Offset> offsets{{0, 2}, {1, 1}};
+    foundation.Foundations = &offsets;
+    EXPECT_FALSE(HasOccupants(map, foundation, 1, 1));
+    map.cells[3][1].Aircraft = 0;
+    EXPECT_TRUE(HasOccupants(map, foundation, 1, 1));
+}

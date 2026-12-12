@@ -1172,9 +1172,4 @@ public:
     static std::vector<CUnitDataFS> UnitDatasExt;
     static std::vector<CAircraftDataFS> AircraftDatasExt;
     static std::vector<CBuildingDataFS> BuildingDatasExt;
-
-private:
-    using ColdCellMap = std::unordered_map<int, CellDataExtColdData>;
-    static ColdCellMap CellDataExtColds;
-    static ColdCellMap::iterator EraseCold(ColdCellMap::iterator entry);
 };

@@ -466,6 +466,9 @@
     <ClInclude Include="FA2sp\Ext\CIsoView\MapExport.h" />
     <ClInclude Include="FA2sp\Ext\CIsoView\MapPngEncoder.h" />
     <ClInclude Include="FA2sp\Ext\CIsoView\DirectXCore.h" />
+    <ClInclude Include="FA2sp\Ext\CIsoView\OrderedQuadPass.h" />
+    <ClInclude Include="FA2sp\Ext\CIsoView\RenderPreparation.h" />
+    <ClInclude Include="FA2sp\Ext\CIsoView\SoftwareShadow.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\HeightGenerator.h" />
     <ClInclude Include="FA2sp\Ext\CMapD\Body.h" />
     <ClInclude Include="FA2sp\Ext\CTileSetBrowserView\Body.h" />
@@ -476,6 +479,7 @@
     <ClInclude Include="FA2sp\Ext\CLoading\Body.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\Body.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\MapFormat.h" />
+    <ClInclude Include="FA2sp\Ext\CMapData\IndexedCellStore.h" />
     <ClInclude Include="FA2sp\Ext\CMapValidator\Body.h" />
     <ClInclude Include="FA2sp\Ext\CMinimap\Body.h" />
     <ClInclude Include="FA2sp\Ext\COptions\Body.h" />
@@ -522,6 +526,7 @@
     <ClInclude Include="FA2sp\Miscs\Exception.h" />
     <ClInclude Include="FA2sp\Miscs\MultiSelection.h" />
     <ClInclude Include="FA2sp\Miscs\MapLighting.h" />
+    <ClInclude Include="FA2sp\Miscs\SHPFrame.h" />
     <ClInclude Include="FA2sp\Miscs\Palettes.h" />
     <ClInclude Include="FA2sp\Miscs\RemapColor.h" />
     <ClInclude Include="FA2sp\Miscs\AudioBagSound.h" />

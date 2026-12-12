@@ -25,5 +25,7 @@ public:
     static bool GetImageData(unsigned int nFacing, unsigned char*& pBuffer,
         VoxelRectangle& rect, const int F = 0, const int L = 0, const int H = 0,
         bool Shadow = false, int fireAngle = 0, bool mainBody = true, int slopeIndex = 0);
+    static bool GetImageAndShadow(unsigned int facing, unsigned char*& image, VoxelRectangle& rect,
+        unsigned char*& shadow, VoxelRectangle& shadowRect, bool mainBody, int fireAngle, int slopeIndex);
     static bool IsVPLLoaded();
 };

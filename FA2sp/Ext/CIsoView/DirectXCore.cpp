@@ -20,6 +20,14 @@ typedef void(APIENTRYP PFNGLBLENDFUNCIPROC)(GLuint buf, GLenum src, GLenum dst);
 static PFNGLBLENDFUNCIPROC glad_glBlendFunci = nullptr;
 #define glBlendFunci glad_glBlendFunci
 
+// The bundled glad loader exposes only GL 3.3. Resolve newer core calls
+// once per context, keeping the original path on older drivers.
+using DrawBaseInstanceProc = void (APIENTRY *)(GLenum, GLint, GLsizei, GLsizei, GLuint);
+using BindTexturesProc = void (APIENTRY *)(GLuint, GLsizei, const GLuint *);
+static DrawBaseInstanceProc glDrawArraysInstancedBaseInstance = nullptr;
+static BindTexturesProc glBindTextures = nullptr;
+static constexpr GLuint kStencilTextureUnit = 2;
+
 #pragma comment(lib, "d3dcompiler.lib")
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -1645,25 +1653,15 @@ static InstanceData MakeInstanceData(const DirectXCore::DrawCommand &cmd, float 
         1.0f - ((y + height * 0.5f) / vh) * 2.0f,
         cmd.depth * (1.0f / 16777216.0f),
         p.redMult, p.greenMult, p.blueMult, p.opacity,
-        p.mixR, p.mixG, p.mixB, p.mixFactor,
+        p.mixR, p.mixG, p.mixB, p.mixFactor, 0.0f,
         {}};
 }
 
-static bool IsQuadOutsideClip(float centerX, float centerY, float width, float height)
-{
-    // The quad has XY corners at +/-0.5 and W = 1. Leave a margin at
-    // the clip planes to cover rounding in the vertex shader.
-    constexpr float clipLimit = 1.000001f;
-    const float nearX = std::abs(centerX) - std::abs(width) * 0.5f;
-    const float nearY = std::abs(centerY) - std::abs(height) * 0.5f;
-    return (nearX > clipLimit || nearY > clipLimit) &&
-           std::isfinite(nearX) && std::isfinite(nearY);
-}
-
-void DirectXCore::DrawInstanceBatches(const std::vector<const DrawCommand *> &commands, float vw, float vh)
+size_t DirectXCore::DrawInstanceBatches(const std::vector<const DrawCommand *> &commands,
+                                       float vw, float vh, bool stencil)
 {
     if (commands.empty())
-        return;
+        return 0;
 
     // Upload the pass at once in the common case, with a bounded buffer for large viewports.
     constexpr UINT maxInstancesPerUpload = 16384;
@@ -1684,29 +1682,57 @@ void DirectXCore::DrawInstanceBatches(const std::vector<const DrawCommand *> &co
         }
     }
     if (!m_pInstanceVB)
-        return;
+        return 0;
 
     UINT strides[2] = {sizeof(QuadVertex), sizeof(InstanceData)};
     UINT offsets[2] = {0, 0};
     ID3D11Buffer *vbs[2] = {m_pQuadVB.Get(), m_pInstanceVB.Get()};
     m_pContext->IASetVertexBuffers(0, 2, vbs, strides, offsets);
 
+    std::vector<const DrawCommand *> visible;
+    if (stencil)
+        visible.reserve(required);
     DrawCommandSpan remaining(commands);
     while (!remaining.empty())
     {
         const auto chunk = remaining.first(std::min(remaining.size(), static_cast<size_t>(m_instanceVBCapacity)));
         D3D11_MAPPED_SUBRESOURCE mapped;
         if (FAILED(m_pContext->Map(m_pInstanceVB.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
-            return;
+            return commands.size() - remaining.size();
         auto *dst = static_cast<InstanceData *>(mapped.pData);
-        for (const DrawCommand *cmd : chunk)
-            *dst++ = MakeInstanceData(*cmd, vw, vh);
+        DrawCommandSpan batch = chunk;
+        if (stencil)
+        {
+            visible.clear();
+            for (size_t i = 0; i < chunk.size(); ++i)
+            {
+                const auto *cmd = chunk[i];
+                const auto instance = MakeInstanceData(*cmd, vw, vh);
+                // Keep the final bindings and any state inherited by the next quad.
+                if (i + 1 < remaining.size() && remaining[i + 1]->pCustomDSState &&
+                    OrderedQuadPass::IsQuadOutsideClip(instance.transX, instance.transY,
+                                                       instance.scaleX, instance.scaleY))
+                    continue;
+                visible.push_back(cmd);
+                *dst++ = instance;
+            }
+            batch = visible;
+        }
+        else
+        {
+            for (const DrawCommand *cmd : chunk)
+                *dst++ = MakeInstanceData(*cmd, vw, vh);
+        }
         m_pContext->Unmap(m_pInstanceVB.Get(), 0);
 
-        for (size_t first = 0; first < chunk.size();)
+        for (size_t first = 0; first < batch.size();)
         {
-            const size_t end = FindTextureBatchEnd(chunk, first);
-            const auto *tex = chunk[first]->texRes;
+            const size_t end = stencil ? OrderedQuadPass::StencilBatchEnd(batch, first)
+                                       : FindTextureBatchEnd(batch, first);
+            const auto *cmd = batch[first];
+            if (stencil && cmd->pCustomDSState)
+                SetDSStateTracked(cmd->pCustomDSState, std::max(cmd->params.stencilRef, 0));
+            const auto *tex = cmd->texRes;
             if (tex && tex->srv && m_pTrackedSRV != tex->srv.Get())
             {
                 m_pContext->PSSetShaderResources(0, 1, tex->srv.GetAddressOf());
@@ -1717,6 +1743,7 @@ void DirectXCore::DrawInstanceBatches(const std::vector<const DrawCommand *> &co
         }
         remaining = remaining.subspan(chunk.size());
     }
+    return commands.size();
 }
 
 void DirectXCore::RenderOffscreenContent()
@@ -1750,10 +1777,10 @@ void DirectXCore::RenderOffscreenContent()
     // Map UINT depth [0..N] to clip-space Z [0..0.9999].
     const float depthScale = 1.0f / 16777216.0f;
 
-    // -- Simplified single-quad draw (for stencil & effect phases) --
+    // Single-quad fallback if an instance buffer cannot be allocated or mapped.
     // Uses CPU-tracked DS state - NO OMGetDepthStencilState query.
     bool objectBufferBound = false;
-    auto DrawOneTracked = [&](const DrawCommand &cmd, bool cullOffscreen = false)
+    auto DrawOneTracked = [&](const DrawCommand &cmd)
     {
         TextureResource *tex = cmd.texRes;
         if (!tex || !tex->srv)
@@ -1776,8 +1803,6 @@ void DirectXCore::RenderOffscreenContent()
             UINT ref = (p.stencilRef >= 0) ? (UINT)p.stencilRef : 0;
             SetDSStateTracked(cmd.pCustomDSState, ref);
         }
-        if (cullOffscreen && IsQuadOutsideClip(ndc_centerX, ndc_centerY, ndc_width, ndc_height))
-            return;
 
         XMMATRIX world = XMMatrixScaling(ndc_width, ndc_height, 1.0f) *
                          XMMatrixTranslation(ndc_centerX, ndc_centerY, depthZ);
@@ -1805,6 +1830,23 @@ void DirectXCore::RenderOffscreenContent()
             m_pTrackedSRV = tex->srv.Get();
         }
         m_pContext->Draw(4, 0);
+    };
+
+    auto DrawStencilBatch = [&](const std::vector<const DrawCommand *> &pass)
+    {
+        if (pass.empty())
+            return;
+        size_t consumed = 0;
+        if (pass.size() > 1)
+        {
+            m_pContext->VSSetShader(m_pInstancedVS.Get(), nullptr, 0);
+            m_pContext->IASetInputLayout(m_pInstancedInputLayout.Get());
+            consumed = DrawInstanceBatches(pass, vw, vh, true);
+            m_pContext->VSSetShader(m_pVS.Get(), nullptr, 0);
+            m_pContext->IASetInputLayout(m_pInputLayout.Get());
+        }
+        for (; consumed < pass.size(); ++consumed)
+            DrawOneTracked(*pass[consumed]);
     };
 
     // ====================================================================
@@ -1845,8 +1887,7 @@ void DirectXCore::RenderOffscreenContent()
     }
     // ====================================================================
     // Phase 1: Instanced opaque (depth write ON, depth test ON)
-    //   Split: commands with custom DS state (stencil writes) are drawn
-    //   per-quad; plain commands use instanced batching.
+    //   Custom depth/stencil commands retain submission order throughout.
     // ====================================================================
     m_pContext->OMSetRenderTargets(1, m_OffscreenRTV.GetAddressOf(), m_pOffscreenDSV.Get());
     m_pContext->OMSetDepthStencilState(m_pDepthStateGE.Get(), 0);
@@ -1855,9 +1896,7 @@ void DirectXCore::RenderOffscreenContent()
     m_pContext->PSSetShader(m_pPS.Get(), nullptr, 0);
 
     // Write building/object height into stencil for Phase 1.5.
-    // Keep the last accepted command's bindings for following passes.
-    for (const DrawCommand *cmd : opaqueStencil)
-        DrawOneTracked(*cmd, cmd != opaqueStencil.back());
+    DrawStencilBatch(opaqueStencil);
 
     if (!opaquePlain.empty())
     {
@@ -1877,60 +1916,45 @@ void DirectXCore::RenderOffscreenContent()
     }
 
     // ====================================================================
-    // Phase 1.5: Stencil-aware draws (per-quad, state-tracked)
+    // Phase 1.5: Stencil-aware draws. No sorting across or within passes.
     // ====================================================================
     if (ExtConfigs::PreciseDepthCalculation && !stencilCmds.empty())
     {
+        // Reuse the completed opaque pass's storage for the filtered sequence.
+        auto &pass = opaqueStencil;
+        auto submit = [&](auto accepts)
+        {
+            pass.clear();
+            for (const auto *cmd : stencilCmds)
+                if (accepts(*cmd) && cmd->texRes && cmd->texRes->srv)
+                    pass.push_back(cmd);
+            DrawStencilBatch(pass);
+        };
+
         // -- Sub-phase a: Write stencil (no color) --
         m_pContext->OMSetBlendState(m_pBlendStateNoColor.Get(), nullptr, 0xffffffff);
-        for (const DrawCommand *cmd : stencilCmds)
-        {
-            if (cmd->params.bIsShadow || cmd->params.bIsOverlapShadow ||
-                !cmd->params.bWriteStencil || !cmd->bStencilOnly)
-                continue;
-            if (!cmd->texRes || !cmd->texRes->srv)
-                continue;
-            DrawOneTracked(*cmd);
-        }
+        submit([](const DrawCommand &cmd) {
+            return !cmd.params.bIsShadow && !cmd.params.bIsOverlapShadow &&
+                   cmd.params.bWriteStencil && cmd.bStencilOnly;
+        });
         m_pContext->OMSetBlendState(m_pBlendState.Get(), nullptr, 0xffffffff);
 
         // -- Sub-phase b: Read stencil (normal draw) --
-        const auto isRedraw = [](const DrawCommand *cmd)
-        {
-            return !cmd->params.bIsShadow && !cmd->params.bIsOverlapShadow &&
-                   !cmd->params.bWriteStencil && cmd->texRes && cmd->texRes->srv;
-        };
-        const auto lastRedraw = std::find_if(stencilCmds.rbegin(), stencilCmds.rend(), isRedraw);
-        if (lastRedraw != stencilCmds.rend())
-        {
-            for (const DrawCommand *cmd : stencilCmds)
-            {
-                if (isRedraw(cmd))
-                    DrawOneTracked(*cmd, cmd != *lastRedraw);
-            }
-        }
+        submit([](const DrawCommand &cmd) {
+            return !cmd.params.bIsShadow && !cmd.params.bIsOverlapShadow && !cmd.params.bWriteStencil;
+        });
 
         // -- Sub-phase c: Shadow objects (write stencil, no color) --
         m_pContext->OMSetBlendState(m_pBlendStateNoColor.Get(), nullptr, 0xffffffff);
-        for (const DrawCommand *cmd : stencilCmds)
-        {
-            if (!cmd->params.bIsShadow || cmd->params.bIsOverlapShadow || cmd->bStencilOnly)
-                continue;
-            if (!cmd->texRes || !cmd->texRes->srv)
-                continue;
-            DrawOneTracked(*cmd);
-        }
+        submit([](const DrawCommand &cmd) {
+            return cmd.params.bIsShadow && !cmd.params.bIsOverlapShadow && !cmd.bStencilOnly;
+        });
         m_pContext->OMSetBlendState(m_pBlendState.Get(), nullptr, 0xffffffff);
 
         // -- Sub-phase d: Overlap shadow draw --
-        for (const DrawCommand *cmd : stencilCmds)
-        {
-            if (!cmd->params.bIsOverlapShadow || cmd->bStencilOnly)
-                continue;
-            if (!cmd->texRes || !cmd->texRes->srv)
-                continue;
-            DrawOneTracked(*cmd);
-        }
+        submit([](const DrawCommand &cmd) {
+            return cmd.params.bIsOverlapShadow && !cmd.bStencilOnly;
+        });
 
         // -- Restore depth-stencil state --
         m_pContext->OMSetDepthStencilState(m_pDepthStateGE.Get(), 0);
@@ -2789,74 +2813,50 @@ void DirectXCore::DrawTexture(TextureResource *tex, const DrawParams &params)
     if (!tex)
         return;
 
-    DrawCommand cmd;
-    cmd.texRes = tex;
-    cmd.params = params;
+    // Construct in submission order, copying params directly into its final
+    // slot before using it (it may refer to an earlier queued command).
+    auto &cmd = m_drawCommands.emplace_back(tex, params);
+    auto &p = cmd.params;
     cmd.bIsEffect = tex->bIsIndexTexture;
-    cmd.bScreenSpace = params.bScreenSpace;
-    cmd.bAlwaysOnTop = params.bAlwaysOnTop;
+    cmd.bScreenSpace = p.bScreenSpace;
+    cmd.bAlwaysOnTop = p.bAlwaysOnTop;
     if (!ExtConfigs::PreciseDepthCalculation)
     {
-        cmd.params.bIsShadow = false;
-        cmd.params.bWriteStencil = false;
-        cmd.params.SetStencilRef(-1);
+        p.bIsShadow = false;
+        p.bWriteStencil = false;
+        p.SetStencilRef(-1);
     }
-    if (cmd.params.bScreenSpace)
+    if (p.bScreenSpace)
     {
-        cmd.params.bWriteStencil = false;
-        cmd.params.SetStencilRef(-1);
+        p.bWriteStencil = false;
+        p.SetStencilRef(-1);
     }
-    if (params.drawDepth != -1)
-    {
-        cmd.depth = params.drawDepth;
-    }
-    else
-    {
-        cmd.depth = params.bScreenSpace ? 0 : GetNextDepth();
-    }
+    cmd.depth = p.drawDepth != -1 ? static_cast<UINT>(p.drawDepth) : (p.bScreenSpace ? 0 : GetNextDepth());
+    if (p.stencilRef < 0)
+        return;
 
-    if (cmd.params.stencilRef >= 0)
+    if (p.bIsOverlapShadow)
     {
-        if (cmd.params.bIsOverlapShadow)
-        {
-            int shadowVal = cmd.params.stencilRef;
-            cmd.bStencilDraw = true;
-            cmd.bStencilOnly = false;
-            cmd.bIsOverlapShadow = true;
-            cmd.pCustomDSState = m_pDepthStateShadowRedraw.Get();
-            cmd.params.stencilRef = shadowVal;
-            cmd.params.drawDepth = cmd.depth;
-            m_drawCommands.push_back(cmd);
-        }
-        else if (cmd.params.bIsShadow)
-        {
-            int shadowVal = cmd.params.stencilRef | 0x80;
-            cmd.bStencilDraw = true;
-            cmd.bStencilOnly = false;
-            cmd.bIsShadowMark = true;
-            cmd.pCustomDSState = m_pDepthStateShadowMark.Get();
-            cmd.params.stencilRef = shadowVal;
-            m_drawCommands.push_back(cmd);
-        }
-        else if (cmd.params.bWriteStencil)
-        {
-            cmd.bStencilDraw = false;
-            cmd.pCustomDSState = m_pDepthStateObjectStencilWrite.Get();
-            UINT renderDepth = cmd.depth;
-            m_drawCommands.push_back(cmd);
-        }
-        else
-        {
-            cmd.bStencilDraw = true;
-            cmd.pCustomDSState = m_pDepthStateTerrainRedraw.Get();
-            m_drawCommands.push_back(cmd);
-        }
+        cmd.bStencilDraw = true;
+        cmd.bIsOverlapShadow = true;
+        cmd.pCustomDSState = m_pDepthStateShadowRedraw.Get();
+        p.drawDepth = cmd.depth;
+    }
+    else if (p.bIsShadow)
+    {
+        cmd.bStencilDraw = true;
+        cmd.bIsShadowMark = true;
+        cmd.pCustomDSState = m_pDepthStateShadowMark.Get();
+        p.stencilRef |= 0x80;
+    }
+    else if (p.bWriteStencil)
+    {
+        cmd.pCustomDSState = m_pDepthStateObjectStencilWrite.Get();
     }
     else
     {
-        cmd.bStencilDraw = false;
-        cmd.pCustomDSState = nullptr;
-        m_drawCommands.push_back(cmd);
+        cmd.bStencilDraw = true;
+        cmd.pCustomDSState = m_pDepthStateTerrainRedraw.Get();
     }
 }
 
@@ -4511,7 +4511,8 @@ layout(location = 1) in vec2 inUV;
 layout(location = 2) in vec4 iD0; // scaleX, scaleY, transX, transY
 layout(location = 3) in vec4 iD1; // depthZ, colorMul.rgb
 layout(location = 4) in vec4 iD2; // colorMul.a, mixColor.rgb
-layout(location = 5) in vec4 iD3; // mixFactor, _, _, _
+layout(location = 5) in vec4 iD3; // mixFactor, textureSlot, _, _
+flat out int vTextureSlot;
 out vec2 vUV;
 out vec4 vColorMul;
 out vec4 vMixColor;
@@ -4526,6 +4527,39 @@ void main() {
     vColorMul = vec4(iD1.yzw, iD2.x);
     vMixColor = vec4(iD2.yzw, 1.0);
     vMixFactor = iD3.x;
+    vTextureSlot = int(iD3.y);
+}
+)";
+
+// GLSL 3.30 requires constant sampler indices. Map sprites have just level
+// zero, so use an explicit LOD in branches with non-uniform control flow.
+static const char *kGLSL_StencilPS = R"(#version 330 core
+uniform sampler2D textures[8];
+flat in int vTextureSlot;
+in vec2 vUV;
+in vec4 vColorMul;
+in vec4 vMixColor;
+in float vMixFactor;
+layout(location = 0) out vec4 outColor;
+vec4 sampleSprite() {
+    switch (vTextureSlot) {
+    case 0: return textureLod(textures[0], vUV, 0.0);
+    case 1: return textureLod(textures[1], vUV, 0.0);
+    case 2: return textureLod(textures[2], vUV, 0.0);
+    case 3: return textureLod(textures[3], vUV, 0.0);
+    case 4: return textureLod(textures[4], vUV, 0.0);
+    case 5: return textureLod(textures[5], vUV, 0.0);
+    case 6: return textureLod(textures[6], vUV, 0.0);
+    default: return textureLod(textures[7], vUV, 0.0);
+    }
+}
+void main() {
+    vec4 texColor = sampleSprite();
+    vec3 multRGB = texColor.rgb * vColorMul.rgb;
+    vec3 finalRGB = mix(multRGB, vMixColor.rgb, vMixFactor);
+    float finalAlpha = texColor.a * vColorMul.a;
+    if (finalAlpha < 1.0/255.0) discard;
+    outColor = vec4(finalRGB, finalAlpha);
 }
 )";
 
@@ -4870,6 +4904,29 @@ bool DirectXCore::GL_Init(HWND hwnd)
         return false;
     }
 
+    const auto version = GLVersion.major * 10 + GLVersion.minor;
+    // A requested 3.3 core context can expose the same calls via ARB.
+    bool baseInstance = version >= 42;
+    bool multiBind = version >= 44;
+    if (!multiBind || !baseInstance)
+    {
+        GLint count = 0;
+        glGetIntegerv(GL_NUM_EXTENSIONS, &count);
+        for (GLint i = 0; i < count && (!baseInstance || !multiBind); ++i)
+        {
+            const auto *name = reinterpret_cast<const char *>(glGetStringi(GL_EXTENSIONS, i));
+            if (name)
+            {
+                baseInstance |= std::strcmp(name, "GL_ARB_base_instance") == 0;
+                multiBind |= std::strcmp(name, "GL_ARB_multi_bind") == 0;
+            }
+        }
+    }
+    glDrawArraysInstancedBaseInstance = baseInstance
+        ? reinterpret_cast<DrawBaseInstanceProc>(wglGetProcAddress("glDrawArraysInstancedBaseInstance")) : nullptr;
+    glBindTextures = multiBind
+        ? reinterpret_cast<BindTexturesProc>(wglGetProcAddress("glBindTextures")) : nullptr;
+
     // Load extension: glBlendFunci (ARB_draw_buffers_blend)
     glad_glBlendFunci = (PFNGLBLENDFUNCIPROC)wglGetProcAddress("glBlendFunci");
     if (!glad_glBlendFunci)
@@ -4940,7 +4997,7 @@ void DirectXCore::GL_Cleanup()
 
         // Delete shader programs
         GLuint progs[] = {
-            m_glProgMain, m_glProgInstanced, m_glProgEffect,
+            m_glProgMain, m_glProgInstanced, m_glProgStencil, m_glProgEffect,
             m_glProgComposite, m_glProgFinal, m_glProgLine,
             m_glProgAlphaAccum, m_glProgAlphaAccumNI, m_glProgLineMod, m_glProgShadowDarken};
         for (GLuint p : progs)
@@ -4999,7 +5056,7 @@ void DirectXCore::GL_Cleanup()
     }
     m_hGLRC = nullptr;
 
-    m_glProgMain = m_glProgInstanced = m_glProgEffect = 0;
+    m_glProgMain = m_glProgInstanced = m_glProgStencil = m_glProgEffect = 0;
     m_glProgComposite = m_glProgFinal = m_glProgLine = 0;
     m_glProgAlphaAccum = m_glProgAlphaAccumNI = m_glProgLineMod = m_glProgShadowDarken = 0;
     m_glVAOQuad = m_glVAOFullscreen = m_glVAOLine = m_glVAOInstance = 0;
@@ -5070,6 +5127,29 @@ bool DirectXCore::GL_CreateShaders()
         return false;
     }
 
+    // Optional. Keep units 0 and 1 for the existing tracked bindings.
+    if (GL_CompileAndLinkProgram(kGLSL_InstancedVS, kGLSL_StencilPS, &m_glProgStencil))
+    {
+        const GLint location = glGetUniformLocation(m_glProgStencil, "textures[0]");
+        if (location >= 0)
+        {
+            static_assert(OrderedQuadPass::TextureBatch::Capacity == 8); // kGLSL_StencilPS
+            GLint units[OrderedQuadPass::TextureBatch::Capacity];
+            for (GLuint i = 0; i < std::size(units); ++i)
+                units[i] = kStencilTextureUnit + i;
+            GL_UseProgramTracked(m_glProgStencil);
+            glUniform1iv(location, std::size(units), units);
+            GL_UseProgramTracked(0);
+        }
+        else
+        {
+            glDeleteProgram(m_glProgStencil);
+            m_glProgStencil = 0;
+        }
+    }
+    if (!m_glProgStencil)
+        Logger::Raw("[GL] Using individual stencil draws.\n");
+
 // --- Cache all uniform locations (Phase 1 optimization) ---
 #define CACHE_ULOC(prog, field, name) \
     m_glUL_##field = glGetUniformLocation(prog, name)
@@ -5097,7 +5177,7 @@ bool DirectXCore::GL_CreateShaders()
 
 #undef CACHE_ULOC
 
-    Logger::Raw("[GL] All shader programs compiled successfully.\n");
+    Logger::Raw("[GL] Required shader programs compiled successfully.\n");
     return true;
 }
 
@@ -5588,7 +5668,7 @@ void DirectXCore::GL_RenderOffscreenContent()
         mat[14] = depthZ;
     };
 
-    auto DrawStencilPass = [&](const std::vector<const DrawCommand *> &commands, GLenum comparison, auto accepts)
+    auto DrawStencilPass = [&](const std::vector<const DrawCommand *> &commands, GLenum comparison, bool updateColor, auto accepts)
     {
         int appliedRef = -1;
         const DrawCommand *lastApplied = nullptr;
@@ -5602,35 +5682,45 @@ void DirectXCore::GL_RenderOffscreenContent()
             }
             if (UL_M_World >= 0)
                 glUniformMatrix4fv(UL_M_World, 1, GL_FALSE, mat);
-            SetMainUniformsCached(cmd, lastApplied ? &lastApplied->params : nullptr);
+            if (updateColor)
+                SetMainUniformsCached(cmd, lastApplied ? &lastApplied->params : nullptr);
             GL_BindTexture0(cmd.texRes->glTexture);
             lastApplied = &cmd;
         };
 
-        const DrawCommand *lastCommand = nullptr;
-        for (const DrawCommand *cmd : commands)
+        // Mask-only passes inherit alpha from the main program. Keep them on
+        // that program, including the state left by a trailing clipped quad.
+        if (updateColor && m_glProgStencil && commands.size() >= 32)
         {
-            if (!accepts(*cmd))
-                continue;
-            lastCommand = cmd;
+            m_glInstanceData.clear();
+            m_glStencilBatches.clear();
+            const DrawCommand *lastAccepted = nullptr;
+            for (const auto *cmd : commands)
+            {
+                if (!accepts(*cmd))
+                    continue;
+                lastAccepted = cmd;
+                auto instance = MakeInstanceData(*cmd, vw, vh);
+                if (OrderedQuadPass::IsQuadOutsideClip(instance.transX, instance.transY, instance.scaleX, instance.scaleY))
+                    continue;
+                instance.textureSlot = static_cast<float>(OrderedQuadPass::AppendTexture(
+                    m_glStencilBatches, std::max(cmd->params.stencilRef, 0), cmd->texRes->glTexture));
+                m_glInstanceData.push_back(instance);
+            }
 
-            float mat[16];
-            ComputeWorldMatrix(*cmd, mat);
-            if (IsQuadOutsideClip(mat[12], mat[13], mat[0], mat[5]))
-                continue;
-
-            ApplyDrawState(*cmd, mat);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+            // For sparse or rapidly changing stencil values, skip the upload.
+            if (m_glInstanceData.size() >= 24 && m_glStencilBatches.size() * 2 <= m_glInstanceData.size() &&
+                GL_DrawStencilBatches(comparison))
+            {
+                float mat[16];
+                ComputeWorldMatrix(*lastAccepted, mat);
+                ApplyDrawState(*lastAccepted, mat);
+                return;
+            }
         }
 
-        // Later stencil-only passes use the main shader's existing color
-        // uniforms, even when the last quad in this pass is offscreen.
-        if (lastCommand && lastCommand != lastApplied)
-        {
-            float mat[16];
-            ComputeWorldMatrix(*lastCommand, mat);
-            ApplyDrawState(*lastCommand, mat);
-        }
+        OrderedQuadPass::Submit(commands, accepts, ComputeWorldMatrix, ApplyDrawState,
+            [] { glDrawArrays(GL_TRIANGLE_STRIP, 0, 4); });
     };
 
     // Classify commands (same as D3D)
@@ -5674,7 +5764,7 @@ void DirectXCore::GL_RenderOffscreenContent()
         glEnable(GL_STENCIL_TEST);
         glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
         glStencilMask(0xFF);
-        DrawStencilPass(opaqueStencil, GL_ALWAYS, [](const DrawCommand &) { return true; });
+        DrawStencilPass(opaqueStencil, GL_ALWAYS, true, [](const DrawCommand &) { return true; });
         glDisable(GL_STENCIL_TEST);
     }
 
@@ -5700,29 +5790,18 @@ void DirectXCore::GL_RenderOffscreenContent()
         glDepthMask(GL_FALSE);
         glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
         glStencilMask(0xFF);
-        for (const DrawCommand *cmd : stencilCmds)
+        DrawStencilPass(stencilCmds, GL_GREATER, false, [](const DrawCommand &cmd)
         {
-            if (cmd->params.bIsShadow || cmd->params.bIsOverlapShadow ||
-                !cmd->params.bWriteStencil || !cmd->bStencilOnly)
-                continue;
-            if (!cmd->texRes || cmd->texRes->glTexture == 0)
-                continue;
-            int ref = (cmd->params.stencilRef >= 0) ? cmd->params.stencilRef : 0;
-            glStencilFunc(GL_GREATER, ref, 0x7F);
-            float mat[16];
-            ComputeWorldMatrix(*cmd, mat);
-            if (UL_M_World >= 0)
-                glUniformMatrix4fv(UL_M_World, 1, GL_FALSE, mat);
-            GL_BindTexture0(cmd->texRes->glTexture);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        }
+            return !cmd.params.bIsShadow && !cmd.params.bIsOverlapShadow &&
+                   cmd.params.bWriteStencil && cmd.bStencilOnly && cmd.texRes && cmd.texRes->glTexture;
+        });
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
         // -- Sub-phase b: Read stencil (normal draw) --
         glDepthMask(GL_TRUE);
         glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
         glStencilMask(0xFF);
-        DrawStencilPass(stencilCmds, GL_GEQUAL, [](const DrawCommand &cmd)
+        DrawStencilPass(stencilCmds, GL_GEQUAL, true, [](const DrawCommand &cmd)
         {
             return !cmd.params.bIsShadow && !cmd.params.bIsOverlapShadow &&
                    !cmd.params.bWriteStencil && cmd.texRes && cmd.texRes->glTexture != 0;
@@ -5734,42 +5813,20 @@ void DirectXCore::GL_RenderOffscreenContent()
         glDepthFunc(GL_ALWAYS);
         glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
         glStencilMask(0x80);
-        for (const DrawCommand *cmd : stencilCmds)
+        DrawStencilPass(stencilCmds, GL_GEQUAL, false, [](const DrawCommand &cmd)
         {
-            if (!cmd->params.bIsShadow || cmd->params.bIsOverlapShadow || cmd->bStencilOnly)
-                continue;
-            if (!cmd->texRes || cmd->texRes->glTexture == 0)
-                continue;
-            int ref = cmd->params.stencilRef >= 0 ? cmd->params.stencilRef : 0;
-            glStencilFunc(GL_GEQUAL, ref, 0x7F);
-            float mat[16];
-            ComputeWorldMatrix(*cmd, mat);
-            if (UL_M_World >= 0)
-                glUniformMatrix4fv(UL_M_World, 1, GL_FALSE, mat);
-            GL_BindTexture0(cmd->texRes->glTexture);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        }
+            return cmd.params.bIsShadow && !cmd.params.bIsOverlapShadow &&
+                   !cmd.bStencilOnly && cmd.texRes && cmd.texRes->glTexture;
+        });
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
         // -- Sub-phase d: Overlap shadow draw --
         glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
         glStencilMask(0x00);
-        for (const DrawCommand *cmd : stencilCmds)
+        DrawStencilPass(stencilCmds, GL_GEQUAL, true, [](const DrawCommand &cmd)
         {
-            if (!cmd->params.bIsOverlapShadow || cmd->bStencilOnly)
-                continue;
-            if (!cmd->texRes || cmd->texRes->glTexture == 0)
-                continue;
-            int ref = (cmd->params.stencilRef >= 0) ? cmd->params.stencilRef : 0;
-            glStencilFunc(GL_GEQUAL, ref, 0x7F);
-            SetMainUniformsCached(*cmd);
-            float mat[16];
-            ComputeWorldMatrix(*cmd, mat);
-            if (UL_M_World >= 0)
-                glUniformMatrix4fv(UL_M_World, 1, GL_FALSE, mat);
-            GL_BindTexture0(cmd->texRes->glTexture);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        }
+            return cmd.params.bIsOverlapShadow && !cmd.bStencilOnly && cmd.texRes && cmd.texRes->glTexture;
+        });
 
         // -- Shadow darkening pass (fullscreen) --
         if (CIsoViewExt::DrawShadows && m_glProgShadowDarken)
@@ -5824,6 +5881,8 @@ void DirectXCore::GL_RenderOffscreenContent()
                 continue;
             float mat[16];
             ComputeWorldMatrix(*cmd, mat);
+            if (OrderedQuadPass::IsQuadOutsideClip(mat[12], mat[13], mat[0], mat[5]))
+                continue;
             if (UL_AN_World >= 0)
                 glUniformMatrix4fv(UL_AN_World, 1, GL_FALSE, mat);
             if (UL_AN_CMul >= 0)
@@ -6100,6 +6159,91 @@ void DirectXCore::GL_DarkenOffscreen(float brightness)
     GL_UseProgramTracked(m_glProgMain);
 }
 
+static void GL_DrawInstanceRange(size_t instanceOffset, GLsizei count)
+{
+    // Each pass starts at offset zero. With base instance the VAO has that
+    // layout and never needs to be repointed between batches.
+    if (glDrawArraysInstancedBaseInstance)
+    {
+        glDrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, count, static_cast<GLuint>(instanceOffset));
+        return;
+    }
+
+    // Without base instance, point the attributes at this batch.
+    for (GLuint i = 0; i < 4; ++i)
+    {
+        const size_t offset = instanceOffset * sizeof(InstanceData) + i * 4 * sizeof(float);
+        glVertexAttribPointer(2 + i, 4, GL_FLOAT, GL_FALSE, sizeof(InstanceData),
+                              reinterpret_cast<const void *>(offset));
+    }
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);
+}
+
+bool DirectXCore::GL_DrawStencilBatches(GLenum comparison)
+{
+    // Complete the upload before drawing anything so a failure can safely
+    // replay this entire pass through the individual draw path.
+    const size_t count = m_glInstanceData.size();
+    const size_t bytes = count * sizeof(InstanceData);
+    glBindBuffer(GL_ARRAY_BUFFER, m_glVBOInstance);
+    const size_t capacity = std::max(m_glInstanceVBCapacity, (count + 255) & ~size_t(255));
+    if (capacity > m_glInstanceVBCapacity)
+        glBufferData(GL_ARRAY_BUFFER, capacity * sizeof(InstanceData), nullptr, GL_STREAM_DRAW);
+    void *dst = glMapBufferRange(GL_ARRAY_BUFFER, 0, bytes, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+    if (!dst)
+        return false;
+    memcpy(dst, m_glInstanceData.data(), bytes);
+    if (!glUnmapBuffer(GL_ARRAY_BUFFER))
+        return false;
+    m_glInstanceVBCapacity = capacity;
+
+    GL_UseProgramTracked(m_glProgStencil);
+    GL_BindVAOTracked(m_glVAOInstance);
+    GLuint bound[OrderedQuadPass::TextureBatch::Capacity]{};
+    size_t offset = 0;
+    int ref = -1;
+    for (const auto &batch : m_glStencilBatches)
+    {
+        if (ref != batch.ref)
+        {
+            ref = batch.ref;
+            glStencilFunc(comparison, ref, 0x7F);
+        }
+        if (glBindTextures)
+            glBindTextures(kStencilTextureUnit, batch.textureCount, batch.textures.data());
+        else
+        {
+            for (unsigned i = 0; i < batch.textureCount; ++i)
+            {
+                if (bound[i] != batch.textures[i])
+                {
+                    glActiveTexture(GL_TEXTURE0 + kStencilTextureUnit + i);
+                    glBindTexture(GL_TEXTURE_2D, batch.textures[i]);
+                    bound[i] = batch.textures[i];
+                }
+            }
+        }
+        GL_DrawInstanceRange(offset, batch.count);
+        offset += batch.count;
+    }
+
+    if (glBindTextures)
+        glBindTextures(kStencilTextureUnit, std::size(bound), nullptr);
+    else
+    {
+        for (unsigned i = 0; i < std::size(bound) && bound[i]; ++i)
+        {
+            glActiveTexture(GL_TEXTURE0 + kStencilTextureUnit + i);
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+        glActiveTexture(GL_TEXTURE0);
+        m_glTrackedActiveTexUnit = 0;
+    }
+    GL_BindVAOTracked(m_glVAOQuad);
+    GL_UseProgramTracked(m_glProgMain);
+    return true;
+}
+
 void DirectXCore::GL_DrawInstanceBatches(const std::vector<const DrawCommand *> &commands, float vw, float vh)
 {
     m_glInstanceData.clear();
@@ -6155,14 +6299,7 @@ void DirectXCore::GL_DrawInstanceBatches(const std::vector<const DrawCommand *> 
         {
             GL_UseProgramTracked(m_glProgInstanced);
             GL_BindVAOTracked(m_glVAOInstance);
-            // GL 3.3 has no base-instance draw, so point the attributes at this batch.
-            for (GLuint i = 0; i < 4; ++i)
-            {
-                const size_t offset = instanceOffset * sizeof(InstanceData) + i * 4 * sizeof(float);
-                glVertexAttribPointer(2 + i, 4, GL_FLOAT, GL_FALSE, sizeof(InstanceData),
-                                      reinterpret_cast<const void *>(offset));
-            }
-            glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);
+            GL_DrawInstanceRange(instanceOffset, count);
             instanceOffset += count;
         }
         first = end;

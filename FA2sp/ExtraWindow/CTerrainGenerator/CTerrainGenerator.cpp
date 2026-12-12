@@ -73,11 +73,24 @@ bool CTerrainGenerator::UseMultiSelection;
 FMap<std::shared_ptr<TerrainGeneratorPreset>> CTerrainGenerator::TerrainGeneratorPresets;
 std::shared_ptr<TerrainGeneratorPreset> CTerrainGenerator::CurrentPreset;
 
-WNDPROC CTerrainGenerator::g_pOriginalTabPageProc = nullptr;
 TransparencyHelper CTerrainGenerator::m_transparency;
-LRESULT CALLBACK CTerrainGenerator::TabPageSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+LRESULT CALLBACK CTerrainGenerator::TabPageSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
+    UINT_PTR subclassId, DWORD_PTR)
 {
-    return DarkTheme::MyCallWindowProcA(g_pOriginalTabPageProc, hWnd, uMsg, wParam, lParam);
+    if (uMsg == WM_NCDESTROY)
+        RemoveWindowSubclass(hWnd, TabPageSubclassProc, subclassId);
+
+    if (uMsg == WM_PRINTCLIENT)
+    {
+        RECT client{};
+        if (GetClientRect(hWnd, &client))
+            FillRect(reinterpret_cast<HDC>(wParam), &client, DarkTheme::g_hDarkBackgroundBrush);
+        return 0;
+    }
+
+    if (const LRESULT result = DarkTheme::GenericWindowProcA(hWnd, uMsg, wParam, lParam))
+        return result;
+    return DefSubclassProc(hWnd, uMsg, wParam, lParam);
 }
 
 void CTerrainGenerator::Create(CFinalSunDlg* pWnd)
@@ -110,8 +123,7 @@ void CTerrainGenerator::Initialize(HWND& hWnd)
     //::SetWindowPos(hWnd, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
 
     hTab = GetDlgItem(hWnd, Controls::Tab);
-    if (ExtConfigs::EnableDarkMode)
-        ::SetWindowSubclass(hTab, DarkTheme::TabCtrlSubclassProc, 0, 0);
+    DarkTheme::ApplyDarkTabTheme(hTab);
     hTab1Dlg = CreateDialog(static_cast<HINSTANCE>(FA2sp::hInstance), MAKEINTRESOURCE(315), hTab, DlgProcTab1);
     hTab2Dlg = CreateDialog(static_cast<HINSTANCE>(FA2sp::hInstance), MAKEINTRESOURCE(316), hTab, DlgProcTab2);
     hTab3Dlg = CreateDialog(static_cast<HINSTANCE>(FA2sp::hInstance), MAKEINTRESOURCE(317), hTab, DlgProcTab3);
@@ -120,36 +132,17 @@ void CTerrainGenerator::Initialize(HWND& hWnd)
     hTab6Dlg = CreateDialog(static_cast<HINSTANCE>(FA2sp::hInstance), MAKEINTRESOURCE(350), hTab, DlgProcTab6);
     if (ExtConfigs::EnableDarkMode)
     {
-        SetWindowTheme(hTab, L"DarkMode_Explorer", NULL);
-        g_pOriginalTabPageProc = (WNDPROC)GetWindowLongPtr(hTab1Dlg, GWLP_WNDPROC);
-        if (g_pOriginalTabPageProc)
+        for (HWND page : { hTab1Dlg, hTab2Dlg, hTab3Dlg, hTab4Dlg, hTab5Dlg, hTab6Dlg })
         {
-            SetWindowLongPtr(hTab1Dlg, GWLP_WNDPROC, (LONG_PTR)TabPageSubclassProc);
-        }
-        g_pOriginalTabPageProc = (WNDPROC)GetWindowLongPtr(hTab2Dlg, GWLP_WNDPROC);
-        if (g_pOriginalTabPageProc)
-        {
-            SetWindowLongPtr(hTab2Dlg, GWLP_WNDPROC, (LONG_PTR)TabPageSubclassProc);
-        }
-        g_pOriginalTabPageProc = (WNDPROC)GetWindowLongPtr(hTab3Dlg, GWLP_WNDPROC);
-        if (g_pOriginalTabPageProc)
-        {
-            SetWindowLongPtr(hTab3Dlg, GWLP_WNDPROC, (LONG_PTR)TabPageSubclassProc);
-        }
-        g_pOriginalTabPageProc = (WNDPROC)GetWindowLongPtr(hTab4Dlg, GWLP_WNDPROC);
-        if (g_pOriginalTabPageProc)
-        {
-            SetWindowLongPtr(hTab4Dlg, GWLP_WNDPROC, (LONG_PTR)TabPageSubclassProc);
-        }
-        g_pOriginalTabPageProc = (WNDPROC)GetWindowLongPtr(hTab5Dlg, GWLP_WNDPROC);
-        if (g_pOriginalTabPageProc)
-        {
-            SetWindowLongPtr(hTab5Dlg, GWLP_WNDPROC, (LONG_PTR)TabPageSubclassProc);
-        }
-        g_pOriginalTabPageProc = (WNDPROC)GetWindowLongPtr(hTab6Dlg, GWLP_WNDPROC);
-        if (g_pOriginalTabPageProc)
-        {
-            SetWindowLongPtr(hTab6Dlg, GWLP_WNDPROC, (LONG_PTR)TabPageSubclassProc);
+            if (!page)
+                continue;
+
+            // CreateDialog has already sent WM_INITDIALOG to the page. Apply
+            // the control theme here and keep its background on the dark palette.
+            SetWindowSubclass(page, TabPageSubclassProc, 0, 0);
+            EnableThemeDialogTexture(page, ETDT_DISABLE);
+            DarkTheme::SetDarkTheme(page);
+            DarkTheme::SubclassAllControls(page);
         }
     }
 
@@ -315,6 +308,7 @@ void CTerrainGenerator::Initialize(HWND& hWnd)
         for (int id : sliders)
         {
             HWND hSlider = GetDlgItem(hTab6Dlg, id);
+            DarkTheme::ApplyNativeControlTheme(hSlider);
             SendMessage(hSlider, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
             SendMessage(hSlider, TBM_CLEARTICS, TRUE, 0);
         }
@@ -2700,6 +2694,7 @@ BOOL CALLBACK CTerrainGenerator::DlgProcTab6(HWND hWnd, UINT Msg, WPARAM wParam,
         for (int id : sliders)
         {
             HWND hSlider = GetDlgItem(hWnd, id);
+            DarkTheme::ApplyNativeControlTheme(hSlider);
             SendMessage(hSlider, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
             SendMessage(hSlider, TBM_CLEARTICS, TRUE, 0);
         }

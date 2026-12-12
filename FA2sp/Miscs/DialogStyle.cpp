@@ -1,6 +1,8 @@
 #include "DialogStyle.h"
 #include "../Helpers/STDHelpers.h"
+#include "../Helpers/WinVer.h"
 #include <windowsx.h>
+#include <vssym32.h>
 #include "CFinalSunDlg.h"
 #include <psapi.h>
 #include "../ExtraWindow/CTriggerAnnotation/CTriggerAnnotation.h"
@@ -30,6 +32,7 @@ HWND DarkTheme::g_hMenuOverlay = NULL;
 HMENU DarkTheme::g_hMainMenu = NULL;
 std::vector<TopMenuItemInfo> DarkTheme::g_menuItems;
 std::map<HMENU, std::map<UINT, MenuItemInfo>> DarkTheme::g_menuItemData;
+static bool useNativePopupMenus = false;
 bool DarkTheme::b_isImportingINI = false;
 bool DarkTheme::b_isSelectingGameFolder = false;
 const wchar_t* const DarkTheme::PROP_ORIGINAL_WNDPROC = L"DarkTheme_OriginalComboWndProc";
@@ -505,16 +508,6 @@ LRESULT CALLBACK DarkTheme::HeaderSubclassProc(
     return DefSubclassProc(hWnd, uMsg, wParam, lParam);
 }
 
-BOOL DarkTheme::SubclassListViewHeader(HWND hListView)
-{
-    HWND hHeader = FindWindowEx(hListView, NULL, WC_HEADER, NULL);
-    if (!hHeader)
-        return FALSE;
-
-    SetWindowSubclass(hHeader, HeaderSubclassProc, 0, 0);
-    return TRUE;
-}
-
 LRESULT DarkTheme::HandleCustomDraw(LPARAM lParam)
 {
     LPNMCUSTOMDRAW pNMCD = reinterpret_cast<LPNMCUSTOMDRAW>(lParam);
@@ -548,6 +541,373 @@ LRESULT DarkTheme::HandleCustomDraw(LPARAM lParam)
     return CDRF_DODEFAULT;
 }
 
+static bool SupportsNativeDarkControls()
+{
+    return FA2sp::WinInfo.IsWindows10OrGreater() && FA2sp::WinInfo.buildNumber >= 18362 && IsAppThemed();
+}
+
+static HTHEME OpenNativeDarkControlTheme(const wchar_t* themeClass)
+{
+    if (!SupportsNativeDarkControls())
+        return nullptr;
+
+    return OpenThemeData(nullptr, themeClass);
+}
+
+static bool HasLightThemeText(HTHEME theme, int part, int state)
+{
+    // Dark artwork alone isn't sufficient: some styles leave the label black.
+    COLORREF textColor{};
+    return IsThemePartDefined(theme, part, 0) &&
+        SUCCEEDED(GetThemeColor(theme, part, state, TMT_TEXTCOLOR, &textColor)) &&
+        GetRValue(textColor) >= 128 && GetGValue(textColor) >= 128 && GetBValue(textColor) >= 128;
+}
+
+namespace
+{
+    constexpr wchar_t NativeDarkHeader[] = L"FA2sp_NativeDarkHeader";
+    constexpr wchar_t DarkTrackbarChannel[] = L"FA2sp_DarkTrackbarChannel";
+    constexpr wchar_t DarkListViewColumns[] = L"FA2sp_DarkListViewColumns";
+
+    void DrawDarkListViewColumns(const NMCUSTOMDRAW& draw, int separatorWidth)
+    {
+        const HWND list = draw.hdr.hwndFrom;
+        const HWND header = ListView_GetHeader(list);
+        const COLORREF background = ListView_GetBkColor(list);
+        if (!header || ListView_GetView(list) != LV_VIEW_DETAILS || background == CLR_NONE)
+            return;
+
+        RECT body{};
+        GetClientRect(list, &body);
+        if (!(GetWindowLongPtr(list, GWL_STYLE) & LVS_NOCOLUMNHEADER))
+        {
+            RECT headerRect{};
+            GetClientRect(header, &headerRect);
+            MapWindowPoints(header, list, reinterpret_cast<POINT*>(&headerRect), 2);
+            body.top = headerRect.bottom;
+        }
+        RECT paint{};
+        if (!IntersectRect(&paint, &body, &draw.rc))
+            return;
+
+        // The native theme has already drawn its column lines into the
+        // background. Repaint those strips before Win32 paints the rows.
+        constexpr COLORREF separator = RGB(88, 88, 88);
+        const HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+        const COLORREF previousColor = GetDCBrushColor(draw.hdc);
+        const int columns = Header_GetItemCount(header);
+        for (int i = 0; i < columns; ++i)
+        {
+            RECT column{};
+            if (!Header_GetItemRect(header, i, &column) || column.left >= column.right)
+                continue;
+
+            MapWindowPoints(header, list, reinterpret_cast<POINT*>(&column), 2);
+            const LONG left = (std::max)(column.left, column.right - separatorWidth);
+            RECT strip{ left, paint.top, column.right, paint.bottom };
+            RECT clipped{};
+            if (!IntersectRect(&clipped, &strip, &paint))
+                continue;
+
+            SetDCBrushColor(draw.hdc, background);
+            FillRect(draw.hdc, &clipped, brush);
+            const LONG x = strip.left + (strip.right - strip.left - 1) / 2;
+            if (x >= clipped.left && x < clipped.right)
+            {
+                const RECT line{ x, clipped.top, x + 1, clipped.bottom };
+                SetDCBrushColor(draw.hdc, separator);
+                FillRect(draw.hdc, &line, brush);
+            }
+        }
+        SetDCBrushColor(draw.hdc, previousColor);
+    }
+
+    LRESULT CALLBACK DarkControlNotifyProc(HWND parent, UINT message, WPARAM wParam, LPARAM lParam,
+        UINT_PTR subclassId, DWORD_PTR)
+    {
+        if (message == WM_NCDESTROY)
+            RemoveWindowSubclass(parent, DarkControlNotifyProc, subclassId);
+
+        if (message != WM_NOTIFY || !lParam || reinterpret_cast<NMHDR*>(lParam)->code != NM_CUSTOMDRAW)
+            return DefSubclassProc(parent, message, wParam, lParam);
+
+        auto* draw = reinterpret_cast<NMCUSTOMDRAW*>(lParam);
+        const HWND control = draw->hdr.hwndFrom;
+        const bool header = GetPropW(control, NativeDarkHeader) != nullptr;
+        const bool trackbar = GetPropW(control, DarkTrackbarChannel) != nullptr;
+        const int separatorWidth = static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(control, DarkListViewColumns)));
+        const LRESULT result = DefSubclassProc(parent, message, wParam, lParam);
+        if (result & CDRF_SKIPDEFAULT)
+            return result;
+
+        if (separatorWidth > 0 && draw->dwDrawStage == CDDS_PREPAINT)
+            DrawDarkListViewColumns(*draw, separatorWidth);
+
+        if (!header && !trackbar)
+            return result;
+
+        if (draw->dwDrawStage == CDDS_PREPAINT)
+            return result | CDRF_NOTIFYITEMDRAW;
+        if (draw->dwDrawStage != CDDS_ITEMPREPAINT)
+            return result;
+
+        if (header)
+        {
+            SetTextColor(draw->hdc, DarkColors::LightText);
+            return result | CDRF_NEWFONT;
+        }
+        if (draw->dwItemSpec == TBCD_CHANNEL)
+        {
+            // Use the native channel geometry and leave the thumb and ticks to Win32.
+            RECT channel{};
+            SendMessage(control, TBM_GETCHANNELRECT, 0, reinterpret_cast<LPARAM>(&channel));
+            if (!IsRectEmpty(&channel))
+            {
+                FillRect(draw->hdc, &channel, DarkTheme::g_hHighlightBrush);
+                return result | CDRF_SKIPDEFAULT;
+            }
+        }
+        return result;
+    }
+
+    bool AttachDarkControlNotify(HWND control, const wchar_t* property, UINT_PTR value = 1)
+    {
+        const HWND parent = GetParent(control);
+        return parent && SetWindowSubclass(parent, DarkControlNotifyProc, 0, 0) &&
+            SetPropW(control, property, reinterpret_cast<HANDLE>(value));
+    }
+}
+
+bool DarkTheme::ApplyNativeControlTheme(HWND control)
+{
+    if (!ExtConfigs::EnableDarkMode || !control)
+        return false;
+
+    wchar_t className[32]{};
+    GetClassNameW(control, className, _countof(className));
+
+    if (_wcsicmp(className, TRACKBAR_CLASSW) == 0)
+    {
+        if (!SupportsNativeDarkControls() || !AttachDarkControlNotify(control, DarkTrackbarChannel))
+            return false;
+
+        ApplyNativeControlTheme(reinterpret_cast<HWND>(SendMessage(control, TBM_GETTOOLTIPS, 0, 0)));
+        return true;
+    }
+
+    struct ThemePart
+    {
+        const wchar_t* controlClass;
+        const wchar_t* themeClass;
+        int part;
+        int textState = -1;
+        int extraPart = 0;
+        const wchar_t* subApp = L"DarkMode_DarkTheme";
+    };
+
+    static constexpr ThemePart themes[] = {
+        { WC_HEADERW, L"DarkMode_DarkTheme::Header", HP_HEADERITEM, HIS_NORMAL },
+        { WC_LISTVIEWW, L"DarkMode_Explorer::ListView", LVP_LISTITEM, -1, 0, L"DarkMode_Explorer" },
+        { WC_TREEVIEWW, L"DarkMode_Explorer::TreeView", TVP_GLYPH, -1, TVP_HOTGLYPH, L"DarkMode_Explorer" },
+        { STATUSCLASSNAMEW, L"DarkMode_DarkTheme::Status", SP_PANE, 0 },
+        { PROGRESS_CLASSW, L"DarkMode_DarkTheme::Progress", PP_TRANSPARENTBAR, -1, PP_FILL },
+        { TOOLBARCLASSNAMEW, L"DarkMode_DarkTheme::Toolbar", TP_BUTTON, TS_HOT },
+        { TOOLTIPS_CLASSW, L"DarkMode_DarkTheme::Tooltip", TTP_STANDARD, TTSS_NORMAL }
+    };
+
+    for (const auto& entry : themes)
+    {
+        if (_wcsicmp(className, entry.controlClass) != 0)
+            continue;
+
+        HTHEME theme = OpenNativeDarkControlTheme(entry.themeClass);
+        if (!theme)
+            return false;
+
+        const bool supported = (entry.textState >= 0 ? HasLightThemeText(theme, entry.part, entry.textState) :
+            IsThemePartDefined(theme, entry.part, 0)) &&
+            (!entry.extraPart || IsThemePartDefined(theme, entry.extraPart, 0));
+        SIZE columnSeparator{};
+        if (_wcsicmp(className, WC_LISTVIEWW) == 0 &&
+            IsThemePartDefined(theme, LVP_COLUMNDETAIL, 0))
+        {
+            GetThemePartSize(theme, nullptr, LVP_COLUMNDETAIL, 0, nullptr, TS_TRUE, &columnSeparator);
+        }
+        CloseThemeData(theme);
+
+        if (!supported || FAILED(SetWindowTheme(control, entry.subApp, nullptr)))
+            return false;
+
+        if (columnSeparator.cx > 0)
+            AttachDarkControlNotify(control, DarkListViewColumns, columnSeparator.cx);
+
+        if (_wcsicmp(className, WC_TREEVIEWW) == 0)
+        {
+            // Explorer supplies dark chevrons. The tree's text and canvas still
+            // use the editor palette, including when native menus are disabled.
+            TreeView_SetBkColor(control, DarkColors::Background);
+            TreeView_SetTextColor(control, DarkColors::LightText);
+            ApplyNativeControlTheme(reinterpret_cast<HWND>(SendMessage(control, TVM_GETTOOLTIPS, 0, 0)));
+        }
+        else if (_wcsicmp(className, TOOLBARCLASSNAMEW) == 0)
+            ApplyNativeControlTheme(reinterpret_cast<HWND>(SendMessage(control, TB_GETTOOLTIPS, 0, 0)));
+        return true;
+    }
+    return false;
+}
+
+BOOL DarkTheme::SubclassListViewHeader(HWND hListView)
+{
+    HWND hHeader = FindWindowEx(hListView, nullptr, WC_HEADER, nullptr);
+    if (!hHeader)
+        return FALSE;
+
+    if (ApplyNativeControlTheme(hHeader) && AttachDarkControlNotify(hHeader, NativeDarkHeader))
+    {
+        RemoveWindowSubclass(hHeader, HeaderSubclassProc, 0);
+        ApplyNativeControlTheme(hListView);
+        SendMessage(hListView, LVM_SETBKCOLOR, 0, DarkColors::Background);
+        return TRUE;
+    }
+
+    RemovePropW(hHeader, NativeDarkHeader);
+    return SetWindowSubclass(hHeader, HeaderSubclassProc, 0, 0);
+}
+
+static bool TryApplyNativeButtonTheme(HWND button, int part, int normalState)
+{
+    HTHEME theme = OpenNativeDarkControlTheme(L"DarkMode_DarkTheme::Button");
+    if (!theme)
+        return false;
+
+    const bool supported = HasLightThemeText(theme, part, normalState);
+    CloseThemeData(theme);
+
+    return supported && SUCCEEDED(SetWindowTheme(button, L"DarkMode_DarkTheme", nullptr));
+}
+
+namespace
+{
+    thread_local HWND nativeTabPaintParent = nullptr;
+
+    LRESULT CALLBACK NativeDarkTabParentProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam,
+        UINT_PTR subclassId, DWORD_PTR)
+    {
+        // UxTheme prints the parent to fill the space around the tab items.
+        if (message == WM_PRINTCLIENT && hWnd == nativeTabPaintParent)
+        {
+            RECT rect;
+            GetClientRect(hWnd, &rect);
+            FillRect(reinterpret_cast<HDC>(wParam), &rect, DarkTheme::g_hDarkBackgroundBrush);
+            return 0;
+        }
+
+        if (message == WM_NCDESTROY)
+            RemoveWindowSubclass(hWnd, NativeDarkTabParentProc, subclassId);
+        return DefSubclassProc(hWnd, message, wParam, lParam);
+    }
+
+    LRESULT CALLBACK NativeDarkTabProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam,
+        UINT_PTR subclassId, DWORD_PTR)
+    {
+        switch (message)
+        {
+        case WM_PAINT:
+        case WM_ERASEBKGND:
+        case WM_PRINT:
+        case WM_PRINTCLIENT:
+        {
+            const HWND previousParent = nativeTabPaintParent;
+            nativeTabPaintParent = GetParent(hWnd);
+            const LRESULT result = DefSubclassProc(hWnd, message, wParam, lParam);
+            nativeTabPaintParent = previousParent;
+            return result;
+        }
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hWnd, NativeDarkTabProc, subclassId);
+            break;
+        }
+        return DefSubclassProc(hWnd, message, wParam, lParam);
+    }
+}
+
+void DarkTheme::ApplyDarkTabTheme(HWND tab)
+{
+    if (!ExtConfigs::EnableDarkMode || !tab || (GetWindowLongPtr(tab, GWL_STYLE) & TCS_OWNERDRAWFIXED))
+        return;
+
+    if (HTHEME theme = OpenNativeDarkControlTheme(L"DarkMode_DarkTheme::Tab"))
+    {
+        const bool supported = IsThemePartDefined(theme, TABP_PANE, 0) &&
+            HasLightThemeText(theme, TABP_TABITEM, TIS_NORMAL) &&
+            HasLightThemeText(theme, TABP_TABITEM, TIS_SELECTED);
+        CloseThemeData(theme);
+
+        const HWND parent = GetParent(tab);
+        if (supported && parent && SUCCEEDED(SetWindowTheme(tab, L"DarkMode_DarkTheme", nullptr)) &&
+            SetWindowSubclass(parent, NativeDarkTabParentProc, 0, 0) &&
+            SetWindowSubclass(tab, NativeDarkTabProc, 0, 0))
+        {
+            RemoveWindowSubclass(tab, TabCtrlSubclassProc, 0);
+            InvalidateRect(tab, nullptr, TRUE);
+            return;
+        }
+    }
+
+    RemoveWindowSubclass(tab, NativeDarkTabProc, 0);
+    SetWindowTheme(tab, L"DarkMode_Explorer", nullptr);
+    SetWindowSubclass(tab, TabCtrlSubclassProc, 0, 0);
+}
+
+static void ApplyDarkButtonTheme(HWND button)
+{
+    const LONG_PTR style = GetWindowLongPtr(button, GWL_STYLE);
+    const auto type = style & BS_TYPEMASK;
+    int part = 0;
+    int state = 0;
+
+    switch (type)
+    {
+    case BS_PUSHBUTTON:
+    case BS_DEFPUSHBUTTON:
+        part = BP_PUSHBUTTON;
+        state = PBS_NORMAL;
+        break;
+    case BS_CHECKBOX:
+    case BS_AUTOCHECKBOX:
+    case BS_3STATE:
+    case BS_AUTO3STATE:
+        part = BP_CHECKBOX;
+        state = CBS_UNCHECKEDNORMAL;
+        break;
+    case BS_RADIOBUTTON:
+    case BS_AUTORADIOBUTTON:
+        part = BP_RADIOBUTTON;
+        state = RBS_UNCHECKEDNORMAL;
+        break;
+    case BS_GROUPBOX:
+        part = BP_GROUPBOX;
+        state = GBS_NORMAL;
+        break;
+    }
+
+    const bool standardButton = (style & (BS_PUSHLIKE | BS_ICON | BS_BITMAP)) == 0;
+    if (part && standardButton && TryApplyNativeButtonTheme(button, part, state))
+    {
+        if (type == BS_GROUPBOX)
+            RemoveWindowSubclass(button, DarkTheme::DarkGroupBoxclassProc, 0);
+        else
+            DarkTheme::UnsubclassDarkButton(button);
+        return;
+    }
+
+    SetWindowTheme(button, L"DarkMode_Explorer", nullptr);
+    if (part == BP_CHECKBOX || part == BP_RADIOBUTTON)
+        DarkTheme::SubclassDarkButton(button);
+    else if (type == BS_GROUPBOX)
+        DarkTheme::SubclassDarkGroupBox(button);
+}
+
 void DarkTheme::SetDarkTheme(HWND hWndParent)
 {
     if (!ExtConfigs::EnableDarkMode)
@@ -562,14 +922,24 @@ void DarkTheme::SetDarkTheme(HWND hWndParent)
 
     while ((hWndChild = FindWindowEx(hWndParent, hWndChild, NULL, NULL)) != NULL)
     {
-        DWORD style = GetWindowLongPtr(hWndChild, GWL_STYLE) & 0xF;
-        wchar_t className[32];
+        wchar_t className[32]{};
         GetClassNameW(hWndChild, className, _countof(className));
-        if (_wcsicmp(className, WC_COMBOBOXW) != 0)
-            SetWindowTheme(hWndChild, L"DarkMode_Explorer", NULL);
+        bool nativeTheme = false;
+        if (_wcsicmp(className, L"Button") == 0)
+            ApplyDarkButtonTheme(hWndChild);
+        else if (_wcsicmp(className, WC_TABCONTROLW) == 0)
+            ApplyDarkTabTheme(hWndChild);
+        else if (_wcsicmp(className, WC_COMBOBOXW) != 0)
+        {
+            nativeTheme = ApplyNativeControlTheme(hWndChild);
+            if (!nativeTheme)
+                SetWindowTheme(hWndChild, L"DarkMode_Explorer", NULL);
+        }
 
         if (_wcsicmp(className, L"SysListView32") == 0)
         {
+            if (nativeTheme)
+                ::SendMessage(hWndChild, LVM_SETBKCOLOR, 0, DarkColors::Background);
             ::SendMessage(hWndChild, LVM_SETTEXTBKCOLOR, 0, DarkColors::Background);
             ::SendMessage(hWndChild, LVM_SETTEXTCOLOR, 0, DarkColors::TextColor);
         }
@@ -580,7 +950,7 @@ void DarkTheme::SetDarkTheme(HWND hWndParent)
 
 void DarkTheme::EnableOwnerDrawMenu(HMENU hMenu, bool isTopLevel)
 {
-    if (!ExtConfigs::EnableDarkMode)
+    if (!ExtConfigs::EnableDarkMode || useNativePopupMenus)
         return;
 
     int count = GetMenuItemCount(hMenu);
@@ -952,10 +1322,118 @@ HWND DarkTheme::CreateMenuOverlay(HWND hParent)
     return hOverlay;
 }
 
-void DarkTheme::InitializeMenuOverlay(HWND hWnd)
+namespace
 {
+    // UxTheme's menu-bar paint messages and the fields used by their handlers.
+    // User32 still owns layout, measurement, and input for the attached menu.
+    constexpr UINT DrawMenuBarMessage = 0x0091;  // WM_UAHDRAWMENU
+    constexpr UINT DrawMenuBarItemMessage = 0x0092;  // WM_UAHDRAWMENUITEM
+
+    struct MenuBarPaint
+    {
+        HMENU menu;
+        HDC dc;
+        DWORD flags;
+    };
+
+    struct MenuBarItemPaint
+    {
+        DRAWITEMSTRUCT item;
+        MenuBarPaint bar;
+        int position;
+    };
+
+    void PaintMenuBarSeparator(HWND hWnd)
+    {
+        MENUBARINFO info{ sizeof(info) };
+        RECT window;
+        POINT clientTop{};
+        if (!GetMenuBarInfo(hWnd, OBJID_MENU, 0, &info) ||
+            !GetWindowRect(hWnd, &window) || !ClientToScreen(hWnd, &clientTop))
+            return;
+
+        // Paint the native frame's line just above the client area.
+        RECT line{ info.rcBar.left, clientTop.y - 1, info.rcBar.right, clientTop.y };
+        OffsetRect(&line, -window.left, -window.top);
+        if (HDC dc = GetWindowDC(hWnd))
+        {
+            FillRect(dc, &line, DarkTheme::g_hDarkInfoBkBrush);
+            ReleaseDC(hWnd, dc);
+        }
+    }
+
+    LRESULT CALLBACK MainMenuBarProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam,
+        UINT_PTR subclassId, DWORD_PTR)
+    {
+        switch (message)
+        {
+        case DrawMenuBarMessage:
+        {
+            const auto* bar = reinterpret_cast<const MenuBarPaint*>(lParam);
+            MENUBARINFO info{ sizeof(info) };
+            RECT window;
+            if (!bar || !bar->dc || bar->menu != GetMenu(hWnd) ||
+                !GetMenuBarInfo(hWnd, OBJID_MENU, 0, &info) || !GetWindowRect(hWnd, &window))
+                break;
+
+            OffsetRect(&info.rcBar, -window.left, -window.top);
+            FillRect(bar->dc, &info.rcBar, DarkTheme::g_hDarkBackgroundBrush);
+            return 0;
+        }
+        case DrawMenuBarItemMessage:
+        {
+            const auto* draw = reinterpret_cast<const MenuBarItemPaint*>(lParam);
+            if (!draw || !draw->bar.dc || draw->bar.menu != GetMenu(hWnd))
+                break;
+
+            wchar_t text[256]{};
+            const int length = GetMenuStringW(draw->bar.menu, draw->position, text, _countof(text), MF_BYPOSITION);
+            const UINT state = draw->item.itemState;
+            const bool highlighted = (state & (ODS_HOTLIGHT | ODS_SELECTED)) != 0;
+            const bool disabled = (state & (ODS_DISABLED | ODS_GRAYED)) != 0;
+            const HDC dc = draw->bar.dc;
+            RECT rect = draw->item.rcItem;
+            FillRect(dc, &rect, highlighted ? DarkTheme::g_hHighlightBrush : DarkTheme::g_hDarkBackgroundBrush);
+
+            const int oldBkMode = SetBkMode(dc, TRANSPARENT);
+            const COLORREF oldTextColor = SetTextColor(dc, disabled ? DarkColors::DisabledText : DarkColors::LightText);
+            const UINT flags = DT_CENTER | DT_VCENTER | DT_SINGLELINE |
+                ((state & ODS_NOACCEL) ? DT_HIDEPREFIX : 0);
+            DrawTextW(dc, text, length, &rect, flags);
+            SetTextColor(dc, oldTextColor);
+            SetBkMode(dc, oldBkMode);
+            return 0;
+        }
+        case WM_NCPAINT:
+        case WM_NCACTIVATE:
+        {
+            const LRESULT result = DefSubclassProc(hWnd, message, wParam, lParam);
+            if ((message == WM_NCPAINT || lParam != -1) && !IsIconic(hWnd))
+                PaintMenuBarSeparator(hWnd);
+            return result;
+        }
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hWnd, MainMenuBarProc, subclassId);
+            break;
+        }
+
+        return DefSubclassProc(hWnd, message, wParam, lParam);
+    }
+}
+
+void DarkTheme::InitializeMainMenu(HWND hWnd)
+{
+    if (!ExtConfigs::EnableDarkMode || !GetMenu(hWnd))
+        return;
+
+    if (useNativePopupMenus && IsAppThemed() && SetWindowSubclass(hWnd, MainMenuBarProc, 0, 0))
+    {
+        DrawMenuBar(hWnd);
+        return;
+    }
+
     g_hMainMenu = GetMenu(hWnd);
-    if (!g_hMainMenu) return;
+    EnableOwnerDrawMenu(g_hMainMenu);
 
     if (g_hMenuOverlay) DestroyWindow(g_hMenuOverlay);
     g_hMenuOverlay = CreateMenuOverlay(hWnd);
@@ -1053,6 +1531,50 @@ static void PaintControlFrame(HWND hWnd)
     if (!hdc)
         return;
 
+    // Use the themed edit border where the window only has a simple client edge.
+    // Leave scrollbar frames and app-specific controls on their existing path.
+    wchar_t className[32]{};
+    GetClassNameW(hWnd, className, _countof(className));
+    const auto style = GetWindowLongPtr(hWnd, GWL_STYLE);
+    const auto exStyle = GetWindowLongPtr(hWnd, GWL_EXSTYLE);
+    if (_wcsicmp(className, WC_EDITW) == 0 && ((style & WS_BORDER) || (exStyle & WS_EX_CLIENTEDGE)) &&
+        !(style & (WS_HSCROLL | WS_VSCROLL)))
+    {
+        if (HTHEME theme = OpenNativeDarkControlTheme(L"DarkMode_DarkTheme::Edit"))
+        {
+            bool drawn = false;
+            if (IsThemePartDefined(theme, EP_EDITBORDER_NOSCROLL, 0))
+            {
+                const int state = !IsWindowEnabled(hWnd) ? EPSN_DISABLED :
+                    GetFocus() == hWnd ? EPSN_FOCUSED : EPSN_NORMAL;
+                if (const int saved = SaveDC(hdc))
+                {
+                    const RECT border{ 0, 0, winW, winH };
+                    if (ExcludeClipRect(hdc, frameLeft, frameTop, winW - frameRight, winH - frameBottom) != ERROR)
+                    {
+                        // Rounded theme corners blend with the pixels already in the DC.
+                        FillRect(hdc, &border, DarkTheme::g_hDarkBackgroundBrush);
+                        drawn = SUCCEEDED(DrawThemeBackground(theme, hdc, EP_EDITBORDER_NOSCROLL, state, &border, nullptr));
+                        if (drawn)
+                        {
+                            SetPixelV(hdc, 0, 0, DarkColors::Background);
+                            SetPixelV(hdc, winW - 1, 0, DarkColors::Background);
+                            SetPixelV(hdc, 0, winH - 1, DarkColors::Background);
+                            SetPixelV(hdc, winW - 1, winH - 1, DarkColors::Background);
+                        }
+                    }
+                    RestoreDC(hdc, saved);
+                }
+            }
+            CloseThemeData(theme);
+            if (drawn)
+            {
+                ReleaseDC(hWnd, hdc);
+                return;
+            }
+        }
+    }
+
     RECT bands[4];
     int bandCount = 0;
     if (coverTop > 0)
@@ -1115,16 +1637,93 @@ void DarkTheme::DrawComboBoxArrow(HDC hdc, RECT rcButton, bool enabled)
     DeleteObject(hPen);
 }
 
+static constexpr wchar_t NativeDarkComboTheme[] = L"FA2sp_NativeDarkComboTheme";
+
+static bool CanUseNativeComboFrame(HWND combo, bool virtualCombo)
+{
+    const LONG_PTR style = GetWindowLongPtr(combo, GWL_STYLE);
+    const LONG_PTR type = style & CBS_DROPDOWNLIST;
+    // The virtual editable combo owns its list rows and edit colors, while the
+    // stock combo still owns the frame and drop button.
+    if (virtualCombo)
+        return type == CBS_DROPDOWN;
+
+    return (type == CBS_DROPDOWN || type == CBS_DROPDOWNLIST) &&
+        !(style & (CBS_OWNERDRAWFIXED | CBS_OWNERDRAWVARIABLE));
+}
+
+static void TryApplyNativeComboTheme(HWND combo, bool virtualCombo)
+{
+    if (GetPropW(combo, NativeDarkComboTheme) || !CanUseNativeComboFrame(combo, virtualCombo))
+        return;
+
+    struct ComboTheme
+    {
+        const wchar_t* themeClass;
+        const wchar_t* subApp;
+    };
+    // The file-dialog variant has a much brighter idle outline on newer Windows.
+    static constexpr ComboTheme themes[] = {
+        { L"DarkMode_DarkTheme::ComboBox", L"DarkMode_DarkTheme" },
+        { L"DarkMode_CFD::ComboBox", L"DarkMode_CFD" },
+    };
+    for (const auto& entry : themes)
+    {
+        HTHEME theme = OpenNativeDarkControlTheme(entry.themeClass);
+        if (!theme)
+            continue;
+
+        const bool supported = HasLightThemeText(theme, CP_READONLY, CBRO_NORMAL) &&
+            IsThemePartDefined(theme, CP_BORDER, 0) &&
+            IsThemePartDefined(theme, CP_DROPDOWNBUTTONRIGHT, 0);
+        CloseThemeData(theme);
+        if (!supported)
+            continue;
+
+        if (!SetPropW(combo, NativeDarkComboTheme, reinterpret_cast<HANDLE>(1)))
+            return;
+        if (SUCCEEDED(SetWindowTheme(combo, entry.subApp, nullptr)))
+            return;
+
+        RemovePropW(combo, NativeDarkComboTheme);
+    }
+}
+
 LRESULT CALLBACK DarkTheme::ComboBoxSubclassProcA(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     WNDPROC originalProc = (WNDPROC)GetPropW(hWnd, PROP_ORIGINAL_WNDPROC);
     if (!originalProc)
         return DefWindowProcA(hWnd, uMsg, wParam, lParam);
 
+    // A virtual combo may be painted before its item model has registered.
+    // Frame eligibility was already checked when setting the window property.
+    const bool nativeFrame = GetPropW(hWnd, NativeDarkComboTheme) != nullptr;
     switch (uMsg)
     {
+    case WM_THEMECHANGED:
+    {
+        // Reapplying the native theme selects all text in a populated edit,
+        // even when another control has focus. Keep its previous selection.
+        if (!nativeFrame || (GetWindowLongPtr(hWnd, GWL_STYLE) & CBS_DROPDOWNLIST) != CBS_DROPDOWN)
+            break;
+
+        COMBOBOXINFO info = { sizeof(info) };
+        const HWND focus = GetFocus();
+        if (!GetComboBoxInfo(hWnd, &info) || !info.hwndItem || focus == hWnd || focus == info.hwndItem)
+            break;
+
+        DWORD start = 0, end = 0;
+        SendMessage(info.hwndItem, EM_GETSEL, reinterpret_cast<WPARAM>(&start), reinterpret_cast<LPARAM>(&end));
+        const LRESULT result = CallWindowProcA(originalProc, hWnd, uMsg, wParam, lParam);
+        SendMessage(info.hwndItem, EM_SETSEL, start, end);
+        return result;
+    }
+
     case WM_PAINT:
     {
+        if (nativeFrame)
+            break;
+
         LONG style = GetWindowLongA(hWnd, GWL_STYLE);
         BOOL bDropdownList = (style & CBS_DROPDOWNLIST) == CBS_DROPDOWNLIST;
 
@@ -1194,6 +1793,9 @@ LRESULT CALLBACK DarkTheme::ComboBoxSubclassProcA(HWND hWnd, UINT uMsg, WPARAM w
 
     case WM_ERASEBKGND:
     {
+        if (nativeFrame)
+            break;
+
         HDC hdc = (HDC)wParam;
         RECT rc;
         GetClientRect(hWnd, &rc);
@@ -1219,7 +1821,8 @@ LRESULT CALLBACK DarkTheme::ComboBoxSubclassProcA(HWND hWnd, UINT uMsg, WPARAM w
         HWND hComboLBox = (HWND)lParam;
         SetTextColor(hdc, IsWindowEnabled(hWnd) ? RGB(255, 255, 255) : RGB(128, 128, 128));
         SetBkMode(hdc, TRANSPARENT);
-        if (!GetPropW(hComboLBox, L"DarkThemeApplied"))
+        // The combo's theme does not cover its separate drop list scrollbar.
+        if (hComboLBox && !GetPropW(hComboLBox, L"DarkThemeApplied"))
         {
             SetWindowTheme(hComboLBox, L"DarkMode_Explorer", NULL);
             SetPropW(hComboLBox, L"DarkThemeApplied", (HANDLE)1);
@@ -1236,13 +1839,16 @@ LRESULT CALLBACK DarkTheme::ComboBoxSubclassProcA(HWND hWnd, UINT uMsg, WPARAM w
     return CallWindowProcA(originalProc, hWnd, uMsg, wParam, lParam);
 }
 
-BOOL DarkTheme::AttachToComboBox(HWND hWndCombo)
+BOOL DarkTheme::AttachToComboBox(HWND hWndCombo, bool virtualCombo)
 {
     if (!hWndCombo || !IsWindow(hWndCombo))
         return FALSE;
 
     if (GetPropW(hWndCombo, PROP_ORIGINAL_WNDPROC))
+    {
+        TryApplyNativeComboTheme(hWndCombo, virtualCombo);
         return TRUE;
+    }
 
     WNDPROC originalProc = (WNDPROC)GetWindowLongPtrA(hWndCombo, GWLP_WNDPROC);
     if (!originalProc)
@@ -1252,6 +1858,7 @@ BOOL DarkTheme::AttachToComboBox(HWND hWndCombo)
         return FALSE;
 
     SetWindowLongPtrA(hWndCombo, GWLP_WNDPROC, (LONG_PTR)ComboBoxSubclassProcA);
+    TryApplyNativeComboTheme(hWndCombo, virtualCombo);
 
     InvalidateRect(hWndCombo, NULL, TRUE);
     return TRUE;
@@ -1267,6 +1874,7 @@ void DarkTheme::DetachFromComboBox(HWND hWndCombo)
     {
         SetWindowLongPtrA(hWndCombo, GWLP_WNDPROC, (LONG_PTR)originalProc);
         RemovePropW(hWndCombo, PROP_ORIGINAL_WNDPROC);
+        RemovePropW(hWndCombo, NativeDarkComboTheme);
     }
 }
 
@@ -1418,12 +2026,12 @@ void DarkTheme::DrawCheckMark(HDC hdc, RECT rc)
 
 void DarkTheme::SubclassDarkButton(HWND hwndButton)
 {
-    if (!hwndButton) return;
+    DWORD_PTR existingState = 0;
+    if (!hwndButton || GetWindowSubclass(hwndButton, DarkButtonSubclassProc, 1, &existingState))
+        return;
 
     DarkBtnState* state = new DarkBtnState{};
-    UINT_PTR id = 1;
-    SetLastError(0);
-    if (!SetWindowSubclass(hwndButton, DarkButtonSubclassProc, id, (DWORD_PTR)state))
+    if (!SetWindowSubclass(hwndButton, DarkButtonSubclassProc, 1, reinterpret_cast<DWORD_PTR>(state)))
     {
         delete state;
     }
@@ -1438,43 +2046,10 @@ void DarkTheme::SubclassDarkGroupBox(HWND hwndButton)
 
 void DarkTheme::UnsubclassDarkButton(HWND hwndButton)
 {
-    if (!hwndButton) return;
-    RemoveWindowSubclass(hwndButton, DarkButtonSubclassProc, 1);
-}
-
-void DarkTheme::SubclassAllAutoButtons(HWND hParent)
-{
-    if (!ExtConfigs::EnableDarkMode)
-        return;
-
-    EnumChildWindows(hParent,
-        [](HWND hwnd, LPARAM lParam)->BOOL {
-        wchar_t cls[64] = {};
-        GetClassNameW(hwnd, cls, _countof(cls));
-        if (wcscmp(cls, L"Button") == 0)
-        {
-            LONG_PTR style = GetWindowLongPtr(hwnd, GWL_STYLE);
-            int type = style & 0xF;
-
-            switch (type)
-            {
-            case BS_CHECKBOX:
-            case BS_AUTOCHECKBOX:
-            case BS_3STATE:
-            case BS_AUTO3STATE:
-            case BS_RADIOBUTTON:
-            case BS_AUTORADIOBUTTON:
-                SubclassDarkButton(hwnd);
-                break;
-            case BS_GROUPBOX:
-                SubclassDarkGroupBox(hwnd);
-                break;
-            default:
-                break;
-            }
-        }
-        return TRUE;
-    }, 0);
+    DWORD_PTR refData = 0;
+    if (GetWindowSubclass(hwndButton, DarkButtonSubclassProc, 1, &refData) &&
+        RemoveWindowSubclass(hwndButton, DarkButtonSubclassProc, 1))
+        delete reinterpret_cast<DarkBtnState*>(refData);
 }
 
 LRESULT CALLBACK DarkTheme::DarkButtonSubclassProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
@@ -1852,7 +2427,10 @@ void DarkTheme::SubclassAllControls(HWND hWndParent)
     hWndChild = NULL;
     while ((hWndChild = FindWindowEx(hWndParent, hWndChild, "msctls_statusbar32", NULL)) != NULL)
     {
-        SetWindowSubclass(hWndChild, DarkStatusBarProc, 1, 0);
+        if (ApplyNativeControlTheme(hWndChild))
+            RemoveWindowSubclass(hWndChild, DarkStatusBarProc, 1);
+        else
+            SetWindowSubclass(hWndChild, DarkStatusBarProc, 1, 0);
     }
 
     hWndChild = NULL;
@@ -1878,9 +2456,12 @@ LRESULT DarkTheme::GenericWindowProcA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM
         }
     }
 
-    LRESULT menuResult = HandleMenuMessages(hWnd, Msg, wParam, lParam);
-    if (menuResult != 0)
-        return menuResult;
+    if (!useNativePopupMenus)
+    {
+        LRESULT menuResult = HandleMenuMessages(hWnd, Msg, wParam, lParam);
+        if (menuResult != 0)
+            return menuResult;
+    }
 
     if (Msg == WM_ERASEBKGND)
     {
@@ -1990,7 +2571,6 @@ void DarkTheme::InitDialogOptions(HWND hWnd)
         }
         SetDarkTheme(hWnd);
         SubclassAllControls(hWnd);
-        SubclassAllAutoButtons(hWnd);
     }
     HWND mapValidatorList = ::GetDlgItem(hWnd, 1357);
     HWND mapValidatorText = ::GetDlgItem(hWnd, 1358);
@@ -2303,6 +2883,33 @@ static double GetDouble(std::string value, double nDefault = 0) {
     return nDefault;
 }
 
+static bool ApplyNativeMenuTheme(bool dark)
+{
+    // Ordinal 135 has a different signature before Windows 10 version 1903.
+    if (!FA2sp::WinInfo.IsWindows10OrGreater() || FA2sp::WinInfo.buildNumber < 18362)
+        return false;
+
+    HMODULE themeModule = GetModuleHandleW(L"uxtheme.dll");
+    if (!themeModule)
+        return false;
+
+    // These optional UxTheme exports select the process theme for native
+    // popup menus, including the window's system menu.
+    enum class PreferredAppMode { ForceDark = 2, ForceLight = 3 };
+    using SetPreferredAppMode = PreferredAppMode(WINAPI*)(PreferredAppMode);
+    using FlushMenuThemes = void(WINAPI*)();
+    const auto setAppMode = reinterpret_cast<SetPreferredAppMode>(
+        GetProcAddress(themeModule, MAKEINTRESOURCEA(135)));
+    const auto flushMenuThemes = reinterpret_cast<FlushMenuThemes>(
+        GetProcAddress(themeModule, MAKEINTRESOURCEA(136)));
+    if (!setAppMode || !flushMenuThemes)
+        return false;
+
+    setAppMode(dark ? PreferredAppMode::ForceDark : PreferredAppMode::ForceLight);
+    flushMenuThemes();
+    return true;
+}
+
 void DarkTheme::ExeStart_DrakThemeHooks()
 {
     ExtConfigs::AutoDarkMode = STDHelpers::IsTrue(DarkTheme::ReadIniString("FAData.ini", "ExtConfigs", "AutoDarkMode", "true").c_str());
@@ -2323,6 +2930,8 @@ void DarkTheme::ExeStart_DrakThemeHooks()
             "EnableDarkMode", ExtConfigs::EnableDarkMode_Init ? "true" : "false").c_str());
         ExtConfigs::EnableDarkMode = ExtConfigs::EnableDarkMode_Init;
     }
+
+    useNativePopupMenus = ApplyNativeMenuTheme(ExtConfigs::EnableDarkMode) && ExtConfigs::EnableDarkMode;
 
     if (ExtConfigs::EnableDarkMode)
     {

@@ -5,6 +5,7 @@
 #include <CIsoView.h>
 #include "../../Miscs/RemapColor.h"
 #include "../FA2Expand.h"
+#include "SoftwareShadow.h"
 #include "../../FA2sp.h"
 #include "../CFinalSunDlg/Body.h"
 #include <unordered_map>
@@ -22,6 +23,7 @@ using namespace Gdiplus;
 
 struct CellData;
 struct CellDataExt;
+struct TileBlockExt;
 struct ImageDataView;
 struct TextureResource;
 class ImageDataClassSafe;
@@ -303,17 +305,17 @@ public:
     static void BlitTerrain(CIsoView* pThis, void* dst, const RECT& window,
         const DDBoundary& boundary, int x, int y, CTileBlockClass* subTile, Palette* pal, BYTE alpha = 255,
         std::vector<byte>* mask = nullptr, std::vector<byte>* heightMask = nullptr, byte height = 0,
-        std::vector<int>* cellHeightMask = nullptr, int tileSet = -1, std::vector<char>* objectOverlapMask = nullptr);
-    static void DirectXTerrain(int x, int y, CTileBlockClass* subTile, float alpha = 1.0f, char height = -1, bool onlyExtra = false);
-    static void BlitCellHeightMask(std::vector<int>& cellHeightMask, const RECT* window,
+        std::vector<SoftwareShadow::CellHeight>* cellHeightMask = nullptr, int tileSet = -1, std::vector<char>* objectOverlapMask = nullptr);
+    static void DirectXTerrain(int x, int y, CTileBlockClass* subTile, const TileBlockExt& dataExt, float alpha = 1.0f, char height = -1, bool onlyExtra = false);
+    static void BlitCellHeightMask(std::vector<SoftwareShadow::CellHeight>& cellHeightMask, const RECT* window,
         int x, int y, CTileBlockClass* subTile, int height);
     static void BlitText(const std::wstring& text, COLORREF textColor, COLORREF bgColor,
         CIsoView* pThis, void* dst, const RECT& window, const DDBoundary& boundary,
         int x, int y, int fontSize = 20, BYTE alpha = 255, bool bold = false);
     static void MaskShadowPixels(const RECT& window, int x, int y, ImageDataClassSafe* pd,
-        std::vector<char>& mask, std::vector<byte>& heightMask, byte height);
+        SoftwareShadow::Layer layer, std::vector<byte>& mask, std::vector<byte>& heightMask, byte height);
     static void DrawShadowMask(void* dst, const DDBoundary& boundary, const RECT& window, 
-        const std::vector<byte>& mask, const std::vector<byte>& shadowHeightMask, const std::vector<int>& cellHeightMask);
+        const std::vector<byte>& mask, const std::vector<byte>& shadowHeightMask, const std::vector<SoftwareShadow::CellHeight>& cellHeightMask);
     static void ScaleBitmap(CBitmap* pBitmap, int maxSize, COLORREF bgColor, bool removeHalo = true, bool trim = true);
     static HRESULT ScaleSurface(LPDIRECTDRAWSURFACE7* lpSurface, float scaleFactor);
     static bool LoadAndScaleToBitmap(const ImageDataView* pData,

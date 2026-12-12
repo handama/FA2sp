@@ -167,6 +167,7 @@ BOOL CNewPropertyUnit::OnInitDialog(HWND hDlg)
         m_totalHealth = m_totalHealth < 0 ? 0 : (m_totalHealth > 256 ? 256 : m_totalHealth);
         HWND hTrack = GetDlgItem(hDlg, 1315);
         if (hTrack)
+            DarkTheme::ApplyNativeControlTheme(hTrack);
             SendMessage(hTrack, TBM_SETRANGE, TRUE, MAKELONG(0, 256));
         SyncHealthDisplay(hDlg, true);
     }

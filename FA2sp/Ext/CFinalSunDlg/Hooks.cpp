@@ -21,11 +21,7 @@ DEFINE_HOOK(424654, CFinalSunDlg_OnInitDialog_SetMenuItemStateByDefault, 7)
     GET(CFinalSunDlgExt*, pThis, ESI);
 
     auto pMenu = pThis->GetMenu();
-    if (ExtConfigs::EnableDarkMode)
-    {
-        DarkTheme::EnableOwnerDrawMenu(*pMenu);
-        DarkTheme::InitializeMenuOverlay(pThis->GetSafeHwnd());
-    }
+    DarkTheme::InitializeMainMenu(pThis->GetSafeHwnd());
 
     auto check = [&pMenu, pThis](UINT id, UINT status)
     {

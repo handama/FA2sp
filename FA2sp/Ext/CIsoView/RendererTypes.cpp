@@ -968,8 +968,7 @@ void Renderer::Building::Reload(short index)
                     {
                         if (ImageDataClassSafe::IsValidImage(pData.get()))
                         {                   
-                            auto newPal = PalettesManager::GetColoredPalette(pData->pPalette, HouseColor);
-                            pData->GetBuildingColoredTextures(newPal, HouseColor);
+                            pData->GetBuildingColoredTextures(pData->pPalette, HouseColor, true);
                         }
                     }
     
@@ -995,8 +994,7 @@ void Renderer::Building::Reload(short index)
             {
                 if (ImageDataClassSafe::IsValidImage(pUpgData))
                 {                   
-                    auto newPal = PalettesManager::GetColoredPalette(pUpgData->pPalette, HouseColor);
-                    pUpgData->GetBuildingColoredTextures(newPal, HouseColor);
+                    pUpgData->GetBuildingColoredTextures(pUpgData->pPalette, HouseColor, true);
                 }
 
                 if (ImageDataClassSafe::IsValidImage(pUpgShadow))
@@ -1090,7 +1088,18 @@ RemapColor Renderer::Object::GetHouseColor()
     return HouseColor;
 }
 
-void Renderer::Vehicle::Reload(short index)
+RemapColor Renderer::FrameHouseColors::Get(const char* house)
+{
+    if (!house)
+        return CMapDataExt::GetHouseRemapColor(nullptr);
+    if (const auto it = values.find(house); it != values.end())
+        return it->second;
+    const auto color = CMapDataExt::GetHouseRemapColor(house);
+    values.emplace(house, color);
+    return color;
+}
+
+void Renderer::Vehicle::Reload(short index, FrameHouseColors* colors)
 {
     Visible = false;
     pType = nullptr;
@@ -1105,7 +1114,7 @@ void Renderer::Vehicle::Reload(short index)
     pObjectData = &data;
     auto* type = GetOrCreateVehicle(data.TypeID);
     pType = type;
-    HouseColor = CMapDataExt::GetHouseRemapColor(data.House);
+    HouseColor = colors ? colors->Get(data.House) : CMapDataExt::GetHouseRemapColor(data.House);
 
     if (CLoadingExt::ObjectsNeedReloaded && ExtConfigs::DirectXRendering && type->FacingCount > 0)
     {
@@ -1187,7 +1196,7 @@ CUnitDataFS* Renderer::Vehicle::GetData()
     return static_cast<CUnitDataFS*>(pObjectData);
 }
 
-void Renderer::Infantry::Reload(short index)
+void Renderer::Infantry::Reload(short index, FrameHouseColors* colors)
 {
     Visible = false;
     pType = nullptr;
@@ -1202,7 +1211,7 @@ void Renderer::Infantry::Reload(short index)
     pObjectData = &data;
     auto* type = GetOrCreateInfantry(data.TypeID);
     pType = type;
-    HouseColor = CMapDataExt::GetHouseRemapColor(data.House);
+    HouseColor = colors ? colors->Get(data.House) : CMapDataExt::GetHouseRemapColor(data.House);
 
     if (CLoadingExt::ObjectsNeedReloaded && ExtConfigs::DirectXRendering && type->FacingCount > 0)
     {
@@ -1349,7 +1358,7 @@ void Renderer::Infantry::OffsetInfantrySubcell(int& x, int& y, int subcell, int 
     }
 }
 
-void Renderer::Aircraft::Reload(short index)
+void Renderer::Aircraft::Reload(short index, FrameHouseColors* colors)
 {
     Visible = false;
     pType = nullptr;
@@ -1364,7 +1373,7 @@ void Renderer::Aircraft::Reload(short index)
     pObjectData = &data;
     auto* type = GetOrCreateAircraft(data.TypeID);
     pType = type;
-    HouseColor = CMapDataExt::GetHouseRemapColor(data.House);
+    HouseColor = colors ? colors->Get(data.House) : CMapDataExt::GetHouseRemapColor(data.House);
 
     if (CLoadingExt::ObjectsNeedReloaded && ExtConfigs::DirectXRendering && type->FacingCount > 0)
     {

@@ -324,8 +324,15 @@ DEFINE_HOOK(476419, CIsoView_MoveTo, 7)
 	if (pThis->ViewPosition.y + visibleBottom > (width / 2 + height + 6) * 30)
 		pThis->ViewPosition.y = (width / 2 + height + 6) * 30 - visibleBottom;
 
-	SetScrollPos(pThis->GetSafeHwnd(), SB_VERT, pThis->ViewPosition.y / 30 - width / 2 + 4, TRUE);
-	SetScrollPos(pThis->GetSafeHwnd(), SB_HORZ, pThis->ViewPosition.x / 60 - height / 2 + 1, TRUE);
+	// Multiple camera positions can map to the same scrollbar step. Query the
+	// control itself so other view/zoom operations cannot leave a stale cache.
+	const HWND hwnd = pThis->GetSafeHwnd();
+	const int vertical = pThis->ViewPosition.y / 30 - width / 2 + 4;
+	const int horizontal = pThis->ViewPosition.x / 60 - height / 2 + 1;
+	if (::GetScrollPos(hwnd, SB_VERT) != vertical)
+		::SetScrollPos(hwnd, SB_VERT, vertical, TRUE);
+	if (::GetScrollPos(hwnd, SB_HORZ) != horizontal)
+		::SetScrollPos(hwnd, SB_HORZ, horizontal, TRUE);
 
 	return 0x476571;
 }

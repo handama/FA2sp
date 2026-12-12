@@ -210,6 +210,7 @@ BOOL CTechnoDialog::OnInitDialog(HWND hDlg)
         HWND hTrack = GetDlgItem(hDlg, 1003);
         if (hTrack)
         {
+            DarkTheme::ApplyNativeControlTheme(hTrack);
             SendMessage(hTrack, TBM_SETRANGE, TRUE, MAKELONG(0, 256));
             SendMessage(hTrack, TBM_SETPOS, TRUE, m_nStrength);
         }

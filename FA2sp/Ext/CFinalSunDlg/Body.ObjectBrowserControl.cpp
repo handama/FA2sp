@@ -151,6 +151,19 @@ struct TreeStateItem
 static std::vector<TreeStateItem> g_TreeState;
 static bool g_InsideRedraw = false;
 
+static std::string ThumbnailDirectory()
+{
+    std::string path = CFinalSunAppExt::ExePathExt();
+    path += "\\thumbnails";
+    return path;
+}
+
+static void EnsureThumbnailDirectory()
+{
+    std::error_code ec;
+    fs::create_directories(ThumbnailDirectory(), ec);
+}
+
 HTREEITEM CViewObjectsExt::InsertString(const char* pString, DWORD dwItemData,
     HTREEITEM hParent, HTREEITEM hInsertAfter, const char* pOriString)
 {
@@ -201,12 +214,9 @@ HTREEITEM CViewObjectsExt::InsertString(const char* pString, DWORD dwItemData,
                 fileName.Format("%s-tile-%d-%d.bmp", CINIExt::CurrentDocument->GetString("Map", "Theater"),
                     InsertingTileIndex, ExtConfigs::TreeViewCameo_Size);
 
-                std::string path = CFinalSunAppExt::ExePathExt();
-                path += "\\thumbnails";
-                if (!fs::exists(path) || !fs::is_directory(path))
-                {
-                    fs::create_directories(path);
-                }
+                if (!g_InsideRedraw)
+                    EnsureThumbnailDirectory();
+                std::string path = ThumbnailDirectory();
                 path += "\\";
                 path += fileName;
                 if (fs::exists(path))
@@ -284,12 +294,9 @@ HTREEITEM CViewObjectsExt::InsertString(const char* pString, DWORD dwItemData,
                 }
                 break;
             }
-            std::string path = CFinalSunAppExt::ExePathExt();
-            path += "\\thumbnails";
-            if (!fs::exists(path) || !fs::is_directory(path))
-            {
-                fs::create_directories(path);
-            }
+            if (!g_InsideRedraw)
+                EnsureThumbnailDirectory();
+            std::string path = ThumbnailDirectory();
             FString fileName;
             fileName.Format("%s-%d.bmp", fileID, ExtConfigs::TreeViewCameo_Size);
             if (InsertingOverlay > -1)
@@ -498,6 +505,7 @@ void CViewObjectsExt::Redraw()
 
 	if (ExtConfigs::TreeViewCameo_Display)
     {
+        EnsureThumbnailDirectory();
         if (m_ImageList.GetSafeHandle())
             m_ImageList.DeleteImageList();
 

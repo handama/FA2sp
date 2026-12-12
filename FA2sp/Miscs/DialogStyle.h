@@ -88,13 +88,15 @@ public:
     static LRESULT WINAPI GenericWindowProcA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
     static LRESULT WINAPI HandleCustomDraw(LPARAM lParam);
     static void SetDarkTheme(HWND hWndParent);
+    static bool ApplyNativeControlTheme(HWND control);
     static void InitDarkThemeBrushes();
     static void CleanupDarkThemeBrushes();
+    static void ApplyDarkTabTheme(HWND tab);
     static LRESULT CALLBACK TabCtrlSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData);
     static BOOL SubclassListViewHeader(HWND hListView);
     static void EnableOwnerDrawMenu(HMENU hMenu, bool isTopLevel = true);
     static HWND CreateMenuOverlay(HWND hParent);
-    static void InitializeMenuOverlay(HWND hWnd);
+    static void InitializeMainMenu(HWND hWnd);
     static void UpdateMenuOverlayPosition(HWND hWnd);
     static void CleanupMenuOverlay();
     static void UpdateHighlightStates();
@@ -121,7 +123,7 @@ public:
     static LRESULT HandleMenuMessages(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
     static LRESULT CALLBACK MenuOverlayProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
     static LRESULT CALLBACK ComboBoxSubclassProcA(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
-    static BOOL AttachToComboBox(HWND hWndCombo);
+    static BOOL AttachToComboBox(HWND hWndCombo, bool virtualCombo = false);
     static void DetachFromComboBox(HWND hWndCombo);
     static LRESULT CALLBACK EditSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData);
     static LRESULT CALLBACK StaticSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData);
@@ -142,7 +144,6 @@ public:
     static void SubclassDarkButton(HWND hwndButton);
     static void SubclassDarkGroupBox(HWND hwndButton);
     static void UnsubclassDarkButton(HWND hwndButton);
-    static void SubclassAllAutoButtons(HWND hParent);
     static void EnumChildrenFileDialogCheck(HWND hWnd, FileDialogFeatures& features);
     static bool IsModernFileDialog(HWND hWnd);
 

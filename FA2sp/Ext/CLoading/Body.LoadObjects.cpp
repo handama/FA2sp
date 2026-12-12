@@ -5,6 +5,7 @@
 #include <iostream>
 #include <fstream>
 #include "../../Miscs/VoxelDrawer.h"
+#include "../../Miscs/SHPFrame.h"
 #include "../../Miscs/Palettes.h"
 #include "../../FA2sp.h"
 #include "../../Algorithms/Matrix3D.h"
@@ -2170,6 +2171,11 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 	if (CINI::Art->GetBool(ArtID, "Voxel")) // As VXL
 	{
 		AvailableFacings[ID] = facings;
+		// The browser requests only the flat, quarter-turn image. Restrict ALL
+		// stages before rasterization so we never allocate unused facing buffers.
+		const bool preview = IsLoadingObjectView && tiltType == 0;
+		const int firstFacing = preview ? facings / 4 : 0;
+		const int endFacing = preview ? firstFacing + 1 : facings;
 		FString FileName = ImageID + ".vxl";
 		FString HVAName = ImageID + ".hva";
 
@@ -2206,7 +2212,7 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 		{
 			if (VoxelDrawer::LoadHVAFile(HVAName))
 			{
-				for (int i = 0; i < facings; ++i)
+				for (int i = firstFacing; i < endFacing; ++i)
 				{
 					int actFacing = (i + facings - 2 * facings / 8) % facings;
 					bool result = false;
@@ -2215,10 +2221,10 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 						auto& tilt = TiltTypes[j];
 						if (ExtConfigs::InGameDisplay_Shadow && bHasShadow)
 						{
-							result = VoxelDrawer::GetImageData(actFacing, pImage[i * tiltCount + j], rect[i * tiltCount + j],
-								0, 0, 0, false, 0, true, tilt.slopeIndex)
-								&& VoxelDrawer::GetImageData(actFacing, pShadowImage[i * tiltCount + j], shadowrect[i * tiltCount + j],
-								0, 0, 0, true, 0, true, tilt.slopeIndex);
+							result = VoxelDrawer::GetImageAndShadow(actFacing,
+								pImage[i * tiltCount + j], rect[i * tiltCount + j],
+								pShadowImage[i * tiltCount + j], shadowrect[i * tiltCount + j],
+								true, 0, tilt.slopeIndex);
 						}
 						else
 						{
@@ -2277,7 +2283,7 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 			{
 				if (VoxelDrawer::LoadHVAFile(turHVAName))
 				{
-					for (int i = 0; i < facings; ++i)
+					for (int i = firstFacing; i < endFacing; ++i)
 					{
 						int actFacing = (i + facings - 2 * facings / 8) % facings;
 						for (int j = tiltStart; j < tiltEnd; ++j)
@@ -2286,12 +2292,10 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 							bool result = false;
 							if (ExtConfigs::InGameDisplay_Shadow && bHasShadow && turretShadow)
 							{
-								result = VoxelDrawer::GetImageData(actFacing, pTurretImage[i * tiltCount + j],
-									 turretrect[i * tiltCount + j], 0, 0, 0,
-									false, 0, true, tilt.slopeIndex)
-									&& VoxelDrawer::GetImageData(actFacing, pShadowTurretImage[i * tiltCount + j], 
-										shadowturretrect[i * tiltCount + j], 
-										0, 0, 0, true, 0, false, tilt.slopeIndex);
+								result = VoxelDrawer::GetImageAndShadow(actFacing,
+									pTurretImage[i * tiltCount + j], turretrect[i * tiltCount + j],
+									pShadowTurretImage[i * tiltCount + j], shadowturretrect[i * tiltCount + j],
+									false, 0, tilt.slopeIndex);
 							}
 							else
 							{
@@ -2312,7 +2316,7 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 			{
 				if (VoxelDrawer::LoadHVAFile(barlHVAName))
 				{
-					for (int i = 0; i < facings; ++i)
+					for (int i = firstFacing; i < endFacing; ++i)
 					{
 						int actFacing = (i + facings - 2 * facings / 8) % facings;
 						bool result = false;
@@ -2321,14 +2325,10 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 							auto& tilt = TiltTypes[j];
 							if (ExtConfigs::InGameDisplay_Shadow && bHasShadow && turretShadow)
 							{
-								result = VoxelDrawer::GetImageData(actFacing, pBarrelImage[i * tiltCount + j],
-									 barrelrect[i * tiltCount + j],
-									0, 0, 0, false, fireAngle, true,
-									 tilt.slopeIndex)
-									&& VoxelDrawer::GetImageData(actFacing, pShadowBarrelImage[i * tiltCount + j], 
-										shadowbarrelrect[i * tiltCount + j],
-										0, 0, 0, true, fireAngle, false,
-										 tilt.slopeIndex);
+								result = VoxelDrawer::GetImageAndShadow(actFacing,
+									pBarrelImage[i * tiltCount + j], barrelrect[i * tiltCount + j],
+									pShadowBarrelImage[i * tiltCount + j], shadowbarrelrect[i * tiltCount + j],
+									false, fireAngle, tilt.slopeIndex);
 							}
 							else
 							{
@@ -2345,12 +2345,10 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 				}
 			}
 
-			for (int i = 0; i < facings; ++i)
+			for (int i = firstFacing; i < endFacing; ++i)
 			{
 				for (int j = tiltStart; j < tiltEnd; ++j)
 				{
-					if (IsLoadingObjectView && i != facings / 8 * 2 && j != 0)
-						continue;
 					FString DictName;
 					DictName.Format("%s\233%d\233TILT%d", ID, i, j);
 
@@ -2497,12 +2495,10 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 		}
 		else
 		{
-			for (int i = 0; i < facings; ++i)
+			for (int i = firstFacing; i < endFacing; ++i)
 			{
 				for (int j = tiltStart; j < tiltEnd; ++j)
 				{
-					if (IsLoadingObjectView && i != facings / 8 * 2 && j != 0)
-						continue;
 					FString DictName;
 					DictName.Format("%s\233%d\233TILT%d", ID, i, j);
 
@@ -2544,6 +2540,10 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 				}
 			}
 		}
+
+		// LoadedTilts denotes a complete set of facings for use by the map.
+		if (preview)
+			return;
 	}
 	else // As SHP
 	{
@@ -2863,37 +2863,7 @@ void CLoadingExt::SetImageDataSafe(unsigned char* pBuffer, ImageDataClassSafe* p
 	pData->FullWidth = FullWidth;
 	SetValidBufferSafe(pData, FullWidth, FullHeight);
 
-	// Get available area
-	int counter = 0;
-	int validFirstX = FullWidth - 1;
-	int validFirstY = FullHeight - 1;
-	int validLastX = 0;
-	int validLastY = 0;
-	pData->IsEmptyImage = true;
-	for (int j = 0; j < FullHeight; ++j)
-	{
-		for (int i = 0; i < FullWidth; ++i)
-		{
-			unsigned char ch = pBuffer[counter++];
-			if (ch != 0)
-			{
-				pData->IsEmptyImage = false;
-				if (i < validFirstX)
-					validFirstX = i;
-				if (j < validFirstY)
-					validFirstY = j;
-				if (i > validLastX)
-					validLastX = i;
-				if (j > validLastY)
-					validLastY = j;
-			}
-		}
-	}
-
-	pData->ValidX = validFirstX;
-	pData->ValidY = validFirstY;
-	pData->ValidWidth = validLastX - validFirstX + 1;
-	pData->ValidHeight = validLastY - validFirstY + 1;
+	pData->IsEmptyImage = !SHPFrame::UpdateBounds(*pData, pBuffer, FullWidth, FullHeight);
 
 	CLoadingExt::TallestBuildingHeight = std::max(CLoadingExt::TallestBuildingHeight, (int)pData->ValidHeight);
 	CIsoViewExt::EXTRA_BORDER_BOTTOM = std::max(CLoadingExt::TallestBuildingHeight / 14, 25);
@@ -2919,35 +2889,7 @@ void CLoadingExt::SetImageData(unsigned char* pBuffer, ImageDataClass* pData, in
 	pData->FullWidth = FullWidth;
 	SetValidBuffer(pData, FullWidth, FullHeight);
 
-	// Get available area
-	int counter = 0;
-	int validFirstX = FullWidth - 1;
-	int validFirstY = FullHeight - 1;
-	int validLastX = 0;
-	int validLastY = 0;
-	for (int j = 0; j < FullHeight; ++j)
-	{
-		for (int i = 0; i < FullWidth; ++i)
-		{
-			unsigned char ch = pBuffer[counter++];
-			if (ch != 0)
-			{
-				if (i < validFirstX)
-					validFirstX = i;
-				if (j < validFirstY)
-					validFirstY = j;
-				if (i > validLastX)
-					validLastX = i;
-				if (j > validLastY)
-					validLastY = j;
-			}
-		}
-	}
-
-	pData->ValidX = validFirstX;
-	pData->ValidY = validFirstY;
-	pData->ValidWidth = validLastX - validFirstX + 1;
-	pData->ValidHeight = validLastY - validFirstY + 1;
+	SHPFrame::UpdateBounds(*pData, pBuffer, FullWidth, FullHeight);
 
 	CLoadingExt::TallestBuildingHeight = std::max(CLoadingExt::TallestBuildingHeight, (int)pData->ValidHeight);
 	CIsoViewExt::EXTRA_BORDER_BOTTOM = std::max(CLoadingExt::TallestBuildingHeight / 14, 25);
@@ -4766,30 +4708,20 @@ bool CLoadingExt::SaveCBitmapToFile(CBitmap* pBitmap, const FString& filePath, C
 	bmi.bmiHeader.biBitCount = 32;
 	bmi.bmiHeader.biCompression = BI_RGB;
 
+	// Request top-down BGRA directly from the source, without a second DIB,
+	// two memory DCs and a BitBlt per thumbnail.
+	std::vector<DWORD> pixels(size_t(width) * height);
 	HDC hDC = GetDC(nullptr);
-	void* pDIBPixels = nullptr;
-	HBITMAP hDIB = CreateDIBSection(hDC, &bmi, DIB_RGB_COLORS, &pDIBPixels, nullptr, 0);
+	if (!hDC) return false;
+	const int rows = GetDIBits(hDC, *pBitmap, 0, height, pixels.data(), &bmi, DIB_RGB_COLORS);
 	ReleaseDC(nullptr, hDC);
-
-	if (!hDIB || !pDIBPixels) return false;
-
-	HDC hMemDC = CreateCompatibleDC(nullptr);
-	SelectObject(hMemDC, hDIB);
-	HDC hSrcDC = CreateCompatibleDC(nullptr);
-	SelectObject(hSrcDC, *pBitmap);
-	BitBlt(hMemDC, 0, 0, width, height, hSrcDC, 0, 0, SRCCOPY);
-	DeleteDC(hMemDC);
-	DeleteDC(hSrcDC);
-
-	std::vector<DWORD> pixels(width * height);
-	GetDIBits(GetDC(nullptr), hDIB, 0, height, pixels.data(), &bmi, DIB_RGB_COLORS);
+	if (rows != height) return false;
 
 	BYTE bgR = GetRValue(bgColor);
 	BYTE bgG = GetGValue(bgColor);
 	BYTE bgB = GetBValue(bgColor);
 	for (int i = 0; i < width * height; ++i)
 	{
-		BYTE alpha = (pixels[i] >> 24) & 0xFF;
 		if (pixels[i] == 0x00000000)
 		{
 			pixels[i] = (0x00 << 24) | (bgR << 16) | (bgG << 8) | bgB;
@@ -4820,8 +4752,6 @@ bool CLoadingExt::SaveCBitmapToFile(CBitmap* pBitmap, const FString& filePath, C
 	WriteFile(hFile, pixels.data(), dwBmpSize, &dwWritten, nullptr);
 
 	CloseHandle(hFile);
-	DeleteObject(hDIB);
-
 	return true;
 }
 
@@ -5729,16 +5659,26 @@ TextureResource* ImageDataClassSafe::GetColoredTexture(Palette* coloredPal, Rema
 }
 
 std::span<const ImageDataClassSafe::BuildingTextureSlice> ImageDataClassSafe::GetBuildingColoredTextures(
-	Palette* coloredPal, RemapColor color)
+	Palette* palette, RemapColor color, bool remap)
 {
 	if (!pImageBuffer || FullHeight <= 0 || FullWidth <= 0)
 		return {};
 
-	auto it = m_buildingSliceCache.find(color);
-	if (it != m_buildingSliceCache.end()) {
+	if (!m_buildingSliceCache)
+		m_buildingSliceCache = std::make_unique<BuildingSliceCache>();
+	auto& cache = *m_buildingSliceCache;
+	if (cache.last && cache.last->first == color)
+		return cache.last->second.slices;
+
+	// unordered_map rehash preserves pointers to elements. Individual colors
+	// are never erased, and ReleaseCachedTextures destroys the whole cache.
+	if (auto it = cache.entries.find(color); it != cache.entries.end())
+	{
+		cache.last = &*it;
 		return it->second.slices;
 	}
 
+	auto* coloredPal = remap ? PalettesManager::GetColoredPalette(palette, color) : palette;
 	if (pOpacity)
 	{
 		const int totalPixels = static_cast<int>(FullWidth) * FullHeight;
@@ -5841,8 +5781,9 @@ std::span<const ImageDataClassSafe::BuildingTextureSlice> ImageDataClassSafe::Ge
 		entry.slices.push_back({ pTexture, 0, 114514 });
 	}
 
-	auto& ret = m_buildingSliceCache[color] = std::move(entry);
-	return ret.slices;
+	auto it = cache.entries.try_emplace(color, std::move(entry)).first;
+	cache.last = &*it;
+	return it->second.slices;
 }
 
 void ImageDataClassSafe::ReleaseCachedTextures()
@@ -5851,12 +5792,13 @@ void ImageDataClassSafe::ReleaseCachedTextures()
 	{
 		CIsoViewExt::g_pDX->RemoveTexturesFor(this);
 
-		for (auto& cacheEntry : m_buildingSliceCache)
-			for (auto& pKey : cacheEntry.second.sliceKeys)
-				if (pKey)
-					CIsoViewExt::g_pDX->RemoveTexturesFor(pKey.get());
+		if (m_buildingSliceCache)
+			for (auto& cacheEntry : m_buildingSliceCache->entries)
+				for (auto& pKey : cacheEntry.second.sliceKeys)
+					if (pKey)
+						CIsoViewExt::g_pDX->RemoveTexturesFor(pKey.get());
 	}
 
-	m_buildingSliceCache.clear();
+	m_buildingSliceCache.reset();
 	m_opacityExtractBuffer.reset();
 }

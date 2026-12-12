@@ -168,6 +168,7 @@ BOOL CNewPropertyBuilding::OnInitDialog(HWND hDlg)
         HWND hTrack = GetDlgItem(hDlg, 1315);
         if (hTrack)
         {
+            DarkTheme::ApplyNativeControlTheme(hTrack);
             SendMessage(hTrack, TBM_SETRANGE, TRUE, MAKELONG(0, 256));
         }
         SyncHealthDisplay(hDlg, true);

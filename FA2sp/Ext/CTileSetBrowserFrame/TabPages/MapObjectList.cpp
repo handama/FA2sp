@@ -134,7 +134,6 @@ void MapObjectList::CreateControls()
 
         ::SendMessage(m_hList, LVM_SETTEXTBKCOLOR, 0, RGB(32, 32, 32));
         ::SendMessage(m_hList, LVM_SETTEXTCOLOR, 0, RGB(220, 220, 220));
-        ::SendMessage(m_hList, 0x10C8, 0, RGB(60, 60, 60)); // LVM_SETGRIDCOLOR
 
         DarkTheme::SubclassListViewHeader(m_hList);
         m_pOriginalListViewProc = (WNDPROC)GetWindowLongPtr(m_hList, GWLP_WNDPROC);

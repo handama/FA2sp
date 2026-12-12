@@ -228,10 +228,20 @@ namespace Renderer
         CellData* pCellData = nullptr;
 	};
 
+    // Lifetime is one DrawMap call. Own the keys, since object storage can move.
+    class FrameHouseColors
+    {
+    public:
+        RemapColor Get(const char* house);
+
+    private:
+        FHashMap<RemapColor> values;
+    };
+
     class Vehicle : public Object
     {
     public:
-        void Reload(short index);
+        void Reload(short index, FrameHouseColors* colors = nullptr);
         CUnitDataFS* GetData();
         VehicleType* GetType();
     };
@@ -239,7 +249,7 @@ namespace Renderer
     class Infantry : public Object
     {
     public:
-        void Reload(short index);
+        void Reload(short index, FrameHouseColors* colors = nullptr);
         CInfantryData* GetData();
         void OffsetInfantrySubcell(int& x, int& y, int rampType = 0);
         static void OffsetInfantrySubcell(int& x, int& y, int subcell, int rampType = 0);
@@ -249,7 +259,7 @@ namespace Renderer
     class Aircraft : public Object
     {
     public:
-        void Reload(short index);
+        void Reload(short index, FrameHouseColors* colors = nullptr);
         CAircraftDataFS* GetData();
         AircraftType* GetType();
     };

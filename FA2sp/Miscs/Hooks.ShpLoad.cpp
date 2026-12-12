@@ -1,3 +1,4 @@
+#include "SHPFrame.h"
 #include <CMixFile.h>
 #include <CShpFile.h>
 #include <CLoading.h>
@@ -122,72 +123,45 @@ DEFINE_HOOK(526020, CMixFile_LoadFrame, 8)
 		return 0x5261D9;
 	}
 
-	const byte* dataEnd = current_shape_file.m_data + current_shape_file.size;
-
-	ShapeImageHeader imghead{};
-	BYTE* image = NULL;
-
 	ShapeHeader head{};
 	CShpFile::GetSHPHeader(&head);
-
-	if (head.Width == 0 || head.Height == 0)
+	if (head.Width <= 0 || head.Height <= 0)
 	{
 		R->EAX(FALSE);
 		return 0x5261D9;
 	}
 
-	auto get_image = [&imghead, &dataEnd](int) -> byte*
+	const size_t canvasSize = size_t(head.Width) * head.Height;
+	std::vector<byte> decoded;
+	for (int pic = 0; pic < iCount; ++pic)
 	{
-		auto addr = current_shape_file.ptr<byte>(imghead.Offset);
-		size_t need = size_t(imghead.Width) * imghead.Height;
-
-		if (!(imghead.Compression & 2) && addr + need > dataEnd)
-			return nullptr;
-
-		return addr;
-	};
-
-	int pic;
-	std::vector<byte> decode_image_buffer;
-	for (pic = 0; pic < iCount; pic++)
-	{
-		lpPics[pic] = GameCreateArray<byte>(head.Width * head.Height);
-		if (CShpFile::GetSHPImageHeader(iImageIndex + pic, &imghead))
+		auto* canvas = lpPics[pic] = GameCreateArray<byte>(canvasSize);
+		ShapeImageHeader frame{};
+		if (!CShpFile::GetSHPImageHeader(iImageIndex + pic, &frame)
+			|| frame.Width <= 0 || frame.Height <= 0 || frame.Offset < 0
+			|| size_t(frame.Offset) >= current_shape_file.size)
 		{
-			if (auto data = get_image(iImageIndex + pic))
-			{
-				if (imghead.Compression & 2)
-				{
-					decode_image_buffer.resize(imghead.Width * imghead.Height);
-					image = decode_image_buffer.data();
-					Decode3(data, image, imghead.Width, imghead.Height);
-				}
-				else
-					image = data;
-
-				int i, e;
-				for (i = 0; i < head.Width; i++)
-				{
-					for (e = 0; e < head.Height; e++)
-					{
-						DWORD dwRead = 0xFFFFFFFF;
-						DWORD dwWrite = i + e * head.Width;
-
-						if (i >= imghead.X && e >= imghead.Y && i < imghead.X + imghead.Width && e < imghead.Y + imghead.Height)
-							dwRead = (i - imghead.X) + (e - imghead.Y) * imghead.Width;
-
-						size_t imageSize = static_cast<size_t>(dataEnd - image);
-
-						if (dwRead < imageSize)
-						{
-							lpPics[pic][dwWrite] = image[dwRead];
-						}
-						else
-							lpPics[pic][dwWrite] = 0;
-					}
-				}
-			}
+			std::memset(canvas, 0, canvasSize);
+			continue;
 		}
+
+		const size_t frameSize = size_t(frame.Width) * frame.Height;
+		const byte* pixels = current_shape_file.m_data + frame.Offset;
+		if (frame.Compression & 2)
+		{
+			// Decode3 can stop early on a truncated frame. Never reuse its predecessor's pixels.
+			decoded.assign(frameSize, 0);
+			Decode3(pixels, decoded.data(), frame.Width, frame.Height);
+			pixels = decoded.data();
+		}
+		else if (frameSize > current_shape_file.size - frame.Offset)
+		{
+			std::memset(canvas, 0, canvasSize);
+			continue;
+		}
+
+		SHPFrame::CopyToCanvas(canvas, head.Width, head.Height,
+			pixels, frame.X, frame.Y, frame.Width, frame.Height);
 	}
 
 	R->EAX(TRUE);

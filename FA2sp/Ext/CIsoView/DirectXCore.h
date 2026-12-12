@@ -10,6 +10,7 @@
 #include <string>
 #include <map>
 #include "Body.h"
+#include "OrderedQuadPass.h"
 #include "..\FA2sp\Helpers\FString.h"
 #include <glad/glad.h>
 
@@ -164,7 +165,8 @@ struct InstanceData
     float depthZ, colorMulR, colorMulG, colorMulB;
     float colorMulA, mixR, mixG, mixB;
     float mixFactor;
-    float padding[3]; // 16-byte alignment
+    float textureSlot; // OpenGL stencil batches only
+    float padding[2];
 };
 
 class DirectXCore
@@ -406,7 +408,9 @@ private:
     // Instance batching support
     UINT m_instanceVBCapacity = 0;
     void SetDSStateTracked(ID3D11DepthStencilState *pDS, UINT stencilRef);
-    void DrawInstanceBatches(const std::vector<const DrawCommand *> &commands, float vw, float vh);
+    // Returns the consumed prefix so a failed upload can resume without replaying prior draws.
+    size_t DrawInstanceBatches(const std::vector<const DrawCommand *> &commands, float vw, float vh,
+                               bool stencil = false);
 
     // ====================================================================
     // OpenGL 3.3 backend members
@@ -418,6 +422,7 @@ private:
     // --- GL Shader Programs ---
     GLuint m_glProgMain = 0;         // Main VS+PS (texture drawing)
     GLuint m_glProgInstanced = 0;    // Instanced VS + Main PS
+    GLuint m_glProgStencil = 0;      // Ordered multi-texture instancing
     GLuint m_glProgEffect = 0;       // Index texture - factor
     GLuint m_glProgComposite = 0;    // screen x factor composite
     GLuint m_glProgFinal = 0;        // Offscreen - backbuffer blit
@@ -439,6 +444,7 @@ private:
     GLuint m_glVBOLine = 0;
     size_t m_glInstanceVBCapacity = 0;
     std::vector<InstanceData> m_glInstanceData;
+    std::vector<OrderedQuadPass::TextureBatch> m_glStencilBatches;
     int m_glLineVBCapacity = 0;
 
     // --- GL Framebuffers ---
@@ -497,6 +503,7 @@ private:
     void GL_RenderScreenSpaceContent();
     void GL_DarkenOffscreen(float brightness);
     void GL_FlushLineBatch(bool bScreenSpace, GLuint overrideProgram = 0, bool bOverlay = false);
+    bool GL_DrawStencilBatches(GLenum comparison);
     void GL_DrawInstanceBatches(const std::vector<const DrawCommand *> &commands, float vw, float vh);
 
     // GL state-tracking helpers (avoid redundant GL calls)

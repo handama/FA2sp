@@ -729,18 +729,9 @@ void CIsoViewExt::DirectXBuilding(int x, int y, ImageDataClassSafe* pd,
     if (!newPal) [[likely]] {
         newPal = pd->pPalette;
     }
-    bool remap = !isTerrain && !isRubble;
-    ColorMults colorMult{};
-    if (remap)
-    {
-        newPal = PalettesManager::GetColoredPalette(newPal, houseColor);
-        colorMult = ColorMults::GetObjectColorMult(remap, CIsoViewExt::CurrentDrawCellLocation, false, remap ? 3 : 4);  
-    }
-    else
-    {
-        colorMult = ColorMults::GetObjectColorMult(remap, CIsoViewExt::CurrentDrawCellLocation, false, remap ? 3 : 4);  
-    }
-    const auto slices = pd->GetBuildingColoredTextures(newPal, houseColor);
+    const bool remap = !isTerrain && !isRubble;
+    const auto colorMult = ColorMults::GetObjectColorMult(remap, CIsoViewExt::CurrentDrawCellLocation, false, remap ? 3 : 4);
+    const auto slices = pd->GetBuildingColoredTextures(newPal, houseColor, remap);
 
     DrawParams params;
     params.SetPosition(x, y)
@@ -1231,7 +1222,7 @@ static constexpr auto DISPATCH_TABLE = make_dispatch_table(std::make_index_seque
 
 void CIsoViewExt::BlitTerrain(CIsoView* pThis, void* dst, const RECT& window,
     const DDBoundary& boundary, int x, int y, CTileBlockClass* subTile, Palette* pal, BYTE alpha,
-    std::vector<byte>* mask, std::vector<byte>* heightMask, byte height, std::vector<int>* cellHeightMask, 
+    std::vector<byte>* mask, std::vector<byte>* heightMask, byte height, std::vector<SoftwareShadow::CellHeight>* cellHeightMask,
     int tileSet, std::vector<char>* objectOverlapMask)
 {
     if (alpha == 0 || !subTile || !subTile->HasValidImage || !subTile->ImageData || !dst || !subTile->pPixelValidRanges) {
@@ -1315,7 +1306,7 @@ void CIsoViewExt::BlitTerrain(CIsoView* pThis, void* dst, const RECT& window,
     }
 }
 
-void CIsoViewExt::BlitCellHeightMask(std::vector<int>& cellHeightMask, const RECT* window,
+void CIsoViewExt::BlitCellHeightMask(std::vector<SoftwareShadow::CellHeight>& cellHeightMask, const RECT* window,
     int x, int y, CTileBlockClass* subTile, int height)
 {
     auto itr = CMapDataExt::TileBlockDataExt.find(subTile);
@@ -1366,12 +1357,12 @@ void CIsoViewExt::BlitCellHeightMask(std::vector<int>& cellHeightMask, const REC
 
         int dstIndex = wy * maskWidth + startX;
 
-        int* __restrict dstPtr = cellHeightMask.data() + dstIndex;
+        auto* __restrict dstPtr = cellHeightMask.data() + dstIndex;
         const int8_t* __restrict basePtr = baseRow + left + shift;
 
         for (int i = 0; i < count; ++i) {
             int value = static_cast<int>(basePtr[i]) + add;
-            dstPtr[i] = (value > 0) ? value : 0;
+            dstPtr[i] = static_cast<SoftwareShadow::CellHeight>(std::max(value, 0));
         }
     }
 }
@@ -1379,7 +1370,8 @@ void CIsoViewExt::BlitCellHeightMask(std::vector<int>& cellHeightMask, const REC
 void CIsoViewExt::MaskShadowPixels(
     const RECT& window, int x, int y,
     ImageDataClassSafe* pd,
-    std::vector<char>& mask,
+    SoftwareShadow::Layer layer,
+    std::vector<byte>& mask,
     std::vector<byte>& heightMask,
     byte height)
 {
@@ -1419,66 +1411,16 @@ void CIsoViewExt::MaskShadowPixels(
 
     BYTE* src = static_cast<BYTE*>(pd->pImageBuffer.get());
 
-    if (ExtConfigs::PreciseDepthCalculation)
+    for (int row = srcRect.top; row < srcRect.bottom; ++row)
     {
-        for (int row = srcRect.top; row < srcRect.bottom; ++row)
-        {
-            auto& range = pd->pPixelValidRanges[row];
-    
-            int left = std::max<int>(range.First, srcRect.left);
-            int right = std::min<int>(range.Last, srcRect.right - 1);
-            if (left > right) continue;
-    
-            BYTE* srcPtr = src + row * swidth + left;
-    
-            int dy = destRect.top + row - window.top;
-            int dxBase = destRect.left + left - window.left;
-    
-            BYTE* maskPtr = reinterpret_cast<BYTE*>(mask.data()) + dy * maskWidth + dxBase;
-            BYTE* heightPtr = heightMask.data() + dy * maskWidth + dxBase;
-    
-            for (int col = left; col <= right; ++col)
-            {
-                BYTE pixel = *srcPtr++;
-                if (!pixel) {
-                    ++maskPtr;
-                    ++heightPtr;
-                    continue;
-                }
-    
-                *maskPtr++ = 1;
-                *heightPtr++ = height;
-            }
-        }
-    }
-    else
-    {
-        for (int row = srcRect.top; row < srcRect.bottom; ++row)
-        {
-            auto& range = pd->pPixelValidRanges[row];
-    
-            int left = std::max<int>(range.First, srcRect.left);
-            int right = std::min<int>(range.Last, srcRect.right - 1);
-            if (left > right) continue;
-    
-            BYTE* srcPtr = src + row * swidth + left;
-    
-            int dy = destRect.top + row - window.top;
-            int dxBase = destRect.left + left - window.left;
-    
-            BYTE* maskPtr = reinterpret_cast<BYTE*>(mask.data()) + dy * maskWidth + dxBase;
-    
-            for (int col = left; col <= right; ++col)
-            {
-                BYTE pixel = *srcPtr++;
-                if (!pixel) {
-                    ++maskPtr;
-                    continue;
-                }
-    
-                *maskPtr++ = 1;
-            }
-        }
+        const auto& range = pd->pPixelValidRanges[row];
+        const int left = std::max<int>(range.First, srcRect.left);
+        const int right = std::min<int>(range.Last, srcRect.right - 1);
+        if (left > right) continue;
+
+        const int offset = (destRect.top + row - window.top) * maskWidth + (destRect.left + left - window.left);
+        SoftwareShadow::MarkRow(src + row * swidth + left, right - left + 1, layer, mask.data() + offset,
+            ExtConfigs::PreciseDepthCalculation ? heightMask.data() + offset : nullptr, height);
     }
 }
 
@@ -1488,96 +1430,26 @@ void CIsoViewExt::DrawShadowMask(
     const RECT& window,
     const std::vector<byte>& mask,
     const std::vector<byte>& shadowHeightMask,
-    const std::vector<int>& cellHeightMask)
+    const std::vector<SoftwareShadow::CellHeight>& cellHeightMask)
 {
     if (!dst || mask.empty()) return;
 
-    constexpr int BPP = 4;
-    constexpr BYTE ALPHA = 128;
-    constexpr int KEEP = 255 - ALPHA;
-    constexpr int BLEND = ALPHA; 
-
     const int maskWidth = window.right - window.left;
-    const int maskHeight = window.bottom - window.top;
+    const int left = std::max<int>(window.left, 0);
+    const int right = std::min<int>(window.right, boundary.dwWidth);
+    const int top = std::max<int>(window.top, 0);
+    const int bottom = std::min<int>(window.bottom, boundary.dwHeight);
+    if (left >= right) return;
 
-    BYTE* base = static_cast<BYTE*>(dst);
-    const int width = boundary.dwWidth;
-    const int height = boundary.dwHeight;
-
-    static std::array<unsigned short, 256> attenuationFactors = []() {
-        std::array<unsigned short, 256> factors{};
-        unsigned int factor = 256; 
-        for (int i = 0; i < 256; ++i) {
-            factors[i] = static_cast<unsigned short>(factor);
-            factor = (factor * KEEP) / 255;
-        }
-        return factors;
-    }();
-
-    if (ExtConfigs::PreciseDepthCalculation)
+    const bool precise = ExtConfigs::PreciseDepthCalculation;
+    for (int y = top; y < bottom; ++y)
     {
-        for (int y = 0; y < maskHeight; ++y)
-        {
-            int dy = window.top + y;
-            if (static_cast<unsigned>(dy) >= static_cast<unsigned>(height)) continue;
-    
-            BYTE* destLine = base + dy * boundary.dpitch + window.left * BPP;
-            const BYTE* maskPtr = mask.data() + y * maskWidth;
-            const BYTE* shadowPtr = shadowHeightMask.data() + y * maskWidth;
-            const int* cellPtr = cellHeightMask.data() + y * maskWidth;
-    
-            for (int x = 0; x < maskWidth; ++x)
-            {
-                BYTE count = maskPtr[x];
-                if (count == 0) continue;
-    
-                int dx = window.left + x;
-                if (static_cast<unsigned>(dx) >= static_cast<unsigned>(width)) continue;
-    
-                if (cellPtr[x] > 30 * shadowPtr[x] + 30) 
-                {
-                    continue;
-                }
-    
-                BYTE* dest = destLine + x * BPP;
-                BGRStruct* color = reinterpret_cast<BGRStruct*>(dest);
-    
-                unsigned short factor = attenuationFactors[count];
-                color->R = (color->R * factor) >> 8;
-                color->G = (color->G * factor) >> 8;
-                color->B = (color->B * factor) >> 8;
-            }
-        }
+        const int offset = (y - window.top) * maskWidth + (left - window.left);
+        BYTE* pixels = static_cast<BYTE*>(dst) + y * boundary.dpitch + left * 4;
+        SoftwareShadow::DrawRow(pixels, mask.data() + offset, right - left,
+            precise ? shadowHeightMask.data() + offset : nullptr,
+            precise ? cellHeightMask.data() + offset : nullptr);
     }
-    else
-    {        
-        for (int y = 0; y < maskHeight; ++y)
-        {
-            int dy = window.top + y;
-            if (static_cast<unsigned>(dy) >= static_cast<unsigned>(height)) continue;
-    
-            BYTE* destLine = base + dy * boundary.dpitch + window.left * BPP;
-            const BYTE* maskPtr = mask.data() + y * maskWidth;
-    
-            for (int x = 0; x < maskWidth; ++x)
-            {
-                BYTE count = maskPtr[x];
-                if (count == 0) continue;
-    
-                int dx = window.left + x;
-                if (static_cast<unsigned>(dx) >= static_cast<unsigned>(width)) continue;
-    
-                BYTE* dest = destLine + x * BPP;
-                BGRStruct* color = reinterpret_cast<BGRStruct*>(dest);
-    
-                unsigned short factor = attenuationFactors[count];
-                color->R = (color->R * factor) >> 8;
-                color->G = (color->G * factor) >> 8;
-                color->B = (color->B * factor) >> 8;
-            }
-        }
-    }
-
 }
 
 void CIsoViewExt::BltToWindow(HWND hwnd, LPDIRECTDRAWSURFACE7 src, const RECT* rcSrc, const RECT* rcDst)
@@ -1611,10 +1483,9 @@ bool CIsoViewExt::DirectXReady()
     return g_pDX && g_pDX->IsInitialized();
 }
 
-void CIsoViewExt::DirectXTerrain(int x, int y, CTileBlockClass* subTile, 
-    float alpha, char height, bool onlyExtra)
+void CIsoViewExt::DirectXTerrain(int x, int y, CTileBlockClass* subTile,
+    const TileBlockExt& dataExt, float alpha, char height, bool onlyExtra)
 {
-    auto& dataExt = CMapDataExt::TileBlockDataExt[subTile];
     if (!subTile || !subTile->HasValidImage 
         || !subTile->ImageData || !subTile->pPixelValidRanges
         || !dataExt.pTexture) {

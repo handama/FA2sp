@@ -2,6 +2,7 @@
 #include "../../Helpers/WinVer.h"
 #include "../../Helpers/Translations.h"
 #include "../../Helpers/TheaterHelpers.h"
+#include "../../Miscs/DialogStyle.h"
 #include "../CMapData/Body.h"
 #include "Body.h"
 #include "../CFinalSunApp/Body.h"
@@ -341,6 +342,7 @@ HWND CreateToolbarFromResource(HWND hWndParent, int resource, int bmpResource, s
     int btnWidth = targetIconSize + padding;
     int btnHeight = targetIconSize + padding;
     //SendMessage(hTb, TB_SETBUTTONSIZE, 0, MAKELPARAM(btnWidth, btnHeight));
+    DarkTheme::ApplyNativeControlTheme(hTb);
     SendMessage(hTb, TB_AUTOSIZE, 0, 0);
     InvalidateRect(hTb, NULL, TRUE);
 

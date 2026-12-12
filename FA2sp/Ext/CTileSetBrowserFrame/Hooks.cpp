@@ -38,7 +38,17 @@ DEFINE_HOOK(4F1A40, CTileSetBrowserFrame_CreateContent, 5)
     pThis->ppmfc::CFrameWnd::RecalcLayout();
     SIZE sz{ rect.right, pThis->View.ScrollWidth };
     pThis->View.SetScrollSizes(1, sz);
-    R->EAX(pThis->ppmfc::CFrameWnd::OnCreateClient(lpcs, pContent));
+    const BOOL created = pThis->ppmfc::CFrameWnd::OnCreateClient(lpcs, pContent);
+    if (created)
+    {
+        // The first tab is selected programmatically, so no TCN_SELCHANGE
+        // arrives to show its dialog bar and tile view.
+        pThis->DialogBar.ShowWindow(SW_SHOW);
+        pThis->View.ShowWindow(SW_SHOW);
+        ::RedrawWindow(CTileSetBrowserFrameExt::hTabCtrl, nullptr, nullptr,
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    }
+    R->EAX(created);
 
     return 0x4F1AF6;
 }
@@ -93,5 +103,7 @@ DEFINE_HOOK(4F1B00, CTileSetBrowserFrame_RecalcLayout, 7)
     GridObjectViewer::Instance.OnSize();
     MapObjectList::Instance.OnSize();
 
+    ::RedrawWindow(CTileSetBrowserFrameExt::hTabCtrl, nullptr, nullptr,
+        RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     return 0x4F1B8A;
 }

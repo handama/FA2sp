@@ -76,7 +76,7 @@ public:
 		int deltaY;		// Y offset from image top (add to y when rendering)
 		int indexOffset;	// 0 = slice with bottom at FullHeight/2, positive = below, negative = above
 	};
-	std::span<const BuildingTextureSlice> GetBuildingColoredTextures(Palette* coloredPal, RemapColor color);
+	std::span<const BuildingTextureSlice> GetBuildingColoredTextures(Palette* palette, RemapColor color, bool remap);
 
 	void ReleaseCachedTextures();
 
@@ -85,7 +85,14 @@ private:
 		std::vector<BuildingTextureSlice> slices;
 		std::vector<std::unique_ptr<int>> sliceKeys;
 	};
-	std::unordered_map<RemapColor, BuildingSliceCacheEntry> m_buildingSliceCache;
+	// Only building clips need this table. Keep the last hit with the table
+	// so moving an image or releasing all its textures cannot leave a stale hit.
+	struct BuildingSliceCache {
+		using Entries = std::unordered_map<RemapColor, BuildingSliceCacheEntry>;
+		Entries entries;
+		const Entries::value_type* last = nullptr;
+	};
+	std::unique_ptr<BuildingSliceCache> m_buildingSliceCache;
 
 private:
 	std::unique_ptr<unsigned char[]> m_opacityExtractBuffer;

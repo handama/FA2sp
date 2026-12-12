@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "IndexedCellStore.h"
 
 #include "../../Miscs/MapLighting.h"
 #include "../../Miscs/SaveMap.h"
@@ -63,78 +64,43 @@ std::vector<BuildingRenderData> CMapDataExt::BuildingRenderDatasFix;
 std::vector<OverlayTypeData> CMapDataExt::OverlayTypeDatas;
 CellDataExt CMapDataExt::CellDataExt_FindCell;
 std::vector<CellDataExt> CMapDataExt::CellDataExts;
-std::unordered_map<int, CellDataExtColdData> CMapDataExt::CellDataExtColds;
 CellDataExtColdData CMapDataExt::EmptyCold;
 
 namespace
 {
-    // One bit per cell lets the render loops skip hash lookups for empty slots.
-    // The sparse table still owns every record.
-    std::vector<bool> ColdCellPresent;
-
-    bool MayHaveColdEntry(int index)
-    {
-        const auto slot = static_cast<size_t>(index);
-        return slot >= ColdCellPresent.size() || ColdCellPresent[slot];
-    }
+    IndexedCellStore<CellDataExtColdData> coldCells;
 }
 
 CellDataExtColdData& CMapDataExt::GetCold(int index)
 {
-    const auto [entry, inserted] = CellDataExtColds.try_emplace(index);
-    const auto slot = static_cast<size_t>(index);
-    if (inserted && slot < ColdCellPresent.size())
-        ColdCellPresent[slot] = true;
-    return entry->second;
+    return coldCells.Get(index);
 }
 
 CellDataExtColdData* CMapDataExt::GetColdOrNull(int index)
 {
-    if (!MayHaveColdEntry(index))
-        return nullptr;
-    auto it = CellDataExtColds.find(index);
-    return it == CellDataExtColds.end() ? nullptr : &it->second;
-}
-
-CMapDataExt::ColdCellMap::iterator CMapDataExt::EraseCold(ColdCellMap::iterator entry)
-{
-    const auto slot = static_cast<size_t>(entry->first);
-    if (slot < ColdCellPresent.size())
-        ColdCellPresent[slot] = false;
-    return CellDataExtColds.erase(entry);
+    return coldCells.Find(index);
 }
 
 void CMapDataExt::PruneColdIfEmpty(int index)
 {
-    if (!MayHaveColdEntry(index))
-        return;
-    auto it = CellDataExtColds.find(index);
-    if (it != CellDataExtColds.end() && it->second.IsEmpty())
-        EraseCold(it);
+    coldCells.PruneIfEmpty(index);
 }
 
 void CMapDataExt::ClearColdFields(void (*clearFields)(CellDataExtColdData&))
 {
-    for (auto it = CellDataExtColds.begin(); it != CellDataExtColds.end();)
-    {
-        clearFields(it->second);
-        if (it->second.IsEmpty())
-            it = EraseCold(it);
-        else
-            ++it;
-    }
+    coldCells.ClearFields(clearFields);
 }
 
 void CMapDataExt::ClearColds()
 {
-    CellDataExtColds.clear();
-    ColdCellPresent.assign(CellDataExts.size(), false);
+    coldCells.Reset(CellDataExts.size());
 }
 
 const std::unordered_map<int, CellDataExtColdData>& CMapDataExt::GetColdEntries()
 {
-    return CellDataExtColds;
+    return coldCells.Entries();
 }
+
 CellData CMapDataExt::ExtTempCellData;
 //MapCoord CMapDataExt::CurrentMapCoord;
 MapCoord CMapDataExt::CurrentMapCoordPaste;
@@ -5611,8 +5577,8 @@ void CMapDataExt::RefreshAllWindows()
 CellDataExt::CellDataExt()
 {
 	if (CLoadingExt::DamageFires.empty()) return;
-	std::random_device rd;
-	std::mt19937 gen(rd()); 
+	// Fire variants are picked once per cell. Seed the generator once per thread.
+	static thread_local std::mt19937 gen(std::random_device{}());
 	std::uniform_int_distribution<int> dis(0, CLoadingExt::DamageFires.size() - 1); 
 	for (int i = 0; i < 8; ++i)
 	{

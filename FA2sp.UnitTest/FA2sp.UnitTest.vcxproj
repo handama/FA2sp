@@ -117,6 +117,7 @@
     <ClCompile Include="CINIOrderTrackerTest.cpp" />
     <ClCompile Include="SHPVehicleFacingTest.cpp" />
     <ClCompile Include="MapRenderLightingTest.cpp" />
+    <ClCompile Include="RenderingPipelineTest.cpp" />
     <ClCompile Include="MapGenDataFeedTest.cpp" />
     <ClCompile Include="MapGenPatchTest.cpp" />
     <ClCompile Include="MapFormatTest.cpp" />

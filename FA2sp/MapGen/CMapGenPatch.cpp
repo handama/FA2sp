@@ -477,7 +477,7 @@ namespace
             for (const auto& old : patch.oldWaypoints) {
                 const int x = old.second/1000, y = old.second%1000;
                 for (int dx = -1; dx <= 1; ++dx) for (int dy = -1; dy <= 1; ++dy)
-                    if (CMapDataExt::IsInMapPreviewRect(x+dx,y+dy)) map.UpdateMapPreviewAt(x+dx,y+dy);
+                    if (map.IsCoordInMap(x+dx,y+dy)) map.UpdateMapPreviewAt(x+dx,y+dy);
             }
         }
     }

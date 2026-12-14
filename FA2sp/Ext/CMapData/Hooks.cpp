@@ -254,8 +254,8 @@ DEFINE_HOOK(4A2AB0, CMapData_UpdateInfantry, 7)
 				if (spp < 3 && pos >= 0 && pos < fielddata_size)
 					fielddata[pos].Infantry[spp] = (short)m_infantry.size() - 1;
 
-				if (!CMapDataExt::SkipUpdateMinimap && CMapDataExt::IsInMapPreviewRect(x, y))
-					CMapData::Instance->UpdateMapPreviewAt(x, y);
+				if (!CMapDataExt::SkipUpdateMinimap && Map->IsCoordInMap(x, y))
+					Map->UpdateMapPreviewAt(x, y);
 			}
 			// resort section to match the order of InfantryDatas
 			m_mapfile.DeleteSection("Infantry");
@@ -571,8 +571,8 @@ DEFINE_HOOK(4AC210, CMapData_AddInfantry, 7)
 	Map->INI.WriteString("Infantry", key, value);
 
 	if (!CMapDataExt::SkipUpdateMinimap
-		&& CMapDataExt::IsInMapPreviewRect(atoi(infantry.X), atoi(infantry.Y)))
-		CMapData::Instance->UpdateMapPreviewAt(atoi(infantry.X), atoi(infantry.Y));
+		&& Map->IsCoordInMap(atoi(infantry.X), atoi(infantry.Y)))
+		Map->UpdateMapPreviewAt(atoi(infantry.X), atoi(infantry.Y));
 
 	return 0x4ACA49;
 }
@@ -987,8 +987,8 @@ DEFINE_HOOK(4A8FB0, CMapData_DeleteStructure, 7)
 					}
 					CMapDataExt::PruneColdIfEmpty(pos);
 
-					if (!CMapDataExt::SkipUpdateMinimap && CMapDataExt::IsInMapPreviewRect(x, y))
-						CMapData::Instance->UpdateMapPreviewAt(x, y);
+					if (!CMapDataExt::SkipUpdateMinimap && mapdata.IsCoordInMap(x, y))
+						mapdata.UpdateMapPreviewAt(x, y);
 				}
 			}
 		}
@@ -1017,8 +1017,8 @@ DEFINE_HOOK(4A8FB0, CMapData_DeleteStructure, 7)
 				}
 				CMapDataExt::PruneColdIfEmpty(pos);
 
-				if (!CMapDataExt::SkipUpdateMinimap && CMapDataExt::IsInMapPreviewRect(x, y))
-					CMapData::Instance->UpdateMapPreviewAt(x, y);
+				if (!CMapDataExt::SkipUpdateMinimap && mapdata.IsCoordInMap(x, y))
+					mapdata.UpdateMapPreviewAt(x, y);
 			}
 		}
 	}
@@ -1171,7 +1171,7 @@ DEFINE_HOOK(4A6040, CMapData_UpdateUnits, 6)
 				if (pos >= 0 && pos < pThis->CellDataCount)
 					pThis->CellDatas[pos].Unit = i;
 
-				if (!CMapDataExt::SkipUpdateMinimap && CMapDataExt::IsInMapPreviewRect(x, y))
+				if (!CMapDataExt::SkipUpdateMinimap && pThis->IsCoordInMap(x, y))
 					pThis->UpdateMapPreviewAt(x, y);
 				i++;		
 			}
@@ -1194,7 +1194,7 @@ DEFINE_HOOK(4A87A0, CMapData_DeleteUnit, 7)
 			int y = atoi(atoms[3]);
 			CINIExt::CurrentDocument->DeleteKey(pSection, *pSection->GetKeyAt(index));
 			pThis->UpdateFieldUnitData(false);
-			if (!CMapDataExt::SkipUpdateMinimap && CMapDataExt::IsInMapPreviewRect(x, y))
+			if (!CMapDataExt::SkipUpdateMinimap && pThis->IsCoordInMap(x, y))
 				pThis->UpdateMapPreviewAt(x, y);
 		}
 	}
@@ -1228,7 +1228,7 @@ DEFINE_HOOK(4A4270, CMapData_UpdateAircraft, 6)
 				if (pos >= 0 && pos < pThis->CellDataCount)
 					pThis->CellDatas[pos].Aircraft = i;
 
-				if (!CMapDataExt::SkipUpdateMinimap && CMapDataExt::IsInMapPreviewRect(x, y))
+				if (!CMapDataExt::SkipUpdateMinimap && pThis->IsCoordInMap(x, y))
 					pThis->UpdateMapPreviewAt(x, y);
 				i++;
 			}
@@ -1251,7 +1251,7 @@ DEFINE_HOOK(4A98B0, CMapData_DeleteAircraft, 7)
 			int y = atoi(atoms[3]);
 			CINIExt::CurrentDocument->DeleteKey(pSection, *pSection->GetKeyAt(index));
 			pThis->UpdateFieldAircraftData(false);
-			if (!CMapDataExt::SkipUpdateMinimap && CMapDataExt::IsInMapPreviewRect(x, y))
+			if (!CMapDataExt::SkipUpdateMinimap && pThis->IsCoordInMap(x, y))
 				pThis->UpdateMapPreviewAt(x, y);
 		}
 	}

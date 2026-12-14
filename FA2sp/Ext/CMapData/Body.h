@@ -1124,11 +1124,6 @@ public:
 
     static constexpr int MAX_MAP_WIDTH_PLUS_HEIGHT = 2048;
     static int GetXPlusYLimit(int mapWidthPlusHeight);
-    static bool IsInMapPreviewRect(int x, int y)
-    {
-        auto pThis = GetExtension();
-        return x >= 0 && y >= 0 && x < pThis->Size.Width && y < pThis->Size.Height;
-    }
 
     static std::vector<WORD> NewOverlay;
     static std::vector<BYTE> NewOverlayData;

@@ -20,7 +20,6 @@ class CLuaConsole
 {
 public:
     enum Controls {
-        Execute = 1000,
         Run = 1001,
         OutputBox = 1002,
         InputBox = 1003,
@@ -30,7 +29,6 @@ public:
         InputText = 1007,
         ScriptText = 1008,
         RunFile = 1009,
-        Apply = 1010,
         SearchText = 1012,
         Splitter = 1013,
         Reset = 1014,
@@ -42,8 +40,8 @@ public:
     {
         return CLuaConsole::m_hwnd;
     }
-    static void OnClickRun(bool fromFile);
-    static void UpdateCoords(int x, int y, bool firstRun, bool holdingClick);
+    static void ApplyBrush(int x, int y, bool holdingClick);
+    static void CancelBrush();
     static void OnEditchangeSearch(HWND& hWnd);
     static void OnSelChangeScript(HWND& hWnd);
 
@@ -62,6 +60,11 @@ protected:
     static LRESULT CALLBACK SplitterSubclassProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
 
 private:
+    static void OnClickRun();
+    static void ExecuteScript(FString script);
+    static FString brushScript;
+    static bool firstBrushClick;
+    static bool runFile;
     static HWND m_hwnd;
     static CFinalSunDlg* m_parent;
     static int origWndWidth;
@@ -76,7 +79,6 @@ private:
     static bool luaStateReady;
 
 public:
-    static HWND hExecute;
     static HWND hRun;
     static HWND hOutputBox;
     static HWND hInputBox;
@@ -84,14 +86,10 @@ public:
     static HWND hInputText;
     static HWND hScripts;
     static HWND hRunFile;
-    static HWND hApply;
     static HWND hReset;
     static HWND hSearchText;
     static HWND hSplitter;
     //static HWND hStop;
-    static bool applyingScript;
-    static bool applyingScriptFirst;
-    static bool runFile;
     static std::string backupOutputText;
     static bool showingComment;
     static void RestoreOutput();

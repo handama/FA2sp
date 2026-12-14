@@ -426,6 +426,7 @@
     <ClInclude Include="FA2sp\ExtraWindow\CCsfEditor\CCsfEditor.h" />
     <ClInclude Include="FA2sp\ExtraWindow\CListUInputDlg\CListUInputDlg.h" />
     <ClInclude Include="FA2sp\ExtraWindow\CLuaConsole\CLuaConsole.h" />
+    <ClInclude Include="FA2sp\ExtraWindow\CLuaConsole\LuaBrush.h" />
     <ClInclude Include="FA2sp\ExtraWindow\CLuaDialog\CLuaDialog.h" />
     <ClInclude Include="FA2sp\ExtraWindow\CMapRendererDlg\CMapRendererDlg.h" />
     <ClInclude Include="FA2sp\ExtraWindow\CMeasurementToolbox\CMeasurementToolbox.h" />

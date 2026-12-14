@@ -297,6 +297,9 @@
     <ClInclude Include="FA2sp\ExtraWindow\CLuaConsole\CLuaConsole.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="FA2sp\ExtraWindow\CLuaConsole\LuaBrush.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="FA2sp\ExtraWindow\CLuaDialog\CLuaDialog.h">
       <Filter>头文件</Filter>
     </ClInclude>

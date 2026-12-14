@@ -115,6 +115,7 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="SequencedKeyListTest.cpp" />
     <ClCompile Include="CINIOrderTrackerTest.cpp" />
+    <ClCompile Include="LuaBrushTest.cpp" />
     <ClCompile Include="SHPVehicleFacingTest.cpp" />
     <ClCompile Include="MapRenderLightingTest.cpp" />
     <ClCompile Include="RenderingPipelineTest.cpp" />

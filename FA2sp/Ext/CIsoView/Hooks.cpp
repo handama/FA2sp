@@ -2543,9 +2543,7 @@ DEFINE_HOOK(45EAF0, CIsoView_OnRButtonUp, 6)
 				if (CIsoView::CurrentCommand->Command == 0x23)
 				{
 					CLuaConsole::Lua.collect_garbage();
-					CLuaConsole::applyingScript = false;
-					CIsoView::CurrentCommand->Command = 0x0;
-					CIsoView::CurrentCommand->Type = 0;
+					CLuaConsole::CancelBrush();
 				}
 				if (CIsoView::CurrentCommand->Command == 0x1E)
 				{

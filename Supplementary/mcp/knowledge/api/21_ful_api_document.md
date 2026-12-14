@@ -1640,9 +1640,14 @@ end
   - 若一个参数：`waypoint_number` (`number`) — 路径点数字。
 - **返回**：无。
 
+#### `lua_brush()`
+
+在脚本第一行单独写 `lua_brush()`，即可把脚本声明为脚本刷。文件和输入框都支持这种写法。说明注释放在声明下方，选中文件时仍可预览。
+
+点击“执行”后，普通脚本立即运行。遇到脚本刷时，Lua 输出窗口会提示你在地图上点击。左键点击或拖动时执行脚本，右键退出。修改脚本后，需再次点击“执行”才能使用新代码。此时下一次点击地图时 `first_run` 为 `true`。
+
 #### `running_lua_brush()`
-- **说明**：返回当前脚本是否通过“脚本刷”模式执行。
-- **返回** (`boolean`)：是否脚本刷模式。
+返回当前是否处于脚本刷模式（`boolean`）。为兼容旧脚本，终端也会把代码中直接调用 `running_lua_brush()` 的脚本识别为脚本刷，无需添加首行声明。注释和字符串中的函数名不会触发识别。
 
 ### 脚本刷全局变量
 
@@ -1658,13 +1663,10 @@ end
 
 **脚本刷示例**：
 ```lua
-if running_lua_brush() then
-    if not holding_click then
-        local cell = get_cell(X, Y)
-        -- 根据 first_run 等变量实现首次点击和后续点击的不同行为
-    end
-else
-    message_box("本脚本仅能通过“脚本刷”运行！", "错误", 8)
+lua_brush()
+-- 只在点击时输出坐标，忽略拖动
+if not holding_click then
+    print(X, Y)
 end
 ```
 

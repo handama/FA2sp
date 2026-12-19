@@ -566,8 +566,50 @@ static bool HasLightThemeText(HTHEME theme, int part, int state)
 namespace
 {
     constexpr wchar_t NativeDarkHeader[] = L"FA2sp_NativeDarkHeader";
+    constexpr wchar_t DarkToolbarButtons[] = L"FA2sp_DarkToolbarButtons";
     constexpr wchar_t DarkTrackbarChannel[] = L"FA2sp_DarkTrackbarChannel";
     constexpr wchar_t DarkListViewColumns[] = L"FA2sp_DarkListViewColumns";
+
+    LRESULT DrawDarkToolbarButton(const NMCUSTOMDRAW& draw)
+    {
+        const bool checked = (draw.uItemState & CDIS_CHECKED) != 0;
+        const bool pressed = (draw.uItemState & CDIS_SELECTED) != 0;
+        const bool hot = (draw.uItemState & CDIS_HOT) != 0;
+        if ((!checked && !pressed && !hot) || (draw.uItemState & (CDIS_DISABLED | CDIS_GRAYED)))
+            return CDRF_DODEFAULT;
+
+        COLORREF fill = DarkColors::BtnBgHover;
+        if (pressed)
+            fill = RGB(30, 67, 98);
+        else if (checked)
+            fill = hot ? RGB(62, 110, 152) : DarkColors::CheckFill;
+
+        RECT face = draw.rc;
+        InflateRect(&face, -1, 0);
+        const int saved = SaveDC(draw.hdc);
+        if (!saved)
+            return CDRF_DODEFAULT;
+
+        const HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+        SelectObject(draw.hdc, brush);
+        SelectObject(draw.hdc, GetStockObject(DC_PEN));
+        SetDCBrushColor(draw.hdc, fill);
+        SetDCPenColor(draw.hdc, pressed ? DarkColors::HoverBorder : fill);
+        const int corner = DarkTheme::ScalePixels(4);
+        RoundRect(draw.hdc, face.left, face.top, face.right, face.bottom, corner, corner);
+        if (checked)
+        {
+            // The native toolbar leaves only three pixels below even the largest icons.
+            const LONG inset = (face.right - face.left) / 5;
+            const RECT mark{ face.left + inset, face.bottom - 2, face.right - inset, face.bottom };
+            SetDCBrushColor(draw.hdc, DarkColors::HoverBorder);
+            FillRect(draw.hdc, &mark, brush);
+        }
+        RestoreDC(draw.hdc, saved);
+
+        // Keep native icon rendering without painting the theme over the state indicator.
+        return TBCDRF_NOBACKGROUND | TBCDRF_NOEDGES | TBCDRF_NOOFFSET;
+    }
 
     void DrawDarkListViewColumns(const NMCUSTOMDRAW& draw, int separatorWidth)
     {
@@ -634,6 +676,7 @@ namespace
         auto* draw = reinterpret_cast<NMCUSTOMDRAW*>(lParam);
         const HWND control = draw->hdr.hwndFrom;
         const bool header = GetPropW(control, NativeDarkHeader) != nullptr;
+        const bool toolbar = GetPropW(control, DarkToolbarButtons) != nullptr;
         const bool trackbar = GetPropW(control, DarkTrackbarChannel) != nullptr;
         const int separatorWidth = static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(control, DarkListViewColumns)));
         const LRESULT result = DefSubclassProc(parent, message, wParam, lParam);
@@ -643,7 +686,7 @@ namespace
         if (separatorWidth > 0 && draw->dwDrawStage == CDDS_PREPAINT)
             DrawDarkListViewColumns(*draw, separatorWidth);
 
-        if (!header && !trackbar)
+        if (!header && !trackbar && !toolbar)
             return result;
 
         if (draw->dwDrawStage == CDDS_PREPAINT)
@@ -651,6 +694,8 @@ namespace
         if (draw->dwDrawStage != CDDS_ITEMPREPAINT)
             return result;
 
+        if (toolbar)
+            return result | DrawDarkToolbarButton(*draw);
         if (header)
         {
             SetTextColor(draw->hdc, DarkColors::LightText);
@@ -750,7 +795,10 @@ bool DarkTheme::ApplyNativeControlTheme(HWND control)
             ApplyNativeControlTheme(reinterpret_cast<HWND>(SendMessage(control, TVM_GETTOOLTIPS, 0, 0)));
         }
         else if (_wcsicmp(className, TOOLBARCLASSNAMEW) == 0)
+        {
+            AttachDarkControlNotify(control, DarkToolbarButtons);
             ApplyNativeControlTheme(reinterpret_cast<HWND>(SendMessage(control, TB_GETTOOLTIPS, 0, 0)));
+        }
         return true;
     }
     return false;

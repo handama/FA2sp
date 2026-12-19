@@ -16,14 +16,14 @@
 
 TagSort TagSort::Instance;
 FHashSet TagSort::attachedTriggers;
-FHashMap<std::vector<FString>> TagSort::BuildingTags;
-FHashMap<std::vector<FString>> TagSort::AircraftTags;
-FHashMap<std::vector<FString>> TagSort::UnitTags;
-FHashMap<std::vector<FString>> TagSort::InfantryTags;
+FHashMap<std::vector<MapObjects::Handle>> TagSort::BuildingTags;
+FHashMap<std::vector<MapObjects::Handle>> TagSort::AircraftTags;
+FHashMap<std::vector<MapObjects::Handle>> TagSort::UnitTags;
+FHashMap<std::vector<MapObjects::Handle>> TagSort::InfantryTags;
 FHashMap<FString> TagSort::TagTriggers;
 FHashMap<FString> TagSort::TriggerTags;
 FHashMap<std::vector<FString>> TagSort::TriggerTagsParent;
-FHashMap<std::vector<FString>> TagSort::CellTagTags;
+FHashMap<std::vector<MapObjects::Handle>> TagSort::CellTagTags;
 FHashMap<std::vector<FString>> TagSort::TeamTags;
 bool TagSort::CreateFromTagSort = false;
 
@@ -32,46 +32,20 @@ void TagSort::LoadAllTriggers()
 {
     ExtConfigs::InitializeMap = false;
     this->Clear();
-    BuildingTags.clear();
-    if (auto pObjSection = CINIExt::CurrentDocument->GetSection("Structures"))
-    {
-        for (auto& pair : pObjSection->GetEntities())
+    const auto collect = [](MapObjects::Kind kind, auto& tags) {
+        tags.clear();
+        const auto& pool = MapObjects::Objects(kind);
+        for (int slot : pool.Ordered())
         {
-            auto tag = FString::GetParam(pair.second, 6);
-            if (tag != "<none>" && !tag.IsEmpty())
-                BuildingTags[tag].push_back(pair.second);
+            const auto& obj = *pool.At(slot);
+            if (!obj.Tag.empty() && obj.Tag != "<none>") tags[obj.Tag].push_back(obj.Id);
         }
-    }
-    AircraftTags.clear();
-    if (auto pObjSection = CINIExt::CurrentDocument->GetSection("Aircraft"))
-    {
-        for (auto& pair : pObjSection->GetEntities())
-        {
-            auto tag = FString::GetParam(pair.second, 7);
-            if (tag != "<none>" && !tag.IsEmpty())
-                AircraftTags[tag].push_back(pair.second);
-        }
-    }
-    UnitTags.clear();
-    if (auto pObjSection = CINIExt::CurrentDocument->GetSection("Units"))
-    {
-        for (auto& pair : pObjSection->GetEntities())
-        {
-            auto tag = FString::GetParam(pair.second, 7);
-            if (tag != "<none>" && !tag.IsEmpty())
-                UnitTags[tag].push_back(pair.second);
-        }
-    }
-    InfantryTags.clear();
-    if (auto pObjSection = CINIExt::CurrentDocument->GetSection("Infantry"))
-    {
-        for (auto& pair : pObjSection->GetEntities())
-        {
-            auto tag = FString::GetParam(pair.second, 8);
-            if (tag != "<none>" && !tag.IsEmpty())
-                InfantryTags[tag].push_back(pair.second);
-        }
-    }
+    };
+    collect(MapObjects::Kind::Building, BuildingTags);
+    collect(MapObjects::Kind::Aircraft, AircraftTags);
+    collect(MapObjects::Kind::Unit, UnitTags);
+    collect(MapObjects::Kind::Infantry, InfantryTags);
+    collect(MapObjects::Kind::CellTag, CellTagTags);
     TeamTags.clear();
     if (auto pObjSection = CINIExt::CurrentDocument->GetSection("TeamTypes"))
     {
@@ -82,14 +56,6 @@ void TagSort::LoadAllTriggers()
                 auto tag = CINIExt::CurrentDocument->GetString(pair.second, "Tag");
                 TeamTags[tag].push_back(pair.second);
             }
-        }
-    }
-    CellTagTags.clear();
-    if (auto pObjSection = CINIExt::CurrentDocument->GetSection("CellTags"))
-    {
-        for (auto& pair : pObjSection->GetEntities())
-        {
-            CellTagTags[pair.second].push_back(pair.first);
         }
     }
     TriggerTags.clear();
@@ -147,6 +113,23 @@ BOOL TagSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
         if (auto data = TreeViewHelper::GetTreeItemData(this->GetHwnd(), lpNmTreeView->itemNew.hItem))
         {
             if (data->isParent) break;
+            if (const auto it = m_objects.find(lpNmTreeView->itemNew.hItem);
+                it != m_objects.end() && ExtConfigs::InitializeMap)
+            {
+                const auto& [kind, handle] = it->second;
+                if (const auto* obj = MapObjects::Objects(kind).Resolve(handle))
+                {
+                    const int x = obj->X, y = obj->Y;
+                    if (!CMapData::Instance->IsCoordInMap(x, y)) return FALSE;
+                    auto& mark = CMapDataExt::CellDataExt_FindCell;
+                    mark.X = x;
+                    mark.Y = y;
+                    mark.drawCell = true;
+                    CIsoViewExt::MoveToMapCoord(x, y);
+                    mark.drawCell = false;
+                }
+                return TRUE;
+            }
             auto& pID = data->param;
             bool finished = false;
             if (strlen(pID) && ExtConfigs::InitializeMap)
@@ -196,55 +179,6 @@ BOOL TagSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
 
                 }
 
-                if (!finished)
-                {
-                    auto atoms = FString::SplitString(pID);
-                    if (atoms.size() >= 11)
-                    {
-                        int X = atoi(atoms[4]);
-                        int Y = atoi(atoms[3]);
-    
-                        if (CMapData::Instance->IsCoordInMap(X, Y))
-                        {
-                            CMapDataExt::CellDataExt_FindCell.X = X;
-                            CMapDataExt::CellDataExt_FindCell.Y = Y;
-                            CMapDataExt::CellDataExt_FindCell.drawCell = true;
-    
-                            CIsoViewExt::MoveToMapCoord(X, Y);
-							finished = true;
-
-							CMapDataExt::CellDataExt_FindCell.drawCell = false;
-                        }
-                    }
-                }
-
-                if (!finished)
-                {
-                    if (auto pSection = CINIExt::CurrentDocument->GetSection("CellTags"))
-                    {
-                        for (auto& pairObj : pSection->GetEntities())
-                        {
-    
-                            if (pairObj.first == pID)
-                            {
-                                int X = atoi(pairObj.first) / 1000;
-                                int Y = atoi(pairObj.first) % 1000;
-    
-                                if (CMapData::Instance->IsCoordInMap(X, Y))
-                                {
-                                    CMapDataExt::CellDataExt_FindCell.X = X;
-                                    CMapDataExt::CellDataExt_FindCell.Y = Y;
-                                    CMapDataExt::CellDataExt_FindCell.drawCell = true;
-    
-                                    CIsoViewExt::MoveToMapCoord(X, Y);
-                                    finished = true;
-    
-                                    CMapDataExt::CellDataExt_FindCell.drawCell = false;
-                                }
-                            }
-                        }
-                    }
-                }
             }
             if (finished)
                 return TRUE;
@@ -429,6 +363,7 @@ void TagSort::IndexRemove(HTREEITEM hParent, LPCSTR pszLabel) const
 void TagSort::IndexClear() const
 {
     m_labelIndex.clear();
+    m_objects.clear();
 }
 
 HTREEITEM TagSort::FindLabel(HTREEITEM hItemParent, LPCSTR pszLabel) const
@@ -629,125 +564,36 @@ void TagSort::AddTrigger(std::vector<FString> group, FString name, FString id) c
                 attachedTriggers.insert(triggerID);
                 AddAttachedTriggerReverse(hParent, triggerID, pSrc);
 
-                first = true;
-                FString objList = Translations::TranslateOrDefault("Sort.Aircraft", "Aircraft");
-                HTREEITEM hParentObj = hParent;
-                if (AircraftTags[id].size() > 0)
-                {
-                    for (auto& pairObj : AircraftTags[id])
+                const auto addGroup = [&](MapObjects::Kind kind, const auto& handles, const char* key, const char* fallback) {
+                    HTREEITEM group = nullptr;
+                    for (auto handle : handles)
                     {
-                        auto atomsObj = FString::SplitString(pairObj);
-                        if (atomsObj.size() < 5) continue;
-
-                        if (first)
+                        const auto* obj = MapObjects::Objects(kind).Resolve(handle);
+                        if (!obj) continue;
+                        if (!group)
                         {
-                            hParentObj = hNode;
-                            hParent = hNode;
-                            auto hCatItem = TreeViewHelper::InsertTreeItem(this->GetHwnd(), objList, objList, hParent);
-                            this->IndexAdd(hParent, objList, hCatItem);
-                            first = false;
+                            const auto label = Translations::TranslateOrDefault(key, fallback);
+                            group = TreeViewHelper::InsertTreeItem(this->GetHwnd(), label, label, hNode);
+                            this->IndexAdd(hNode, label, group);
                         }
-
-                        if (HTREEITEM hNode = this->FindLabel(hParentObj, objList))
-                        {
-                            FString uiname = CViewObjectsExt::QueryUIName(atomsObj[1]) + " (" + atomsObj[1] + "), " + Translations::TranslateOrDefault("Sort.Coord", "Coordinate") + ": " + atomsObj[3] + ", " + atomsObj[4];
-                            hParent = hNode;
-                            auto hObjItem = TreeViewHelper::InsertTreeItem(this->GetHwnd(), uiname, pairObj, hParent);
-                            this->IndexAdd(hParent, uiname, hObjItem);
-                        }
+                        FString label;
+                        if (kind == MapObjects::Kind::CellTag)
+                            label.Format(Translations::TranslateOrDefault("Sort.CellTagCoord", "Coordinate: %d, %d"), obj->Y, obj->X);
+                        else
+                            label.Format("%s (%s), %s: %d, %d", CViewObjectsExt::QueryUIName(obj->TypeID), obj->TypeID,
+                                Translations::TranslateOrDefault("Sort.Coord", "Coordinate"), obj->Y, obj->X);
+                        const auto item = TreeViewHelper::InsertTreeItem(this->GetHwnd(), label, "", group);
+                        m_objects[item] = {kind, handle};
+                        this->IndexAdd(group, label, item);
                     }
-                }
-                first = true;
-                objList = Translations::TranslateOrDefault("Sort.Structure", "Structure");
-                hParentObj = hParent;
-                if (BuildingTags[id].size() > 0)
-                {
-                    for (auto& pairObj : BuildingTags[id])
-                    {
-                        auto atomsObj = FString::SplitString(pairObj);
-                        if (atomsObj.size() < 5) continue;
-
-                        if (first)
-                        {
-                            hParentObj = hNode;
-                            hParent = hNode;
-                            auto hCatItem = TreeViewHelper::InsertTreeItem(this->GetHwnd(), objList, objList, hParent);
-                            this->IndexAdd(hParent, objList, hCatItem);
-                            first = false;
-                        }
-
-                        if (HTREEITEM hNode = this->FindLabel(hParentObj, objList))
-                        {
-                            FString uiname = CViewObjectsExt::QueryUIName(atomsObj[1]) + " (" + atomsObj[1] + "), " + Translations::TranslateOrDefault("Sort.Coord", "Coordinate") + ": " + atomsObj[3] + ", " + atomsObj[4];
-                            hParent = hNode;
-                            auto hObjItem = TreeViewHelper::InsertTreeItem(this->GetHwnd(), uiname, pairObj, hParent);
-                            this->IndexAdd(hParent, uiname, hObjItem);
-                        }
-                    }
-                }
+                };
+                addGroup(MapObjects::Kind::Aircraft, AircraftTags[id], "Sort.Aircraft", "Aircraft");
+                addGroup(MapObjects::Kind::Building, BuildingTags[id], "Sort.Structure", "Structure");
+                addGroup(MapObjects::Kind::Infantry, InfantryTags[id], "Sort.Infantry", "Infantry");
+                addGroup(MapObjects::Kind::Unit, UnitTags[id], "Sort.Vehicle", "Vehicle");
 
                 first = true;
-                objList = Translations::TranslateOrDefault("Sort.Infantry", "Infantry");
-                hParentObj = hParent;
-                if (InfantryTags[id].size() > 0)
-                {
-                    for (auto& pairObj : InfantryTags[id])
-                    {
-                        auto atomsObj = FString::SplitString(pairObj);
-                        if (atomsObj.size() < 5) continue;
-
-                        if (first)
-                        {
-                            hParentObj = hNode;
-                            hParent = hNode;
-                            auto hCatItem = TreeViewHelper::InsertTreeItem(this->GetHwnd(), objList, objList, hParent);
-                            this->IndexAdd(hParent, objList, hCatItem);
-                            first = false;
-                        }
-
-                        if (HTREEITEM hNode = this->FindLabel(hParentObj, objList))
-                        {
-                            FString uiname = CViewObjectsExt::QueryUIName(atomsObj[1]) + " (" + atomsObj[1] + "), " + Translations::TranslateOrDefault("Sort.Coord", "Coordinate") + ": " + atomsObj[3] + ", " + atomsObj[4];
-                            hParent = hNode;
-                            auto hObjItem = TreeViewHelper::InsertTreeItem(this->GetHwnd(), uiname, pairObj, hParent);
-                            this->IndexAdd(hParent, uiname, hObjItem);
-                        }
-                    }
-                }
-                   
-                first = true;
-                objList = Translations::TranslateOrDefault("Sort.Vehicle", "Vehicle");
-                hParentObj = hParent;
-                if (UnitTags[id].size() > 0)
-                {
-                    for (auto& pairObj : UnitTags[id])
-                    {
-                        auto atomsObj = FString::SplitString(pairObj);
-                        if (atomsObj.size() < 5) continue;
-
-                        if (first)
-                        {
-                            hParentObj = hNode;
-                            hParent = hNode;
-                            auto hCatItem = TreeViewHelper::InsertTreeItem(this->GetHwnd(), objList, objList, hParent);
-                            this->IndexAdd(hParent, objList, hCatItem);
-
-                            first = false;
-                        }
-
-                        if (HTREEITEM hNode = this->FindLabel(hParentObj, objList))
-                        {
-                            FString uiname = CViewObjectsExt::QueryUIName(atomsObj[1]) + " (" + atomsObj[1] + "), " + Translations::TranslateOrDefault("Sort.Coord", "Coordinate") + ": " + atomsObj[3] + ", " + atomsObj[4];
-                            hParent = hNode;
-                            auto hObjItem = TreeViewHelper::InsertTreeItem(this->GetHwnd(), uiname, pairObj, hParent);
-                            this->IndexAdd(hParent, uiname, hObjItem);
-                        }
-                    }
-                }
-
-
-                first = true;
-                objList = Translations::TranslateOrDefault("Sort.Team", "Team");
+                FString objList = Translations::TranslateOrDefault("Sort.Team", "Team");
                 HTREEITEM hParentTeam = hParent;
 
                 if (TeamTags[id].size() > 0)
@@ -772,36 +618,7 @@ void TagSort::AddTrigger(std::vector<FString> group, FString name, FString id) c
                         }
                     }
 
-                first = true;
-                objList = Translations::TranslateOrDefault("Sort.CellTag", "Cell Tag");
-                hParentObj = hParent;
-
-                if (CellTagTags[id].size() > 0)
-                    for (auto& celltag : CellTagTags[id])
-                    {
-
-                        if (first)
-                        {
-                            hParentObj = hNode;
-                            hParent = hNode;
-                            auto hCatItem = TreeViewHelper::InsertTreeItem(this->GetHwnd(), objList, objList, hParent);
-                            this->IndexAdd(hParent, objList, hCatItem);
-                            first = false;
-                        }
-
-                        int X = atoi(celltag) % 1000;
-                        int Y = atoi(celltag) / 1000;
-
-
-                        if (HTREEITEM hNode = this->FindLabel(hParentObj, objList))
-                        {
-                            FString uiname;
-                            uiname.Format(Translations::TranslateOrDefault("Sort.CellTagCoord", "Coordinate: %d, %d"), X, Y);
-                            hParent = hNode;
-                            auto hObjItem = TreeViewHelper::InsertTreeItem(this->GetHwnd(), uiname, celltag, hParent);
-                            this->IndexAdd(hParent, uiname, hObjItem);
-                        }
-                    }
+                addGroup(MapObjects::Kind::CellTag, CellTagTags[id], "Sort.CellTag", "Cell Tag");
             }
         }
     }

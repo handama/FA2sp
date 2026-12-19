@@ -1854,26 +1854,10 @@ void CNewScript::UpdateScriptPath()
                 if (auto pSectionParam = CINI::FAData->GetSection(ExtraWindow::GetTranslatedSectionName("ScriptParams")))
                 {
                     auto param = FString::SplitString(CINI::FAData->GetString(ExtraWindow::GetTranslatedSectionName("ScriptParams"), paramIdx));
-                    if (ActionHasExtraParam[name] && param.size() >= 4)
-                    {
-                        if (param[3] == "1") // waypoints
-                        {
-                            auto pos = CINIExt::CurrentDocument->GetInteger("Waypoints", actionParam);
-                            int x = pos / 1000;
-                            int y = pos % 1000;
-                            CIsoViewExt::ScriptPath.push_back({ x,y });
-                        }
-                    }
-                    else if (param.size() >= 2)
-                    {
-                        if (param[1] == "1") // waypoints
-                        {
-                            auto pos = CINIExt::CurrentDocument->GetInteger("Waypoints", actionParam);
-                            int x = pos / 1000;
-                            int y = pos % 1000;
-                            CIsoViewExt::ScriptPath.push_back({ x,y });
-                        }
-                    }
+                    const size_t paramType = ActionHasExtraParam[name] && param.size() >= 4 ? 3 : 1;
+                    if (param.size() > paramType && param[paramType] == "1")
+                        if (const auto* wp = MapObjects::Objects(MapObjects::Kind::Waypoint).Find(actionParam))
+                            CIsoViewExt::ScriptPath.push_back({wp->X, wp->Y});
                 }
             }
         }
@@ -1947,14 +1931,7 @@ void CNewScript::OnClickJumpButton(bool extra)
 	if (type == ParamType::Waypoint)
     {
         FString::TrimIndex(value);
-        if (auto pCord = CINIExt::CurrentDocument->TryGetString("Waypoints", value))
-        {
-            auto second = atoi(*pCord);
-            if (second > 0)
-            {
-                CObjectSearch::MoveToMapCoord(second / 1000, second % 1000);
-            }
-        }
+        CObjectSearch::MoveToWaypoint(value);
     }
     else if (type == ParamType::Team)
     {

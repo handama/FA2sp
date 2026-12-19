@@ -1080,15 +1080,7 @@ void CObjectSearch::OnSearchButtonUp(HWND hWnd)
             wp = "0";
         }
         wp = wp.substr(start, end - start);
-        auto pWP = CINIExt::CurrentDocument->GetString("Waypoints", wp.c_str(), "-1");
-        auto second = atoi(pWP);
-        if (second >= 0)
-        {
-            int y = second % 1000;
-            int x = second / 1000;
-            MoveToMapCoord(x, y);
-        }
-        else
+        if (!MoveToWaypoint(wp))
         {
             const FString invalid_coord = Translations::TranslateOrDefault(
                 "NavigateCoordInvalidWaypoint", "Invalid waypoint!"
@@ -1547,24 +1539,19 @@ void CObjectSearch::SearchObjects(HWND hWnd, const char* source)
     auto SearchSection = [&](int SearchObjectType)
         {
             FString section;
-            int tagIndex = 0;
             switch (SearchObjectType)
             {
             case FindType::Aircraft:
                 section = "Aircraft";
-                tagIndex = 7;
                 break;
             case FindType::Infantry:
                 section = "Infantry";
-                tagIndex = 8;
                 break;
             case FindType::Structure:
                 section = "Structures";
-                tagIndex = 6;
                 break;
             case FindType::Unit:
                 section = "Units";
-                tagIndex = 7;
                 break;
             case FindType::Terrain:
                 break;
@@ -1576,13 +1563,14 @@ void CObjectSearch::SearchObjects(HWND hWnd, const char* source)
             if (SearchObjectType == FindType::Terrain)
             {
                 LabelMatcher matcher(source, bExactMatch);
-                for (const auto& terrain : CMapData::Instance->TerrainDatas)
+                const auto& objects = MapObjects::Objects(MapObjects::Kind::Terrain);
+                for (int slot : objects.Ordered())
                 {
-                    if (terrain.Flag) continue;
+                    const auto& terrain = *objects.At(slot);
                     if (matcher.Match(terrain.TypeID))
                     {
-                        location.second = terrain.X;
-                        location.first = terrain.Y;
+                        location.second = terrain.Y;
+                        location.first = terrain.X;
 
                         HWND hListBox = GetDlgItem(hWnd, Controls::ListBox);
                         FString name;
@@ -1602,22 +1590,18 @@ void CObjectSearch::SearchObjects(HWND hWnd, const char* source)
             }
             else
             {
-                if (auto pSection = CMapData::Instance->INI.GetSection(section))
+                const auto kind = MapObjects::SectionKind(section);
+                if (kind != MapObjects::Kind::Count)
                 {
-                    int index = -1;
+                    auto& pool = MapObjects::Objects(kind);
                     LabelMatcher matcher(source, bExactMatch);
-                    for (auto& pair : pSection->GetEntities())
+                    for (int index : pool.Ordered())
                     {
-                        index++;
-                        auto atoms = FString::SplitString(pair.second);
-                        if (atoms.size() <= tagIndex)
-                            continue;
-                        auto& pID = atoms[1];
-                        auto pTag = atoms[tagIndex];
+                        const auto& obj = *pool.At(index);
+                        const auto& pID = obj.TypeID;
+                        auto pTag = obj.Tag;
                         if (pTag != "None")
-                        {
-                            pTag.Format("%s %s", atoms[tagIndex], ExtraWindow::GetTagName(atoms[tagIndex]));
-                        }
+                            pTag.Format("%s %s", obj.Tag, ExtraWindow::GetTagName(obj.Tag));
 
                         bool met = false;
                         bool tagMet = false;
@@ -1662,7 +1646,7 @@ void CObjectSearch::SearchObjects(HWND hWnd, const char* source)
                                     met = true;
                                 break;
                             case FindType::Structure:
-                                CMapDataExt::GetBuildingDataByIniID(index, buiData);
+                                MapObjects::Read(MapObjects::Kind::Building, index, buiData);
                                 if (CObjectSearch::CheckPropertyB_WithTechno(buiData))
                                     met = true;
                                 break;
@@ -1677,9 +1661,9 @@ void CObjectSearch::SearchObjects(HWND hWnd, const char* source)
 
                         if (met)
                         {
-                            location.second = atoi(atoms[3]);
-                            location.first = atoi(atoms[4]);
-                            FString house = atoms[0];
+                            location.second = obj.Y;
+                            location.first = obj.X;
+                            FString house = obj.House;
                             auto& countries = CINI::Rules->GetSection("Countries")->GetEntities();
                             FString translated;
 
@@ -1801,31 +1785,17 @@ void CObjectSearch::UpdateDetailsWaypoint(HWND hWnd)
     while (SendMessage(hListBox, LB_DELETESTRING, 0, NULL) != LB_ERR);
     CObjectSearch::ListBoxIndex = 0;
     CObjectSearch::ListBox_MapCoord.clear();
-    if (auto pSection = CINIExt::CurrentDocument->GetSection("Waypoints"))
+    const auto& pool = MapObjects::Objects(MapObjects::Kind::Waypoint);
+    for (int slot : pool.Ordered())
     {
-        for (auto& pair : pSection->GetEntities())
-        {
-            auto second = atoi(pair.second);
-
-            if (second >= 0)
-            {
-                std::pair<int, int> wp;
-                wp.second = second % 1000;
-                wp.first = second / 1000;
-                
-                FString text;
-                text.Format("%03d (%d, %d)", atoi(pair.first), wp.second, wp.first);
-                SendMessage(
-                    hListBox,
-                    LB_SETITEMDATA,
-                    SendMessage(hListBox, LB_INSERTSTRING, CObjectSearch::ListBoxIndex, (LPARAM)(LPCSTR)text),
-                    0
-                );
-
-                CObjectSearch::ListBox_MapCoord.push_back(wp);
-                CObjectSearch::ListBoxIndex++;
-            }
-        }
+        const auto& wp = *pool.At(slot);
+        if (wp.PackedCell() < 0) continue;
+        FString text;
+        text.Format("%03d (%d, %d)", atoi(wp.Key), wp.Y, wp.X);
+        SendMessage(hListBox, LB_SETITEMDATA,
+            SendMessage(hListBox, LB_INSERTSTRING, CObjectSearch::ListBoxIndex, (LPARAM)(LPCSTR)text), 0);
+        CObjectSearch::ListBox_MapCoord.emplace_back(wp.X, wp.Y);
+        CObjectSearch::ListBoxIndex++;
     }
 }
 
@@ -1911,6 +1881,14 @@ void CObjectSearch::OnListBoxRangeChanged(HWND hWnd)
     CObjectSearch::bAITrigger = false;
     while (SendMessage(GetDlgItem(hWnd, Controls::ListBox), LB_DELETESTRING, 0, NULL) != LB_ERR);
 
+}
+
+bool CObjectSearch::MoveToWaypoint(const std::string& key)
+{
+    const auto* obj = MapObjects::Objects(MapObjects::Kind::Waypoint).Find(key);
+    if (!obj || obj->X < 0 || obj->Y < 0) return false;
+    MoveToMapCoord(obj->X, obj->Y);
+    return true;
 }
 
 void CObjectSearch::MoveToMapCoord(int x, int y)

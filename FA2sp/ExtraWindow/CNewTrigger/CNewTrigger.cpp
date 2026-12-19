@@ -2824,25 +2824,13 @@ void CNewTrigger::OnClickDelTrigger(HWND& hWnd)
                 if (!TagsToRemove.empty())
                     CNewTeamTypes::TagListChanged = true;
 
-                if (auto pCellTagsSection = map.GetSection("CellTags"))
-                {
-                    std::vector<FString> CellTagsToRemove;
-                    for (auto& pair : pCellTagsSection->GetEntities())
-                    {
-                        if (TagsToRemove.find(pair.second) != TagsToRemove.end())
-                            CellTagsToRemove.push_back(pair.first);
-                    }
-                    for (auto& celltag : CellTagsToRemove)
-                    {
-                        map.DeleteKey("CellTags", celltag);
-                        int nCoord = atoi(celltag);
-                        // The CellTags key is free-form text; anything that is not a cell of
-                        // this map has to be ignored instead of indexed into CellDatas.
-                        CMapDataExt::TryGetCellAt(nCoord % 1000, nCoord / 1000)->CellTag = -1;
-                    }
-                    CMapData::Instance->UpdateFieldCelltagData(FALSE);
+                auto& cellTags = MapObjects::Objects(MapObjects::Kind::CellTag);
+                const auto version = cellTags.Version();
+                for (int slot = 0; slot < cellTags.Capacity(); ++slot)
+                    if (const auto* tag = cellTags.At(slot); tag && TagsToRemove.contains(tag->Tag))
+                        cellTags.Remove(slot);
+                if (version != cellTags.Version())
                     ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
-                }
 
                 if (CIsoView::CurrentCommand->Command == 4
                     && CIsoView::CurrentCommand->Type == 4
@@ -4117,14 +4105,7 @@ void CNewTrigger::OnClickParamJump(bool isEvent, int index)
 	if (type == ParamType::Waypoint)
     {
         FString::TrimIndex(value);
-        if (auto pCord = CINIExt::CurrentDocument->TryGetString("Waypoints", value))
-        {
-            auto second = atoi(*pCord);
-            if (second > 0)
-            {
-                CObjectSearch::MoveToMapCoord(second / 1000, second % 1000);
-            }
-        }
+        CObjectSearch::MoveToWaypoint(value);
     }
     else if (type == ParamType::Trigger)
     {
@@ -4324,16 +4305,12 @@ void CNewTrigger::OnClickParamJump(bool isEvent, int index)
             {
                 FString wp = vcb->GetSelectedText(true);
                 FString::TrimIndex(wp);
-                if (auto pCord = CINIExt::CurrentDocument->TryGetString("Waypoints", wp))
+                if (const auto* waypoint = MapObjects::Objects(MapObjects::Kind::Waypoint).Find(wp))
                 {
-                    auto second = atoi(*pCord);
-                    if (second > 0)
-                    {
-                        x = second / 1000;
-                        y = second % 1000;
-						break;
-					}
-				}
+                    x = waypoint->X;
+                    y = waypoint->Y;
+                    break;
+                }
             }
         }
 

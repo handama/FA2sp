@@ -3540,7 +3540,9 @@ void CViewObjectsExt::SetWpTagColor(int X, int Y, bool isWp)
     {
         if (cell->Waypoint > -1)
         {
-            auto id = CINIExt::CurrentDocument->GetKeyAt("Waypoints", cell->Waypoint);
+            const auto* obj = MapObjects::Objects(MapObjects::Kind::Waypoint).At(cell->Waypoint);
+            if (!obj) return;
+            const ppmfc::CString id = obj->Key.c_str();
             if (!id.IsEmpty())
             {
                 CMapDataExt::CustomWaypointColors[id] = color;
@@ -3558,7 +3560,9 @@ void CViewObjectsExt::SetWpTagColor(int X, int Y, bool isWp)
     {
         if (cell->CellTag > -1)
         {
-            auto id = CINIExt::CurrentDocument->GetStringAt("CellTags", cell->CellTag);
+            const auto* obj = MapObjects::Objects(MapObjects::Kind::CellTag).At(cell->CellTag);
+            if (!obj) return;
+            const ppmfc::CString id = obj->Tag.c_str();
             if (!id.IsEmpty())
             {
                 CMapDataExt::CustomCelltagColors[id] = color;
@@ -3582,7 +3586,9 @@ void CViewObjectsExt::RemoveWpTagColor(int X, int Y, bool isWp)
     {
         if (cell->Waypoint > -1)
         {
-            auto id = CINIExt::CurrentDocument->GetKeyAt("Waypoints", cell->Waypoint);
+            const auto* obj = MapObjects::Objects(MapObjects::Kind::Waypoint).At(cell->Waypoint);
+            if (!obj) return;
+            const ppmfc::CString id = obj->Key.c_str();
             CMapDataExt::CustomWaypointColors.erase(id);
             ppmfc::CString key = "Wp";
             key += id;
@@ -3594,7 +3600,9 @@ void CViewObjectsExt::RemoveWpTagColor(int X, int Y, bool isWp)
     {
         if (cell->CellTag > -1)
         {
-            auto id = CINIExt::CurrentDocument->GetStringAt("CellTags", cell->CellTag);
+            const auto* obj = MapObjects::Objects(MapObjects::Kind::CellTag).At(cell->CellTag);
+            if (!obj) return;
+            const ppmfc::CString id = obj->Tag.c_str();
             CMapDataExt::CustomCelltagColors.erase(id);
             ppmfc::CString key = "Tag";
             key += id;
@@ -3631,11 +3639,8 @@ void CViewObjectsExt::DeleteTube(int X, int Y)
 void CViewObjectsExt::DeleteCelltag(int X, int Y)
 {
     auto pIsoView = CIsoViewExt::GetExtension();
-    auto pSection = CINIExt::CurrentDocument->GetSection("CellTags");
-    if (!pSection)
-        return;
-
-    std::vector<ppmfc::CString> keys;
+    auto& tags = MapObjects::Objects(MapObjects::Kind::CellTag);
+    bool changed = false;
     for (int gx = X - pIsoView->BrushSizeX / 2; gx <= X + pIsoView->BrushSizeX / 2; gx++)
     {
         for (int gy = Y - pIsoView->BrushSizeY / 2; gy <= Y + pIsoView->BrushSizeY / 2; gy++)
@@ -3646,23 +3651,12 @@ void CViewObjectsExt::DeleteCelltag(int X, int Y)
             int nIndex = CMapData::Instance->GetCoordIndex(gx, gy);
             const auto& CellData = CMapData::Instance->CellDatas[nIndex];
 
-            if (CellData.CellTag != -1)
-            {
-                if (auto pKey = pSection->GetKeyAt(CellData.CellTag))
-                {
-                    keys.push_back(*pKey);
-                }
-            }
+            changed |= tags.Remove(CellData.CellTag);
         }
     }
 
-    if (!keys.empty())
+    if (changed)
     {
-        for (auto& key : keys)
-        {
-            CINIExt::CurrentDocument->DeleteKey(pSection, key);
-        }
-        CMapData::Instance->UpdateFieldCelltagData(FALSE);
         ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
     }
 }
@@ -3763,7 +3757,7 @@ void CViewObjectsExt::MoveBaseNode(int X, int Y)
 void CViewObjectsExt::ApplyInfantrySubCell(int X, int Y)
 {
     int nIndex = CMapData::Instance->GetCoordIndex(X, Y);
-    auto& CellData = CMapData::Instance->CellDatas[nIndex];
+    const auto CellData = CMapData::Instance->CellDatas[nIndex];
 
     CInfantryData data0;
     CInfantryData data1;
@@ -3777,19 +3771,16 @@ void CViewObjectsExt::ApplyInfantrySubCell(int X, int Y)
     if (CellData.Infantry[0] != -1)
     {
         CMapData::Instance->GetInfantryData(CellData.Infantry[0], data0);
-        CMapData::Instance->DeleteInfantryData(CellData.Infantry[0]);
         infCount++;
     }
     if (CellData.Infantry[1] != -1)
     {
         CMapData::Instance->GetInfantryData(CellData.Infantry[1], data1);
-        CMapData::Instance->DeleteInfantryData(CellData.Infantry[1]);
         infCount++;
     }
     if (CellData.Infantry[2] != -1)
     {
         CMapData::Instance->GetInfantryData(CellData.Infantry[2], data2);
-        CMapData::Instance->DeleteInfantryData(CellData.Infantry[2]);
         infCount++;
     }
     datas.push_back(data0);
@@ -3817,7 +3808,7 @@ void CViewObjectsExt::ApplyInfantrySubCell(int X, int Y)
                     if (order[k] == subcell)
                     {
                         datas[j].SubCell = std::to_string(order[k + 1]).c_str();
-                        CMapData::Instance->SetInfantryData(&datas[j], nullptr, nullptr, 0, -1);
+                        MapObjects::Edit(MapObjects::Kind::Infantry, CellData.Infantry[j], datas[j]);
                         i++;
                         break;
                     }
@@ -3855,48 +3846,48 @@ void CViewObjectsExt::ApplyInfantrySubCell(int X, int Y)
             for (int j = 0; j < 3; j++)
             {
                 if (datas[j].SubCell != "-1")
-                    CMapData::Instance->SetInfantryData(&datas[j], nullptr, nullptr, 0, -1);
+                    MapObjects::Edit(MapObjects::Kind::Infantry, CellData.Infantry[j], datas[j]);
             }
         }
         else if (count == 2)
         {
             if (datas[0].SubCell == "-1")
             {
-                auto& temp = datas[1].SubCell;
+                auto temp = datas[1].SubCell;
                 datas[1].SubCell = datas[2].SubCell;
                 datas[2].SubCell = temp;
 
-                CMapData::Instance->SetInfantryData(&datas[1], nullptr, nullptr, 0, -1);
-                CMapData::Instance->SetInfantryData(&datas[2], nullptr, nullptr, 0, -1);
+                MapObjects::Edit(MapObjects::Kind::Infantry, CellData.Infantry[1], datas[1]);
+                MapObjects::Edit(MapObjects::Kind::Infantry, CellData.Infantry[2], datas[2]);
             }
             else if (datas[1].SubCell == "-1")
             {
-                auto& temp = datas[0].SubCell;
+                auto temp = datas[0].SubCell;
                 datas[0].SubCell = datas[2].SubCell;
                 datas[2].SubCell = temp;
 
-                CMapData::Instance->SetInfantryData(&datas[0], nullptr, nullptr, 0, -1);
-                CMapData::Instance->SetInfantryData(&datas[2], nullptr, nullptr, 0, -1);
+                MapObjects::Edit(MapObjects::Kind::Infantry, CellData.Infantry[0], datas[0]);
+                MapObjects::Edit(MapObjects::Kind::Infantry, CellData.Infantry[2], datas[2]);
             }
             else if (datas[2].SubCell == "-1")
             {
-                auto& temp = datas[0].SubCell;
+                auto temp = datas[0].SubCell;
                 datas[0].SubCell = datas[1].SubCell;
                 datas[1].SubCell = temp;
 
-                CMapData::Instance->SetInfantryData(&datas[0], nullptr, nullptr, 0, -1);
-                CMapData::Instance->SetInfantryData(&datas[1], nullptr, nullptr, 0, -1);
+                MapObjects::Edit(MapObjects::Kind::Infantry, CellData.Infantry[0], datas[0]);
+                MapObjects::Edit(MapObjects::Kind::Infantry, CellData.Infantry[1], datas[1]);
             }
         }
         else if (count == 3)
         {
-            auto& temp = datas[1].SubCell;
+            auto temp = datas[1].SubCell;
             datas[1].SubCell = datas[2].SubCell;
             datas[2].SubCell = temp;
 
-            CMapData::Instance->SetInfantryData(&datas[0], nullptr, nullptr, 0, -1);
-            CMapData::Instance->SetInfantryData(&datas[1], nullptr, nullptr, 0, -1);
-            CMapData::Instance->SetInfantryData(&datas[2], nullptr, nullptr, 0, -1);
+            MapObjects::Edit(MapObjects::Kind::Infantry, CellData.Infantry[0], datas[0]);
+            MapObjects::Edit(MapObjects::Kind::Infantry, CellData.Infantry[1], datas[1]);
+            MapObjects::Edit(MapObjects::Kind::Infantry, CellData.Infantry[2], datas[2]);
         }
 
     }
@@ -3928,9 +3919,8 @@ void CViewObjectsExt::ApplyChangeOwner(int X, int Y)
             makeOrAppendRecord(ObjectRecord::RecordType::Infantry);
             CInfantryData infantry;
             CMapData::Instance->GetInfantryData(idx, infantry);
-            CMapData::Instance->DeleteInfantryData(idx);
             infantry.House = CIsoView::CurrentCommand->ObjectID;
-            CMapData::Instance->SetInfantryData(&infantry, nullptr, nullptr, 0, -1);
+            MapObjects::Edit(MapObjects::Kind::Infantry, idx, infantry);
             ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
             return;
         }
@@ -3953,9 +3943,8 @@ void CViewObjectsExt::ApplyChangeOwner(int X, int Y)
                 makeOrAppendRecord(ObjectRecord::RecordType::Building);
                 CBuildingData structure;
                 pMap->GetBuildingData(CellData.Structure, structure);
-                pMap->DeleteBuildingData(CellData.Structure);
                 structure.House = CIsoView::CurrentCommand->ObjectID;
-                pMap->SetBuildingData(&structure, nullptr, nullptr, 0, "");
+                MapObjects::Edit(MapObjects::Kind::Building, CellData.Structure, structure);
                 changed = true;
             }
 
@@ -3966,9 +3955,8 @@ void CViewObjectsExt::ApplyChangeOwner(int X, int Y)
                     makeOrAppendRecord(ObjectRecord::RecordType::Infantry);
                     CInfantryData infantry;
                     CMapData::Instance->GetInfantryData(CellData.Infantry[z], infantry);
-                    CMapData::Instance->DeleteInfantryData(CellData.Infantry[z]);
                     infantry.House = CIsoView::CurrentCommand->ObjectID;
-                    CMapData::Instance->SetInfantryData(&infantry, nullptr, nullptr, 0, -1);
+                    MapObjects::Edit(MapObjects::Kind::Infantry, CellData.Infantry[z], infantry);
                     changed = true;
                 }
             }
@@ -3978,9 +3966,8 @@ void CViewObjectsExt::ApplyChangeOwner(int X, int Y)
                 makeOrAppendRecord(ObjectRecord::RecordType::Unit);
                 CUnitData unit;
                 pMap->GetUnitData(CellData.Unit, unit);
-                pMap->DeleteUnitData(CellData.Unit);
                 unit.House = CIsoView::CurrentCommand->ObjectID;
-                pMap->SetUnitData(&unit, nullptr, nullptr, 0, "");
+                MapObjects::Edit(MapObjects::Kind::Unit, CellData.Unit, unit);
                 changed = true;
             }
 
@@ -3989,9 +3976,8 @@ void CViewObjectsExt::ApplyChangeOwner(int X, int Y)
                 makeOrAppendRecord(ObjectRecord::RecordType::Aircraft);
                 CAircraftData air;
                 pMap->GetAircraftData(CellData.Aircraft, air);
-                pMap->DeleteAircraftData(CellData.Aircraft);
                 air.House = CIsoView::CurrentCommand->ObjectID;
-                pMap->SetAircraftData(&air, nullptr, nullptr, 0, "");
+                MapObjects::Edit(MapObjects::Kind::Aircraft, CellData.Aircraft, air);
                 changed = true;
             }
         }
@@ -4009,37 +3995,22 @@ void CViewObjectsExt::ApplyDragFacing(int X, int Y)
     MapCoord point = { X,Y };
 
     //order: inf unit air str
-    if (m_type == 0)
+    if (m_type == 0 || m_type == 2 || m_type == 3)
     {
-        auto& data = CMapDataExt::GetInfantryDataFromMap(m_id);
-        ppmfc::CString oldFacing = data.Facing;
-        auto oldMapCoord = MapCoord{ atoi(data.X), atoi(data.Y) };
-        data.Facing = CMapDataExt::GetFacing(oldMapCoord, point, data.Facing, ExtConfigs::ExtFacings_Drag ? 32 : 8);
+        const auto kind = m_type == 0 ? MapObjects::Kind::Infantry :
+            m_type == 2 ? MapObjects::Kind::Aircraft : MapObjects::Kind::Unit;
+        const auto* obj = MapObjects::Objects(kind).At(m_id);
+        if (!obj) return;
+        const int facing = atoi(CMapDataExt::GetFacing({obj->X, obj->Y}, point,
+            STDHelpers::IntToString(obj->Facing), ExtConfigs::ExtFacings_Drag ? 32 : 8));
+        MapObjects::ChangeFacingPreview(kind, m_id, facing);
         ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
-        data.Facing = oldFacing;
-    }
-    else if (m_type == 3)
-    {
-        auto& data = CMapDataExt::GetUnitDadaFsFromMap(m_id);
-        FString oldFacing = data.Facing;
-        auto oldMapCoord = MapCoord{ atoi(data.X), atoi(data.Y) };
-        data.Facing = CMapDataExt::GetFacing(oldMapCoord, point, data.Facing, ExtConfigs::ExtFacings_Drag ? 32 : 8);
-        ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
-        data.Facing = oldFacing;
-    }
-    else if (m_type == 2)
-    {
-        auto& data = CMapDataExt::GetAircraftDataFsFromMap(m_id);
-        FString oldFacing = data.Facing;
-        auto oldMapCoord = MapCoord{ atoi(data.X), atoi(data.Y) };
-        data.Facing = CMapDataExt::GetFacing(oldMapCoord, point, data.Facing, ExtConfigs::ExtFacings_Drag ? 32 : 8);
-        ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
-        data.Facing = oldFacing;
+        MapObjects::ClearFacingPreview();
     }
     else if (m_type == 1)
     {
-        int iniIndex = CMapDataExt::StructureIndexMap[m_id];
-        auto& renderData = CMapDataExt::BuildingRenderDatasFix[iniIndex];
+        if (!MapObjects::Objects(MapObjects::Kind::Building).At(m_id)) return;
+        auto& renderData = CMapDataExt::BuildingRenderDatasFix[m_id];
         auto oldMapCoord = MapCoord{ renderData.X, renderData.Y };
         short oldFacing = renderData.Facing;
         renderData.Facing = atoi(CMapDataExt::GetFacing(oldMapCoord, point, STDHelpers::IntToString(oldFacing), ExtConfigs::ExtFacings_Drag ? 32 : 8));
@@ -4070,8 +4041,7 @@ void CViewObjectsExt::ApplyTag(int X, int Y, FString tag)
                 CIsoViewExt::DrawEditedMarks.push_back(
                     EditedMarks{ (short)atoi(data.X), (short)atoi(data.Y) });
 
-                CMapData::Instance->DeleteBuildingData(cell->Structure);
-                CMapData::Instance->SetBuildingData(&data, nullptr, nullptr, 0, "");
+                MapObjects::Edit(MapObjects::Kind::Building, cell->Structure, data);
             }
 
             if (cell->Unit > -1)
@@ -4086,8 +4056,7 @@ void CViewObjectsExt::ApplyTag(int X, int Y, FString tag)
                 CIsoViewExt::DrawEditedMarks.push_back(
                     EditedMarks{ (short)atoi(data.X), (short)atoi(data.Y) });
 
-                CMapData::Instance->DeleteUnitData(cell->Unit);
-                CMapData::Instance->SetUnitData(&data, nullptr, nullptr, 0, "");
+                MapObjects::Edit(MapObjects::Kind::Unit, cell->Unit, data);
             }
 
             if (cell->Aircraft > -1)
@@ -4102,8 +4071,7 @@ void CViewObjectsExt::ApplyTag(int X, int Y, FString tag)
                 CIsoViewExt::DrawEditedMarks.push_back(
                     EditedMarks{ (short)atoi(data.X), (short)atoi(data.Y) });
 
-                CMapData::Instance->DeleteAircraftData(cell->Aircraft);
-                CMapData::Instance->SetAircraftData(&data, nullptr, nullptr, 0, "");
+                MapObjects::Edit(MapObjects::Kind::Aircraft, cell->Aircraft, data);
             }
 
             int infantry = CMapDataExt::GetInfantryAt(pos);
@@ -4125,8 +4093,7 @@ void CViewObjectsExt::ApplyTag(int X, int Y, FString tag)
                     CIsoViewExt::DrawEditedMarks.push_back(
                         EditedMarks{ (short)atoi(data.X), (short)atoi(data.Y), (short)atoi(data.SubCell) });
 
-                    CMapData::Instance->DeleteInfantryData(infantry);
-                    CMapData::Instance->SetInfantryData(&data, nullptr, nullptr, 0, -1);
+                    MapObjects::Edit(MapObjects::Kind::Infantry, infantry, data);
                 }
             }
 
@@ -4242,8 +4209,7 @@ void CViewObjectsExt::ApplyPropertyBrush_Building(int nIndex, bool useTechnoDlg)
     else
         ApplyPropertyBrush_Building(data);
 
-    CMapData::Instance->DeleteBuildingData(nIndex);
-    CMapData::Instance->SetBuildingData(&data, nullptr, nullptr, 0, "");
+    MapObjects::Edit(MapObjects::Kind::Building, nIndex, data);
 }
 
 void CViewObjectsExt::ApplyPropertyBrush_Infantry(int nIndex, bool useTechnoDlg)
@@ -4264,8 +4230,7 @@ void CViewObjectsExt::ApplyPropertyBrush_Infantry(int nIndex, bool useTechnoDlg)
     else
         ApplyPropertyBrush_Infantry(data);
 
-    CMapData::Instance->DeleteInfantryData(nIndex);
-    CMapData::Instance->SetInfantryData(&data, nullptr, nullptr, 0, -1);
+    MapObjects::Edit(MapObjects::Kind::Infantry, nIndex, data);
 }
 
 void CViewObjectsExt::ApplyPropertyBrush_Aircraft(int nIndex, bool useTechnoDlg)
@@ -4286,8 +4251,7 @@ void CViewObjectsExt::ApplyPropertyBrush_Aircraft(int nIndex, bool useTechnoDlg)
     else
         ApplyPropertyBrush_Aircraft(data);
 
-    CMapData::Instance->DeleteAircraftData(nIndex);
-    CMapData::Instance->SetAircraftData(&data, nullptr, nullptr, 0, "");
+    MapObjects::Edit(MapObjects::Kind::Aircraft, nIndex, data);
 }
 
 void CViewObjectsExt::ApplyPropertyBrush_Vehicle(int nIndex, bool useTechnoDlg)
@@ -4308,8 +4272,7 @@ void CViewObjectsExt::ApplyPropertyBrush_Vehicle(int nIndex, bool useTechnoDlg)
     else
         ApplyPropertyBrush_Vehicle(data);
 
-    CMapData::Instance->DeleteUnitData(nIndex);
-    CMapData::Instance->SetUnitData(&data, nullptr, nullptr, 0, "");
+    MapObjects::Edit(MapObjects::Kind::Unit, nIndex, data);
 }
 
 void CViewObjectsExt::ApplyPropertyBrush_Building(CBuildingData& data)

@@ -84,6 +84,9 @@ private:
     {
         bool existed = false;
         std::vector<KeyValueItem> entries;
+        // Host source indices (used by get_ordered_values) are independent
+        // of adaptive save order and may include holes after deletions.
+        std::vector<std::pair<ppmfc::CString, int>> indices;
         std::vector<ppmfc::CString> keyOrder;
     };
 

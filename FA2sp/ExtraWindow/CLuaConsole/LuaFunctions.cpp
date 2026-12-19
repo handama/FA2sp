@@ -1258,37 +1258,34 @@ namespace LuaFunctions
 			CMapData::Instance->SetInfantryData(&inf, nullptr, nullptr, 0, -1);
 			CLuaConsole::needRedraw = true;
 		}
-		static infantry convert(CInfantryData& obj)
+		static infantry convert(const MapObjects::Object& obj)
 		{
 			infantry ret{ "","" ,0 ,0 };
-			ret.House = obj.House.GetString();
-			ret.TypeID = obj.TypeID.GetString();
-			ret.Health = obj.Health.GetString();
-			ret.Y = atoi(obj.Y);
-			ret.X = atoi(obj.X);
-			ret.SubCell = obj.SubCell.GetString();
-			ret.Status = obj.Status.GetString();
-			ret.Facing = obj.Facing.GetString();
-			ret.Tag = obj.Tag.GetString();
-			ret.VeterancyPercentage = obj.VeterancyPercentage.GetString();
-			ret.Group = obj.Group.GetString();
-			ret.IsAboveGround = obj.IsAboveGround.GetString();
-			ret.AutoNORecruitType = obj.AutoNORecruitType.GetString();
-			ret.AutoYESRecruitType = obj.AutoYESRecruitType.GetString();
+			ret.House = obj.House;
+			ret.TypeID = obj.TypeID;
+			ret.Health = std::to_string(obj.Health);
+			ret.Y = obj.Y;
+			ret.X = obj.X;
+			ret.SubCell = std::to_string(obj.SubCell);
+			ret.Status = obj.Status;
+			ret.Facing = std::to_string(obj.Facing);
+			ret.Tag = obj.Tag;
+			ret.VeterancyPercentage = std::to_string(obj.VeterancyPercentage);
+			ret.Group = std::to_string(obj.Group);
+			ret.IsAboveGround = std::to_string(obj.IsAboveGround);
+			ret.AutoNORecruitType = std::to_string(obj.AutoNORecruitType);
+			ret.AutoYESRecruitType = std::to_string(obj.AutoYESRecruitType);
 			return ret;
 		}
 		void remove() const
 		{
-			for (int i = 0; i < CINIExt::CurrentDocument->GetKeyCount("Infantry"); ++i)
+			auto& pool = MapObjects::Objects(MapObjects::Kind::Infantry);
+			for (int i : pool.AtCell(X, Y))
 			{
-				CInfantryData obj;
-				CMapData::Instance->GetInfantryData(i, obj);
-				if (*this == convert(obj))
+				if (*this == convert(*pool.At(i)))
 				{
-					//CINIExt::CurrentDocument->DeleteKey("Infantry", CINIExt::CurrentDocument->GetKeyAt("Infantry", i));
-					CMapData::Instance->DeleteInfantryData(i);
+					pool.Remove(i);
 					CLuaConsole::needRedraw = true;
-					CLuaConsole::updateInfantry = true;
 					CLuaConsole::updateMinimap = true;
 					break;
 				}
@@ -1367,36 +1364,34 @@ namespace LuaFunctions
 			CMapData::Instance->SetUnitData(&unit, nullptr, nullptr, 0, "");
 			CLuaConsole::needRedraw = true;
 		}
-		static unit convert(CUnitData& obj)
+		static unit convert(const MapObjects::Object& obj)
 		{
 			unit ret{ "","" ,0 ,0 };
-			ret.House = obj.House.GetString();
-			ret.TypeID = obj.TypeID.GetString();
-			ret.Health = obj.Health.GetString();
-			ret.Y = atoi(obj.Y);
-			ret.X = atoi(obj.X);
-			ret.FollowsIndex = obj.FollowsIndex.GetString();
-			ret.Status = obj.Status.GetString();
-			ret.Facing = obj.Facing.GetString();
-			ret.Tag = obj.Tag.GetString();
-			ret.VeterancyPercentage = obj.VeterancyPercentage.GetString();
-			ret.Group = obj.Group.GetString();
-			ret.IsAboveGround = obj.IsAboveGround.GetString();
-			ret.AutoNORecruitType = obj.AutoNORecruitType.GetString();
-			ret.AutoYESRecruitType = obj.AutoYESRecruitType.GetString();
+			ret.House = obj.House;
+			ret.TypeID = obj.TypeID;
+			ret.Health = std::to_string(obj.Health);
+			ret.Y = obj.Y;
+			ret.X = obj.X;
+			ret.FollowsIndex = std::to_string(MapObjects::Objects(MapObjects::Kind::Unit).FollowIndex(obj));
+			ret.Status = obj.Status;
+			ret.Facing = std::to_string(obj.Facing);
+			ret.Tag = obj.Tag;
+			ret.VeterancyPercentage = std::to_string(obj.VeterancyPercentage);
+			ret.Group = std::to_string(obj.Group);
+			ret.IsAboveGround = std::to_string(obj.IsAboveGround);
+			ret.AutoNORecruitType = std::to_string(obj.AutoNORecruitType);
+			ret.AutoYESRecruitType = std::to_string(obj.AutoYESRecruitType);
 			return ret;
 		}
 		void remove() const
 		{
-			for (int i = 0; i < CINIExt::CurrentDocument->GetKeyCount("Units"); ++i)
+			auto& pool = MapObjects::Objects(MapObjects::Kind::Unit);
+			for (int i : pool.AtCell(X, Y))
 			{
-				CUnitData obj;
-				CMapData::Instance->GetUnitData(i, obj);
-				if (*this == convert(obj))
+				if (*this == convert(*pool.At(i)))
 				{
-					CINIExt::CurrentDocument->DeleteKey("Units", CINIExt::CurrentDocument->GetKeyAt("Units", i));
+					pool.Remove(i);
 					CLuaConsole::needRedraw = true;
-					CLuaConsole::updateUnit = true;
 					CLuaConsole::updateMinimap = true;
 					break;
 				}
@@ -1467,34 +1462,32 @@ namespace LuaFunctions
 			CMapData::Instance->SetAircraftData(&air, nullptr, nullptr, 0, "");
 			CLuaConsole::needRedraw = true;
 		}
-		static aircraft convert(CAircraftData& obj)
+		static aircraft convert(const MapObjects::Object& obj)
 		{
 			aircraft ret{ "","" ,0 ,0 };
-			ret.House = obj.House.GetString();
-			ret.TypeID = obj.TypeID.GetString();
-			ret.Health = obj.Health.GetString();
-			ret.Y = atoi(obj.Y);
-			ret.X = atoi(obj.X);
-			ret.Status = obj.Status.GetString();
-			ret.Facing = obj.Facing.GetString();
-			ret.Tag = obj.Tag.GetString();
-			ret.VeterancyPercentage = obj.VeterancyPercentage.GetString();
-			ret.Group = obj.Group.GetString();
-			ret.AutoNORecruitType = obj.AutoNORecruitType.GetString();
-			ret.AutoYESRecruitType = obj.AutoYESRecruitType.GetString();
+			ret.House = obj.House;
+			ret.TypeID = obj.TypeID;
+			ret.Health = std::to_string(obj.Health);
+			ret.Y = obj.Y;
+			ret.X = obj.X;
+			ret.Status = obj.Status;
+			ret.Facing = std::to_string(obj.Facing);
+			ret.Tag = obj.Tag;
+			ret.VeterancyPercentage = std::to_string(obj.VeterancyPercentage);
+			ret.Group = std::to_string(obj.Group);
+			ret.AutoNORecruitType = std::to_string(obj.AutoNORecruitType);
+			ret.AutoYESRecruitType = std::to_string(obj.AutoYESRecruitType);
 			return ret;
 		}
 		void remove() const
 		{
-			for (int i = 0; i < CINIExt::CurrentDocument->GetKeyCount("Aircraft"); ++i)
+			auto& pool = MapObjects::Objects(MapObjects::Kind::Aircraft);
+			for (int i : pool.AtCell(X, Y))
 			{
-				CAircraftData obj;
-				CMapData::Instance->GetAircraftData(i, obj);
-				if (*this == convert(obj))
+				if (*this == convert(*pool.At(i)))
 				{
-					CINIExt::CurrentDocument->DeleteKey("Aircraft", CINIExt::CurrentDocument->GetKeyAt("Aircraft", i));
+					pool.Remove(i);
 					CLuaConsole::needRedraw = true;
-					CLuaConsole::updateAircraft = true;
 					CLuaConsole::updateMinimap = true;
 					break;
 				}
@@ -1565,18 +1558,26 @@ namespace LuaFunctions
 			if (!CMapData::Instance->IsCoordInMap(this->X, this->Y))
 				return;
 
-			ppmfc::CString id = CINI::GetAvailableKey("Structures");
-
-			FString value;
-			value.Format("%s,%s,%s,%d,%d,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s", 
-				this->House, this->TypeID, this->Health, this->Y, this->X,
-				this->Facing, this->Tag, this->AISellable, this->AIRebuildable,
-				this->PoweredOn, this->Upgrades, this->SpotLight, this->Upgrade1,
-				this->Upgrade2, this->Upgrade3, this->AIRepairable, this->Nominal);
-				
-			CINIExt::CurrentDocument->WriteString("Structures", id, value);
+			MapObjects::Data data;
+			data.House = House;
+			data.TypeID = TypeID;
+			data.X = X;
+			data.Y = Y;
+			data.Health = atoi(Health.c_str());
+			data.Facing = atoi(Facing.c_str());
+			data.Tag = Tag;
+			data.AISellable = atoi(AISellable.c_str()) != 0;
+			data.AIRebuildable = atoi(AIRebuildable.c_str()) != 0;
+			data.PoweredOn = atoi(PoweredOn.c_str()) != 0;
+			data.Upgrades = atoi(Upgrades.c_str());
+			data.SpotLight = atoi(SpotLight.c_str());
+			data.Upgrade1 = Upgrade1;
+			data.Upgrade2 = Upgrade2;
+			data.Upgrade3 = Upgrade3;
+			data.AIRepairable = atoi(AIRepairable.c_str()) != 0;
+			data.Nominal = atoi(Nominal.c_str()) != 0;
+			MapObjects::Objects(MapObjects::Kind::Building).Add(data);
 			CLuaConsole::needRedraw = true;
-			CLuaConsole::updateBuilding = true;
 		}
 		void place_node(bool deleteBuilding = false) const
 		{
@@ -1613,40 +1614,38 @@ namespace LuaFunctions
 		}
 		void remove() const
 		{
-			for (int i = 0; i < CINIExt::CurrentDocument->GetKeyCount("Structures"); ++i)
+			auto& pool = MapObjects::Objects(MapObjects::Kind::Building);
+			for (int i : pool.AtCell(X, Y))
 			{
-				CBuildingData obj;
-				CMapDataExt::GetBuildingDataByIniID(i, obj);
-				if (*this == convert(obj))
+				if (*this == convert(*pool.At(i)))
 				{
-					CINIExt::CurrentDocument->DeleteKey("Structures", CINIExt::CurrentDocument->GetKeyAt("Structures", i));
+					pool.Remove(i);
 					CLuaConsole::needRedraw = true;
-					CLuaConsole::updateBuilding = true;
 					CLuaConsole::updateMinimap = true;
 					break;
 				}
 			}
 		}
-		static building convert(CBuildingData& obj)
+		static building convert(const MapObjects::Object& obj)
 		{
 			building ret{ "","" ,0 ,0 };
-			ret.House = obj.House.GetString();
-			ret.TypeID = obj.TypeID.GetString();
-			ret.Health = obj.Health.GetString();
-			ret.Y = atoi(obj.Y);
-			ret.X = atoi(obj.X);
-			ret.Facing = obj.Facing.GetString();
-			ret.Tag = obj.Tag.GetString();
-			ret.AISellable = obj.AISellable.GetString();
-			ret.AIRebuildable = obj.AIRebuildable.GetString();
-			ret.PoweredOn = obj.PoweredOn.GetString();
-			ret.Upgrades = obj.Upgrades.GetString();
-			ret.SpotLight = obj.SpotLight.GetString();
-			ret.Upgrade1 = obj.Upgrade1.GetString();
-			ret.Upgrade2 = obj.Upgrade2.GetString();
-			ret.Upgrade3 = obj.Upgrade3.GetString();
-			ret.AIRepairable = obj.AIRepairable.GetString();
-			ret.Nominal = obj.Nominal.GetString();
+			ret.House = obj.House;
+			ret.TypeID = obj.TypeID;
+			ret.Health = std::to_string(obj.Health);
+			ret.Y = obj.Y;
+			ret.X = obj.X;
+			ret.Facing = std::to_string(obj.Facing);
+			ret.Tag = obj.Tag;
+			ret.AISellable = std::to_string(obj.AISellable);
+			ret.AIRebuildable = std::to_string(obj.AIRebuildable);
+			ret.PoweredOn = std::to_string(obj.PoweredOn);
+			ret.Upgrades = std::to_string(obj.Upgrades);
+			ret.SpotLight = std::to_string(obj.SpotLight);
+			ret.Upgrade1 = obj.Upgrade1;
+			ret.Upgrade2 = obj.Upgrade2;
+			ret.Upgrade3 = obj.Upgrade3;
+			ret.AIRepairable = std::to_string(obj.AIRepairable);
+			ret.Nominal = std::to_string(obj.Nominal);
 			return ret;
 		}
 		CBuildingData convert() const
@@ -1874,6 +1873,7 @@ namespace LuaFunctions
 		TimePoint savedTime;
 		std::string fileName;
 		FMap<FMap<FString>> INI;
+		INISectionSnapshot objectSections;
 		std::vector<unsigned short> Overlay;
 		std::vector<unsigned char> OverlayData;
 		std::vector<CellData> CellDatas;
@@ -3924,71 +3924,40 @@ namespace LuaFunctions
 	{
 		if (!CMapData::Instance->IsCoordInMap(x, y) || !MapFormat::CanPackCell(x, y))
 			return -1;
-		int oldWp = CMapData::Instance->GetCellAt(x, y)->Waypoint;
-		if (oldWp > -1)
+		auto& pool = MapObjects::Objects(MapObjects::Kind::Waypoint);
+		if (auto* wp = pool.At(CMapData::Instance->GetCellAt(x, y)->Waypoint))
 		{
-			write_lua_console(std::format("Waypoint {} already exists at ({},{}), abort.", 
-				CINIExt::CurrentDocument->GetKeyAt("Waypoints", oldWp).GetString(), x, y));
-			return atoi(CINIExt::CurrentDocument->GetKeyAt("Waypoints", oldWp));
+			write_lua_console(std::format("Waypoint {} already exists at ({},{}), abort.", wp->Key.c_str(), x, y));
+			return wp->KeyNumber;
 		}
-
+		if (index < 0) index = atoi(pool.AvailableKey().c_str());
+		MapObjects::SetWaypoint(std::to_string(index).c_str(), x, y);
 		CLuaConsole::needRedraw = true;
-		if (index < 0)
-		{
-			index = atoi(CINIExt::CurrentDocument->GetAvailableKey("Waypoints"));
-		}
-		FString key;
-		FString value;
-		key.Format("%d", index);
-		value.Format("%d", x * 1000 + y);
-		CINIExt::CurrentDocument->WriteString("Waypoints", key, value);
-		CMapData::Instance->UpdateFieldWaypointData(false);
 		return index;
 	}
 
 	static void remove_waypoint(int index)
 	{
-		CLuaConsole::needRedraw = true;
-		if (auto pSection = CINIExt::CurrentDocument->GetSection("Waypoints"))
+		auto& pool = MapObjects::Objects(MapObjects::Kind::Waypoint);
+		if (auto* wp = pool.Find(std::to_string(index)))
 		{
-			FString key;
-			key.Format("%d", index);
-			if (CINIExt::CurrentDocument->KeyExists("Waypoints", key))
-			{
-				auto&& value = pSection->GetString(key);
-				int x = atoi(value) / 1000;
-				int y = atoi(value) % 1000;
-				CINIExt::CurrentDocument->DeleteKey(pSection, key);
-				CMapData::Instance->UpdateFieldWaypointData(false);
-
-				if (CMapData::Instance->IsMultiOnly())
-				{
-					int k, l;
-					for (k = -1; k < 2; k++)
-						for (l = -1; l < 2; l++)
-							CMapData::Instance->UpdateMapPreviewAt(x + k, y + l);
-				}
-			}
+			pool.Remove(wp->Id);
+			CLuaConsole::needRedraw = true;
 		}
 	}
 
 	static void remove_waypoint_at(int y, int x)
 	{
-		if (!CMapData::Instance->IsCoordInMap(x, y))
-			return;
-		int index = CMapData::Instance->GetCellAt(x, y)->Waypoint;
-		if (index > -1)
-			remove_waypoint(atoi(CINIExt::CurrentDocument->GetKeyAt("Waypoints", index)));
+		if (!CMapData::Instance->IsCoordInMap(x, y)) return;
+		if (MapObjects::Objects(MapObjects::Kind::Waypoint).Remove(CMapData::Instance->GetCellAt(x, y)->Waypoint))
+			CLuaConsole::needRedraw = true;
 	}
 
 	static int get_waypoint(int index)
 	{
-		if (auto pSection = CINIExt::CurrentDocument->GetSection("Waypoints"))
-		{
-			if (auto pKey = pSection->GetKeyAt(index))
-				return atoi(pKey->GetString());
-		}
-		return -1;
+		const auto& pool = MapObjects::Objects(MapObjects::Kind::Waypoint);
+		const auto* wp = pool.At(pool.SlotAt(index));
+		return wp ? wp->KeyNumber : -1;
 	}
 
 	static std::string get_string(std::string section, std::string key, std::string def = "", std::string loadFrom = "map")
@@ -4115,6 +4084,7 @@ namespace LuaFunctions
 		ExtraWindow::LoadFrom(mmh, loadFrom.c_str());
 		for (auto pINI : mmh.GetINIData())
 		{
+			MapObjects::BeforeDocument(pINI);
 			if (pINI)
 			{
 				auto itr = pINI->Dict.begin();
@@ -4327,25 +4297,33 @@ namespace LuaFunctions
 	static void write_string(std::string section, std::string key, std::string value)
 	{
 		CINIExt::CurrentDocument->WriteString(section.c_str(), key.c_str(), value.c_str());
+		if (MapObjects::SectionKind(section) != MapObjects::Kind::Count)
+			CLuaConsole::needRedraw = true;
 	}
 
 	static void delete_key(std::string section, std::string key)
 	{
 		CINIExt::CurrentDocument->DeleteKey(section.c_str(), key.c_str());
+		if (MapObjects::SectionKind(section) != MapObjects::Kind::Count)
+			CLuaConsole::needRedraw = true;
 	}
 
 	static void delete_section(std::string section)
 	{
 		CINIExt::CurrentDocument->DeleteSection(section.c_str());
+		if (MapObjects::SectionKind(section) != MapObjects::Kind::Count)
+			CLuaConsole::needRedraw = true;
 	}
 
 	static std::string get_free_waypoint()
 	{
-		return CINIExt::CurrentDocument->GetAvailableKey("Waypoints").GetString();
+		return MapObjects::Objects(MapObjects::Kind::Waypoint).AvailableKey();
 	}
 
 	static std::string get_free_key(std::string section)
 	{
+		if (auto kind = MapObjects::SectionKind(section); kind != MapObjects::Kind::Count)
+			return MapObjects::Objects(kind).AvailableKey();
 		return CINIExt::CurrentDocument->GetAvailableKey(section.c_str()).GetString();
 	}
 
@@ -4440,8 +4418,8 @@ namespace LuaFunctions
 	{
 		if (x < 0)
 		{
-			CMapData::Instance->DeleteInfantryData(indexY);
-			CMapData::Instance->UpdateFieldInfantryData(FALSE);
+			auto& pool = MapObjects::Objects(MapObjects::Kind::Infantry);
+			pool.Remove(pool.SlotAt(indexY));
 			CLuaConsole::needRedraw = true;
 		}
 		else
@@ -4453,7 +4431,6 @@ namespace LuaFunctions
 			if (idx > -1)
 			{
 				CMapData::Instance->DeleteInfantryData(idx);
-				CMapData::Instance->UpdateFieldInfantryData(FALSE);
 				CLuaConsole::needRedraw = true;
 			}
 		}
@@ -4461,31 +4438,11 @@ namespace LuaFunctions
 
 	static infantry get_infantry(int indexY, int x = -1, int pos = -1)
 	{
-		infantry ret{ "","" ,-1 ,-1 };
-		if (x < 0)
-		{
-			CInfantryData obj;
-			CMapData::Instance->GetInfantryData(indexY, obj);
-			if (!obj.Flag)
-				return infantry::convert(obj);
-		}
-		else
-		{
-			if (!CMapData::Instance->IsCoordInMap(x, indexY))
-			{
-				return ret;
-			}
-
-			int idx = CMapDataExt::GetInfantryAt(CMapData::Instance->GetCoordIndex(x, indexY), pos);
-			if (idx > -1)
-			{
-				CInfantryData obj;
-				CMapData::Instance->GetInfantryData(idx, obj);
-				if (!obj.Flag)
-					return infantry::convert(obj);
-			}
-		}
-		return ret;
+		const auto& pool = MapObjects::Objects(MapObjects::Kind::Infantry);
+		if (x >= 0 && !CMapData::Instance->IsCoordInMap(x, indexY)) return {"", "", -1, -1};
+		const int slot = x < 0 ? pool.SlotAt(indexY) : CMapDataExt::GetInfantryAt(CMapData::Instance->GetCoordIndex(x, indexY), pos);
+		if (const auto* obj = pool.At(slot)) return infantry::convert(*obj);
+		return {"", "", -1, -1};
 	}
 
 	static void place_unit(std::string house, std::string type, int y, int x)
@@ -4502,7 +4459,8 @@ namespace LuaFunctions
 	{
 		if (x < 0)
 		{
-			CMapData::Instance->DeleteUnitData(indexY);
+			auto& pool = MapObjects::Objects(MapObjects::Kind::Unit);
+			pool.Remove(pool.SlotAt(indexY));
 			CLuaConsole::needRedraw = true;
 		}
 		else
@@ -4521,27 +4479,11 @@ namespace LuaFunctions
 	
 	static unit get_unit(int indexY, int x = -1)
 	{
-		unit ret = { "","",-1,-1 };
-		if (x < 0)
-		{
-			CUnitData obj;
-			CMapData::Instance->GetUnitData(indexY, obj);
-			return unit::convert(obj);
-		}
-		else
-		{
-			if (!CMapData::Instance->IsCoordInMap(x, indexY))
-				return ret;
-
-			auto idx = CMapData::Instance->GetCellAt(x, indexY)->Unit;
-			if (idx > -1)
-			{
-				CUnitData obj;
-				CMapData::Instance->GetUnitData(idx, obj);
-				return unit::convert(obj);
-			}
-		}
-		return ret;
+		const auto& pool = MapObjects::Objects(MapObjects::Kind::Unit);
+		if (x >= 0 && !CMapData::Instance->IsCoordInMap(x, indexY)) return {"", "", -1, -1};
+		const int slot = x < 0 ? pool.SlotAt(indexY) : CMapData::Instance->GetCellAt(x, indexY)->Unit;
+		if (const auto* obj = pool.At(slot)) return unit::convert(*obj);
+		return {"", "", -1, -1};
 	}
 
 	static void place_aircraft(std::string house, std::string type, int y, int x)
@@ -4558,7 +4500,8 @@ namespace LuaFunctions
 	{
 		if (x < 0)
 		{
-			CMapData::Instance->DeleteAircraftData(indexY);
+			auto& pool = MapObjects::Objects(MapObjects::Kind::Aircraft);
+			pool.Remove(pool.SlotAt(indexY));
 			CLuaConsole::needRedraw = true;
 		}
 		else
@@ -4577,27 +4520,11 @@ namespace LuaFunctions
 
 	static aircraft get_aircraft(int indexY, int x = -1)
 	{
-		aircraft ret = { "","",-1,-1 };
-		if (x < 0)
-		{
-			CAircraftData obj;
-			CMapData::Instance->GetAircraftData(indexY, obj);
-			return aircraft::convert(obj);
-		}
-		else
-		{
-			if (!CMapData::Instance->IsCoordInMap(x, indexY))
-				return ret;
-
-			auto idx = CMapData::Instance->GetCellAt(x, indexY)->Aircraft;
-			if (idx > -1)
-			{
-				CAircraftData obj;
-				CMapData::Instance->GetAircraftData(idx, obj);
-				return aircraft::convert(obj);
-			}
-		}
-		return ret;
+		const auto& pool = MapObjects::Objects(MapObjects::Kind::Aircraft);
+		if (x >= 0 && !CMapData::Instance->IsCoordInMap(x, indexY)) return {"", "", -1, -1};
+		const int slot = x < 0 ? pool.SlotAt(indexY) : CMapData::Instance->GetCellAt(x, indexY)->Aircraft;
+		if (const auto* obj = pool.At(slot)) return aircraft::convert(*obj);
+		return {"", "", -1, -1};
 	}
 
 	static void place_building(std::string house, std::string type, int y, int x, bool ignoreOverlap = false)
@@ -4615,17 +4542,15 @@ namespace LuaFunctions
 		ExtConfigs::PlaceStructureOverlappingCheck = oldCheck;
 
 		CLuaConsole::needRedraw = true; 
-		CLuaConsole::updateBuilding = true;
 	}
 
 	static void remove_building(int indexY, int x = -1)
 	{
 		if (x < 0)
 		{
-			CMapDataExt::DeleteBuildingByIniID = true;
-			CMapData::Instance->DeleteBuildingData(indexY);
+			auto& pool = MapObjects::Objects(MapObjects::Kind::Building);
+			pool.Remove(pool.SlotAt(indexY));
 			CLuaConsole::needRedraw = true;
-			CMapDataExt::DeleteBuildingByIniID = false;
 		}
 		else
 		{
@@ -4644,33 +4569,17 @@ namespace LuaFunctions
 
 	static building get_building(int indexY, int x = -1)
 	{
-		building ret = { "","",-1,-1 };
-		if (x < 0)
-		{
-			CBuildingData obj;
-			CMapDataExt::GetBuildingDataByIniID(indexY, obj);
-			return building::convert(obj);
-		}
-		else
-		{
-			if (!CMapData::Instance->IsCoordInMap(x, indexY))
-				return ret;
-
-			auto idx = CMapData::Instance->GetCellAt(x, indexY)->Structure;
-			if (idx > -1)
-			{
-				CBuildingData obj;
-				CMapData::Instance->GetBuildingData(idx, obj);
-				return building::convert(obj);
-			}
-		}
-		return ret;
+		const auto& pool = MapObjects::Objects(MapObjects::Kind::Building);
+		if (x >= 0 && !CMapData::Instance->IsCoordInMap(x, indexY)) return {"", "", -1, -1};
+		const int slot = x < 0 ? pool.SlotAt(indexY) : CMapData::Instance->GetCellAt(x, indexY)->Structure;
+		if (const auto* obj = pool.At(slot)) return building::convert(*obj);
+		return {"", "", -1, -1};
 	}
 
 	static std::vector<building> get_buildings()
 	{
 		std::vector<building> ret;
-		for (int i = 0; i < CINIExt::CurrentDocument->GetKeyCount("Structures"); ++i)
+		for (int i = 0; i < MapObjects::Objects(MapObjects::Kind::Building).Size(); ++i)
 		{
 			auto obj = get_building(i);
 			if (!obj.TypeID.empty())
@@ -4756,7 +4665,7 @@ namespace LuaFunctions
 	static std::vector<aircraft> get_aircrafts()
 	{
 		std::vector<aircraft> ret;
-		for (int i = 0; i < CINIExt::CurrentDocument->GetKeyCount("Aircraft"); ++i)
+		for (int i = 0; i < MapObjects::Objects(MapObjects::Kind::Aircraft).Size(); ++i)
 		{
 			auto obj = get_aircraft(i);
 			if (!obj.TypeID.empty())
@@ -4768,7 +4677,7 @@ namespace LuaFunctions
 	static std::vector<infantry> get_infantries()
 	{
 		std::vector<infantry> ret;
-		for (int i = 0; i < CINIExt::CurrentDocument->GetKeyCount("Infantry"); ++i)
+		for (int i = 0; i < MapObjects::Objects(MapObjects::Kind::Infantry).Size(); ++i)
 		{
 			auto obj = get_infantry(i);
 			if (!obj.TypeID.empty())
@@ -4780,7 +4689,7 @@ namespace LuaFunctions
 	static std::vector<unit> get_units()
 	{
 		std::vector<unit> ret;
-		for (int i = 0; i < CINIExt::CurrentDocument->GetKeyCount("Units"); ++i)
+		for (int i = 0; i < MapObjects::Objects(MapObjects::Kind::Unit).Size(); ++i)
 		{
 			auto obj = get_unit(i);
 			if (!obj.TypeID.empty())
@@ -4823,47 +4732,34 @@ namespace LuaFunctions
 
 	static void place_celltag(int y, int x, std::string id)
 	{
-		if (!MapFormat::CanPackCell(x, y))
-			return;
-		FString key;
-		key.Format("%d", x * 1000 + y);
-		if (CINIExt::CurrentDocument->KeyExists("CellTags", key))
+		if (!MapFormat::CanPackCell(x, y)) return;
+		const auto& pool = MapObjects::Objects(MapObjects::Kind::CellTag);
+		if (const auto* tag = pool.Find(MapObjects::CellKey(x, y)))
 		{
-			write_lua_console(std::format("CellTag {} already exists at ({},{}), abort.",
-				CINIExt::CurrentDocument->GetString("CellTags", key).GetString(), x, y));
+			write_lua_console(std::format("CellTag {} already exists at ({},{}), abort.", tag->Tag.c_str(), x, y));
 			return;
 		}
-		CINIExt::CurrentDocument->WriteString("CellTags", key, id.c_str());
+		MapObjects::SetCellTag(x, y, id.c_str());
 		CLuaConsole::needRedraw = true;
-		CLuaConsole::updateCellTag = true;
 	}
 
 	static void remove_celltags(std::string id)
 	{
-		std::vector<FString> keys;
-		if (auto pSection = CINIExt::CurrentDocument->GetSection("CellTags"))
-		{
-			for (const auto& [key, value] : pSection->GetEntities())
-			{
-				if (value == id.c_str())
-					keys.push_back(key);
-			}
-		}
-		for (const auto& key : keys)
-		{
-			CINIExt::CurrentDocument->DeleteKey("CellTags", key);
-		}
+		auto& pool = MapObjects::Objects(MapObjects::Kind::CellTag);
+		for (int slot = 0; slot < pool.Capacity(); ++slot)
+			if (const auto* tag = pool.At(slot); tag && tag->Tag == id)
+				pool.Remove(slot);
 		CLuaConsole::needRedraw = true;
-		CLuaConsole::updateCellTag = true;
 	}
 
 	static void remove_celltag(int y, int x)
 	{
-		FString key;
-		key.Format("%d", x * 1000 + y);
-		CINIExt::CurrentDocument->DeleteKey("CellTags", key);
-		CLuaConsole::needRedraw = true;
-		CLuaConsole::updateCellTag = true;
+		auto& pool = MapObjects::Objects(MapObjects::Kind::CellTag);
+		if (const auto* tag = pool.Find(MapObjects::CellKey(x, y)))
+		{
+			pool.Remove(tag->Id);
+			CLuaConsole::needRedraw = true;
+		}
 	}
 
 	static void place_node(std::string house, std::string type, int y, int x, int index = -1)
@@ -4988,18 +4884,18 @@ namespace LuaFunctions
 		auto& pCellExt = CMapDataExt::CellDataExts[pos];
 		c.X = x;
 		c.Y = y;
-		c.Unit = pCell->Unit;
-		c.Infantry_1 = pCell->Infantry[0];
-		c.Infantry_2 = pCell->Infantry[1];
-		c.Infantry_3 = pCell->Infantry[2];
-		c.Aircraft = pCell->Aircraft;
-		c.Structure = pCell->Structure > -1 ? CMapDataExt::StructureIndexMap[pCell->Structure] : -1;
+		c.Unit = MapObjects::Objects(MapObjects::Kind::Unit).Ordinal(pCell->Unit);
+		c.Infantry_1 = MapObjects::Objects(MapObjects::Kind::Infantry).Ordinal(pCell->Infantry[0]);
+		c.Infantry_2 = MapObjects::Objects(MapObjects::Kind::Infantry).Ordinal(pCell->Infantry[1]);
+		c.Infantry_3 = MapObjects::Objects(MapObjects::Kind::Infantry).Ordinal(pCell->Infantry[2]);
+		c.Aircraft = MapObjects::Objects(MapObjects::Kind::Aircraft).Ordinal(pCell->Aircraft);
+		c.Structure = MapObjects::Objects(MapObjects::Kind::Building).Ordinal(pCell->Structure);
 		c.TypeListIndex = pCell->TypeListIndex;
-		c.Terrain = pCell->Terrain;
+		c.Terrain = MapObjects::Objects(MapObjects::Kind::Terrain).Ordinal(pCell->Terrain);
 		c.TerrainType = pCell->TerrainType;
 		c.Smudge = pCell->Smudge;
 		c.SmudgeType = pCell->SmudgeType;
-		c.Waypoint = pCell->Waypoint;
+		c.Waypoint = MapObjects::Objects(MapObjects::Kind::Waypoint).Ordinal(pCell->Waypoint);
 		c.BuildingID = pCell->BaseNode.BuildingID;
 		c.BasenodeID = pCell->BaseNode.BasenodeID;
 		c.House = pCell->BaseNode.House.GetString();
@@ -5010,7 +4906,7 @@ namespace LuaFunctions
 		c.TileSubIndex = pCell->TileSubIndex;
 		c.Height = pCell->Height;
 		c.IceGrowth = pCell->IceGrowth;
-		c.CellTag = pCell->CellTag;
+		c.CellTag = MapObjects::Objects(MapObjects::Kind::CellTag).Ordinal(pCell->CellTag);
 		c.Tube = pCell->Tube;
 		c.TubeDataIndex = pCell->TubeDataIndex;
 		c.StatusFlag = pCell->StatusFlag;
@@ -5298,6 +5194,7 @@ namespace LuaFunctions
 		if (previewOption > 2)
 			previewOption = 2;
 
+		MapObjects::FlushAll();
 		CMapData::Instance->UpdateINIFile(SaveMapFlag::UpdateMapFieldData);
 
 		if (SaveMapExt::SaveMap(&CINIExt::CurrentDocument, CFinalSunDlg::Instance(), target, previewOption, false, false))
@@ -5335,6 +5232,7 @@ namespace LuaFunctions
 
 	static int create_snapshot()
 	{
+		MapObjects::FlushAll();
 		CMapData::Instance->UpdateINIFile(SaveMapFlag::UpdateMapFieldData);
 		auto ini = &CMapData::Instance->INI;
 		int version = 1;
@@ -5342,9 +5240,12 @@ namespace LuaFunctions
 			version++;
 
 		auto& snapshot = snapshots[version];
+		for (const auto* name : MapObjects::Sections)
+			snapshot.objectSections.Record(*ini, name);
 		auto itr = ini->Dict.begin();
 		for (size_t i = 0, sz = ini->Dict.size(); i < sz; ++i, ++itr)
 		{
+			if (MapObjects::SectionKind(itr->first.GetString()) != MapObjects::Kind::Count) continue;
 			auto& section = snapshot.INI[itr->first];
 			for (const auto& [key, value] : itr->second.GetEntities())
 			{
@@ -5397,6 +5298,7 @@ namespace LuaFunctions
 				return;
 		}
 
+		MapObjects::FlushAll();
 		auto ini = &CMapData::Instance->INI;
 
 		RECT newSize = { 0,0,0,0 };
@@ -5430,6 +5332,11 @@ namespace LuaFunctions
 				ini->WriteString(pSection, key, value);
 			}
 		}
+		// Restore raw rows and both ordering schemes before FA2's LoadFromINI
+		// pass reconciles all seven pools against the new cell storage.
+		for (const auto* name : MapObjects::Sections)
+			snapshot.objectSections.RestoreSection(*ini, name);
+		snapshot.objectSections.RestoreOrder(*ini);
 		CMapDataExt::NewOverlay = snapshot.Overlay;
 		CMapDataExt::NewOverlayData = snapshot.OverlayData;
 
@@ -5489,12 +5396,10 @@ namespace LuaFunctions
 		{
 			FString wp;
 			wp.Format("%d", y);
-			auto pWP = CINIExt::CurrentDocument->GetString("Waypoints", wp, "-1");
-			auto second = atoi(pWP);
-			if (second >= 0)
+			if (const auto* point = MapObjects::Objects(MapObjects::Kind::Waypoint).Find(wp))
 			{
-				int y = second % 1000;
-				int x = second / 1000;
+				int y = point->Y;
+				int x = point->X;
 				if (CMapData::Instance->IsCoordInMap(x, y))
 				{
 					CMapDataExt::CellDataExt_FindCell.X = x;

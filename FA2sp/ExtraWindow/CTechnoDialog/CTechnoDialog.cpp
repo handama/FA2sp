@@ -1,4 +1,5 @@
 #include "CTechnoDialog.h"
+#include "../../MapObjects/ObjectStore.h"
 #include "../../Helpers/Translations.h"
 #include "../../Helpers/STDHelpers.h"
 #include "../../Helpers/Helper.h"
@@ -486,15 +487,14 @@ BOOL CTechnoDialog::OnInitDialog(HWND hDlg)
         auto vcb = std::make_unique<VirtualComboBoxEx>();
         vcb->Attach(hFollow, true);
         vcb->AddString("-1 - None");
-        if (auto pSection = CINIExt::CurrentDocument->GetSection("Units"))
+        const auto& units = MapObjects::Objects(MapObjects::Kind::Unit);
         {
-			int index = 0;
-			FString text;
-			for (const auto& [key, value] : pSection->GetEntities())
+            int index = 0;
+            FString text;
+            for (int slot : units.Ordered())
             {
-                auto id = FString::GetParam(value, 1);
-                auto x = FString::GetParam(value, 4);
-                auto y = FString::GetParam(value, 3);
+                const auto& obj = *units.At(slot);
+                const auto& id = obj.TypeID;
                 FString display;
                 FString name = Variables::RulesMap.GetString(id, "Name");
                 if (name.IsEmpty() || !Translations::GetTranslationItem(name, display))
@@ -506,7 +506,7 @@ BOOL CTechnoDialog::OnInitDialog(HWND hDlg)
                     display.Format("%s (%s)", display, id);
                 }
 
-                text.Format("%d - %s (%s, %s)", index++, display, y, x);
+                text.Format("%d - %s (%d, %d)", index++, display, obj.Y, obj.X);
                 vcb->AddString(text);
             }
         }

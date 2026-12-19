@@ -36,6 +36,7 @@ DEFINE_HOOK(426A60, CMapValidator_DTOR, 7)
 
 DEFINE_HOOK(4C8200, CMapValidator_IsYRMap_Overlay, 7)
 {
+	MapObjects::FlushAll();
 	int yroverlay = CINI::FAData->GetInteger("YROverlay", "Begin", 243);
 	for (const auto& cellExt : CMapDataExt::CellDataExts)
 	{

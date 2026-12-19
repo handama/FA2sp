@@ -12,6 +12,7 @@
 #include "MultimapHelper.h"
 #include "STDHelpers.h"
 #include "IndexedIniEntries.h"
+#include "../MapObjects/ObjectIni.h"
 
 #include <set>
 
@@ -46,6 +47,7 @@ ppmfc::CString* MultimapHelper::TryGetString(ppmfc::CString pSection, ppmfc::CSt
 {
     for (auto ritr = data.rbegin(); ritr != data.rend(); ++ritr)
     {
+        MapObjects::BeforeAccess(*ritr, pSection);
         if (auto pRet = (*ritr)->TryGetString(pSection, pKey))
             if (!pRet->IsEmpty())
                 return pRet;
@@ -57,6 +59,7 @@ bool MultimapHelper::KeyExists(ppmfc::CString pSection, ppmfc::CString pKey)
 {
     for (auto ritr = data.rbegin(); ritr != data.rend(); ++ritr)
     {
+        MapObjects::BeforeAccess(*ritr, pSection);
         if ((*ritr)->KeyExists(pSection, pKey))
             return true;
     }
@@ -115,8 +118,26 @@ bool MultimapHelper::GetBool(ppmfc::CString pSection, ppmfc::CString pKey, bool 
     }
 }
 
+namespace
+{
+    // Map object sections can change between any two calls, including between
+    // two Lua statements. Materialize them before reading through a base CINI*.
+    bool PrepareSection(const std::vector<CINI*>& sources, const char* name)
+    {
+        if (MapObjects::SectionKind(name) == MapObjects::Kind::Count) return false;
+        for (auto* ini : sources)
+            if (ini == &CINI::CurrentDocument)
+            {
+                MapObjects::BeforeAccess(ini, name);
+                return true;
+            }
+        return false;
+    }
+}
+
 std::set<ppmfc::CString> MultimapHelper::GetUniqueValues(ppmfc::CString pSection)
 {
+    if (PrepareSection(data, pSection)) ClearMap(pSection);
     std::set<ppmfc::CString> ret;
     if (UniqueValuesMap.find(pSection) != UniqueValuesMap.end())
     {
@@ -139,6 +160,7 @@ std::set<ppmfc::CString> MultimapHelper::GetUniqueValues(ppmfc::CString pSection
 
 std::vector<ppmfc::CString> MultimapHelper::ParseIndicies(ppmfc::CString pSection, bool bParseIntoValue)
 {
+    if (PrepareSection(data, pSection)) ClearMap(pSection);
     auto& cache = bParseIntoValue ? ValueIndiciesMap : KeyIndiciesMap;
     if (auto it = cache.find(pSection); it != cache.end())
         return it->second;
@@ -150,6 +172,7 @@ std::vector<ppmfc::CString> MultimapHelper::ParseIndicies(ppmfc::CString pSectio
 
 ppmfc::CString MultimapHelper::GetValueAt(ppmfc::CString section, int index, ppmfc::CString Default)
 {
+    if (PrepareSection(data, section)) ClearMap(section);
     if (index < 0)
         return Default;
     auto it = ValueIndiciesMap.find(section);
@@ -163,6 +186,7 @@ ppmfc::CString MultimapHelper::GetValueAt(ppmfc::CString section, int index, ppm
 
 ppmfc::CString MultimapHelper::GetKeyAt(ppmfc::CString section, int index, ppmfc::CString Default)
 {
+    if (PrepareSection(data, section)) ClearMap(section);
     if (index < 0)
         return Default;
     auto it = KeyIndiciesMap.find(section);
@@ -192,6 +216,7 @@ void MultimapHelper::ClearMap(ppmfc::CString section)
 
 std::map<ppmfc::CString, ppmfc::CString, INISectionEntriesComparator> MultimapHelper::GetSection(ppmfc::CString pSection)
 {
+    PrepareSection(data, pSection);
     std::map<ppmfc::CString, ppmfc::CString, INISectionEntriesComparator> ret;
     int index = 0;
     ppmfc::CString tmp;
@@ -216,6 +241,7 @@ std::map<ppmfc::CString, ppmfc::CString, INISectionEntriesComparator> MultimapHe
 
 std::map<ppmfc::CString, ppmfc::CString, INISectionEntriesComparator> MultimapHelper::GetUnorderedUnionSection(ppmfc::CString pSection)
 {
+    PrepareSection(data, pSection);
     std::map<ppmfc::CString, ppmfc::CString, INISectionEntriesComparator> ret;
     for (auto& pINI : data)
         if (pINI)
@@ -236,6 +262,7 @@ std::map<ppmfc::CString, ppmfc::CString, INISectionEntriesComparator> MultimapHe
 
 std::vector <std::pair<ppmfc::CString, ppmfc::CString>> MultimapHelper::GetUnorderedSection(ppmfc::CString pSection)
 {
+    PrepareSection(data, pSection);
     std::vector<std::pair<ppmfc::CString, ppmfc::CString>> ret;
 
     for (auto& pINI : data)
@@ -253,6 +280,7 @@ std::vector <std::pair<ppmfc::CString, ppmfc::CString>> MultimapHelper::GetUnord
 
 std::map<ppmfc::CString, std::vector<ppmfc::CString>, INISectionEntriesComparator> MultimapHelper::GetSectionSplitValues(ppmfc::CString pSection, const char* pSplit = ",")
 {
+    PrepareSection(data, pSection);
     std::map<ppmfc::CString, std::vector<ppmfc::CString>, INISectionEntriesComparator> ret;
     ppmfc::CString tmp;
     for (auto& pINI : data)

@@ -479,132 +479,27 @@ void CSearhReference::Update(bool top)
                     }
                 }
             }
-            if (auto pObjSection = CINIExt::CurrentDocument->GetSection("Structures"))
+            for (auto kind : {MapObjects::Kind::Building, MapObjects::Kind::Aircraft, MapObjects::Kind::Unit,
+                MapObjects::Kind::Infantry, MapObjects::Kind::CellTag})
             {
-                for (auto& pair : pObjSection->GetEntities())
+                const auto& pool = MapObjects::Objects(kind);
+                for (int slot : pool.Ordered())
                 {
-					auto atoms = FString::SplitString(pair.second, 6);
-					auto& X = atoms[4];
-                    auto& Y = atoms[3];
-					auto& tag = atoms[6];
-					auto& id = atoms[1];
-                    if (tag == SearchID)
+                    const auto& obj = *pool.At(slot);
+                    if (obj.Tag != SearchID) continue;
+                    FString text;
+                    if (kind == MapObjects::Kind::CellTag)
+                        text.Format("%s %d, %d", GetPrefix(9), obj.Y, obj.X);
+                    else
                     {
-						FString text;
-						auto uiname = CViewObjectsExt::QueryUIName(id);
-                        if (uiname != id && uiname != "")
-							text.Format("%s%s (%s) (%s, %s)", GetPrefix(8), uiname, id, Y, X);
+                        const auto uiName = CViewObjectsExt::QueryUIName(obj.TypeID);
+                        if (uiName != obj.TypeID && !uiName.IsEmpty())
+                            text.Format("%s%s (%s) (%d, %d)", GetPrefix(8), uiName, obj.TypeID, obj.Y, obj.X);
                         else
-                            text.Format("%s%s (%s, %s)", GetPrefix(8), id, Y, X);
-                        SendMessage(
-                            hListbox,
-                            LB_SETITEMDATA,
-                            SendMessage(hListbox, LB_INSERTSTRING, idx++, text),
-                            262144 + atoi(Y) * 512 + atoi(X)
-                        );
-                        // 262144+ means coord
+                            text.Format("%s%s (%d, %d)", GetPrefix(8), obj.TypeID, obj.Y, obj.X);
                     }
-                }
-            }
-            if (auto pObjSection = CINIExt::CurrentDocument->GetSection("Aircraft"))
-            {
-                for (auto& pair : pObjSection->GetEntities())
-                {
-					auto atoms = FString::SplitString(pair.second, 7);
-					auto& X = atoms[4];
-                    auto& Y = atoms[3];
-					auto& tag = atoms[7];
-					auto& id = atoms[1];
-                    if (tag == SearchID)
-                    {
-						FString text;
-						auto uiname = CViewObjectsExt::QueryUIName(id);
-                        if (uiname != id && uiname != "")
-							text.Format("%s%s (%s) (%s, %s)", GetPrefix(8), uiname, id, Y, X);
-                        else
-                            text.Format("%s%s (%s, %s)", GetPrefix(8), id, Y, X);
-                        SendMessage(
-                            hListbox,
-                            LB_SETITEMDATA,
-                            SendMessage(hListbox, LB_INSERTSTRING, idx++, text),
-                            262144 + atoi(Y) * 512 + atoi(X)
-                        );
-                        // 262144+ means coord
-                    }
-                }
-            }
-            if (auto pObjSection = CINIExt::CurrentDocument->GetSection("Units"))
-            {
-                for (auto& pair : pObjSection->GetEntities())
-                {
-					auto atoms = FString::SplitString(pair.second, 7);
-					auto& X = atoms[4];
-                    auto& Y = atoms[3];
-					auto& tag = atoms[7];
-					auto& id = atoms[1];
-                    if (tag == SearchID)
-                    {
-						FString text;
-						auto uiname = CViewObjectsExt::QueryUIName(id);
-                        if (uiname != id && uiname != "")
-							text.Format("%s%s (%s) (%s, %s)", GetPrefix(8), uiname, id, Y, X);
-                        else
-                            text.Format("%s%s (%s, %s)", GetPrefix(8), id, Y, X);
-                        SendMessage(
-                            hListbox,
-                            LB_SETITEMDATA,
-                            SendMessage(hListbox, LB_INSERTSTRING, idx++, text),
-                            262144 + atoi(Y) * 512 + atoi(X)
-                        );
-                        // 262144+ means coord
-                    }
-                }
-            }
-            if (auto pObjSection = CINIExt::CurrentDocument->GetSection("Infantry"))
-            {
-                for (auto& pair : pObjSection->GetEntities())
-                {
-					auto atoms = FString::SplitString(pair.second, 8);
-					auto& X = atoms[4];
-                    auto& Y = atoms[3];
-					auto& tag = atoms[8];
-					auto& id = atoms[1];
-                    if (tag == SearchID)
-                    {
-						FString text;
-						auto uiname = CViewObjectsExt::QueryUIName(id);
-                        if (uiname != id && uiname != "")
-							text.Format("%s%s (%s) (%s, %s)", GetPrefix(8), uiname, id, Y, X);
-                        else
-                            text.Format("%s%s (%s, %s)", GetPrefix(8), id, Y, X);
-                        SendMessage(
-                            hListbox,
-                            LB_SETITEMDATA,
-                            SendMessage(hListbox, LB_INSERTSTRING, idx++, text),
-                            262144 + atoi(Y) * 512 + atoi(X)
-                        );
-                        // 262144+ means coord
-                    }
-                }
-            }
-            if (auto pSection = CINIExt::CurrentDocument->GetSection("CellTags"))
-            {
-                for (auto& pairObj : pSection->GetEntities())
-                {
-                    if (pairObj.second== SearchID)
-                    {
-                        int X = atoi(pairObj.first) / 1000;
-                        int Y = atoi(pairObj.first) % 1000;
-
-                        FString text;
-						text.Format("%s %d, %d", GetPrefix(9), Y, X);
-						SendMessage(
-							hListbox,
-							LB_SETITEMDATA,
-							SendMessage(hListbox, LB_INSERTSTRING, idx++, text),
-							262144 + Y * 512 + X);
-                            // 262144+ means coord
-					}
+                    SendMessage(hListbox, LB_SETITEMDATA,
+                        SendMessage(hListbox, LB_INSERTSTRING, idx++, text), 262144 + obj.Y * 512 + obj.X);
                 }
             }
         }

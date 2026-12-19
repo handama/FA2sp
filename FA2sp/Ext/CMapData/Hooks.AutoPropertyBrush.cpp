@@ -1,63 +1,70 @@
 #include <Helpers/Macro.h>
 
+#include "Body.h"
 #include "../CIsoView/Body.h"
 #include "../CFinalSunDlg/Body.h"
 #include "../../FA2sp.h"
 
-DEFINE_HOOK(4B026A, CMapData_SetAircraftData_AutoPropertyBrush, 5)
+// Intercept placement before the native routine serializes the record and
+// invalidates every object. Keep the original automatic brush conditions.
+namespace
 {
-	REF_STACK(CAircraftData, data, STACK_OFFS(0x160, 0x150));
-	GET_STACK(CAircraftData*, pData, STACK_OFFS(0x160, -0x4));
-
-	if (!pData)
-	{
-		data.Health = ExtConfigs::DefaultAircraftProperty.Health;
-		data.Facing = ExtConfigs::DefaultAircraftProperty.Facing;
-		data.Status = ExtConfigs::DefaultAircraftProperty.Status;
-		data.Tag = ExtConfigs::DefaultAircraftProperty.Tag;
-		data.VeterancyPercentage = ExtConfigs::DefaultAircraftProperty.VeterancyPercentage;
-		data.Group = ExtConfigs::DefaultAircraftProperty.Group;
-		data.AutoNORecruitType = ExtConfigs::DefaultAircraftProperty.AutoNORecruitType;
-		data.AutoYESRecruitType = ExtConfigs::DefaultAircraftProperty.AutoYESRecruitType;
-	}
-	if (!(CIsoView::CurrentCommand->Command == 1 && CIsoView::CurrentCommand->Type == 7)
-		&& !CIsoView::GetInstance()->Drag
-		&& CIsoView::CurrentCommand->Command != 21)
-	{
-		if (CViewObjectsExt::PlacingRandomAircraft < 0 && CIsoView::CurrentCommand->Command == 1 && CIsoView::CurrentCommand->Type == 3)
-			data.Facing.Format("%d", CIsoViewExt::AutoPropertyBrushFacing[0]);
-		if (CIsoViewExt::AutoPropertyBrush[0])
-			CViewObjectsExt::ApplyPropertyBrush_Aircraft(data);
-	}
-
-	return 0;
+    template<class T>
+    void PlaceMobile(MapObjects::Kind kind, const T* provided, const T& defaults,
+        const char* type, const char* house, int pos, const FString& suggested)
+    {
+        auto& map = CMapData::Instance();
+        T data = provided ? *provided : defaults;
+        if (!provided)
+        {
+            if (!type || !house || map.MapWidthPlusHeight <= 0) return;
+            data.TypeID = type;
+            data.House = house;
+            data.X.Format("%d", map.GetXFromCoordIndex(pos));
+            data.Y.Format("%d", map.GetYFromCoordIndex(pos));
+        }
+        const auto& command = CIsoView::CurrentCommand();
+        if (!(command.Command == 1 && command.Type == 7)
+            && !CIsoView::GetInstance()->Drag && command.Command != 21)
+        {
+            if constexpr (std::is_same_v<T, CUnitData>)
+            {
+                if (CViewObjectsExt::PlacingRandomVehicle < 0 && command.Command == 1 && command.Type == 4)
+                    data.Facing.Format("%d", CIsoViewExt::AutoPropertyBrushFacing[3]);
+                if (CIsoViewExt::AutoPropertyBrush[3]) CViewObjectsExt::ApplyPropertyBrush_Vehicle(data);
+            }
+            else
+            {
+                if (CViewObjectsExt::PlacingRandomAircraft < 0 && command.Command == 1 && command.Type == 3)
+                    data.Facing.Format("%d", CIsoViewExt::AutoPropertyBrushFacing[0]);
+                if (CIsoViewExt::AutoPropertyBrush[0]) CViewObjectsExt::ApplyPropertyBrush_Aircraft(data);
+            }
+        }
+        auto& objects = MapObjects::Objects(kind);
+        objects.Add(MapObjects::FromHost(data), objects.Find(suggested) ? FString{} : suggested);
+    }
 }
 
-DEFINE_HOOK(4B0D7B, CMapData_SetUnitData_AutoPropertyBrush, 5)
+DEFINE_HOOK(4B0B30, CMapData_SetUnitData, 7)
 {
-	REF_STACK(CUnitData, data, STACK_OFFS(0x178, 0x168));
-	GET_STACK(CUnitData*, pData, STACK_OFFS(0x178, -0x4));
-	if (!pData)
-	{
-		data.Health = ExtConfigs::DefaultUnitProperty.Health;
-		data.Facing = ExtConfigs::DefaultUnitProperty.Facing;
-		data.Status = ExtConfigs::DefaultUnitProperty.Status;
-		data.Tag = ExtConfigs::DefaultUnitProperty.Tag;
-		data.VeterancyPercentage = ExtConfigs::DefaultUnitProperty.VeterancyPercentage;
-		data.Group = ExtConfigs::DefaultUnitProperty.Group;
-		data.IsAboveGround = ExtConfigs::DefaultUnitProperty.IsAboveGround;
-		data.FollowsIndex = ExtConfigs::DefaultUnitProperty.FollowsIndex;
-		data.AutoNORecruitType = ExtConfigs::DefaultUnitProperty.AutoNORecruitType;
-		data.AutoYESRecruitType = ExtConfigs::DefaultUnitProperty.AutoYESRecruitType;
-	}
-	if (!(CIsoView::CurrentCommand->Command == 1 && CIsoView::CurrentCommand->Type == 7)
-		&& !CIsoView::GetInstance()->Drag
-		&& CIsoView::CurrentCommand->Command != 21)
-	{
-		if (CViewObjectsExt::PlacingRandomVehicle < 0 && CIsoView::CurrentCommand->Command == 1 && CIsoView::CurrentCommand->Type == 4)
-			data.Facing.Format("%d", CIsoViewExt::AutoPropertyBrushFacing[3]);
-		if (CIsoViewExt::AutoPropertyBrush[3])
-			CViewObjectsExt::ApplyPropertyBrush_Vehicle(data);
-	}
-	return 0;
+    GET_STACK(CUnitData*, provided, 0x4);
+    GET_STACK(const char*, type, 0x8);
+    GET_STACK(const char*, house, 0xC);
+    GET_STACK(int, pos, 0x10);
+    REF_STACK(ppmfc::CString, key, 0x14);
+    PlaceMobile(MapObjects::Kind::Unit, provided, ExtConfigs::DefaultUnitProperty, type, house, pos, key);
+    std::destroy_at(&key); // by-value CString, normally destroyed by the skipped epilogue
+    return 0x4B1732;
+}
+
+DEFINE_HOOK(4B0060, CMapData_SetAircraftData, 7)
+{
+    GET_STACK(CAircraftData*, provided, 0x4);
+    GET_STACK(const char*, type, 0x8);
+    GET_STACK(const char*, house, 0xC);
+    GET_STACK(int, pos, 0x10);
+    REF_STACK(ppmfc::CString, key, 0x14);
+    PlaceMobile(MapObjects::Kind::Aircraft, provided, ExtConfigs::DefaultAircraftProperty, type, house, pos, key);
+    std::destroy_at(&key); // by-value CString, normally destroyed by the skipped epilogue
+    return 0x4B0B22;
 }

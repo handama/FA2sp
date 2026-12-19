@@ -384,6 +384,7 @@ void LightingSourceTint::CalculateMapLamps()
     for (const auto& building : CMapDataExt::BuildingRenderDatasFix)
     {
         const auto& id = building.ID;
+        if (id.empty()) continue; // unoccupied slot
         // An edit can turn any placed building into a lamp, even when it is currently off.
         CMapDataExt::LightingBuildingTypes.insert(id);
         if (!building.poweredOn)

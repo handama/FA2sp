@@ -1077,23 +1077,8 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
 
         if (CIsoView::CurrentCommand->Type == CViewObjectsExt::ObjectTerrainType::Infantry || CIsoView::CurrentCommand->Type == CViewObjectsExt::ObjectTerrainType::Object || CIsoView::CurrentCommand->Type == CViewObjectsExt::ObjectTerrainType::All || CIsoView::CurrentCommand->Type == CViewObjectsExt::ObjectTerrainType::House || bDrawRange)
         {
-            std::vector<int> ids;
-            int index = -1;
-            auto &ini = CMapData::Instance->INI;
-            if (auto pSection = ini.GetSection("Infantry"))
-            {
-                for (auto &pair : pSection->GetEntities())
-                {
-                    index++;
-                    auto atoms = FString::SplitString(pair.second, 4);
-                    int thisY = atoi(atoms[3]);
-                    int thisX = atoi(atoms[4]);
-                    if (point.X == thisX && point.Y == thisY)
-                    {
-                        ids.push_back(index);
-                    }
-                }
-            }
+            const auto& pool = MapObjects::Objects(MapObjects::Kind::Infantry);
+            const auto& ids = pool.AtCell(point.X, point.Y);
             for (auto id : ids)
             {
                 FString line1;
@@ -1118,17 +1103,11 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
                         FString leftLine2;
                         int objThisCount = 0;
 
-                        for (auto &inf : mapIni.GetSection("Infantry")->GetEntities())
+                        for (int slot : pool.Ordered())
                         {
-                            auto atoms = FString::SplitString(inf.second);
-                            if (atoms.size() > 4)
-                            {
-                                if (atoms[0] == object.House)
-                                {
-                                    if (atoms[1] == object.TypeID)
-                                        objThisCount++;
-                                }
-                            }
+                            const auto& item = *pool.At(slot);
+                            if (item.House == object.House && item.TypeID == object.TypeID)
+                                ++objThisCount;
                         }
                         int cost = mmh.GetInteger(object.TypeID, "Cost");
                         FString house = Translations::ParseHouseName(object.House, true);
@@ -1225,23 +1204,8 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
         }
         if (CIsoView::CurrentCommand->Type == CViewObjectsExt::ObjectTerrainType::Vehicle || CIsoView::CurrentCommand->Type == CViewObjectsExt::ObjectTerrainType::Object || CIsoView::CurrentCommand->Type == CViewObjectsExt::ObjectTerrainType::All || CIsoView::CurrentCommand->Type == CViewObjectsExt::ObjectTerrainType::House || bDrawRange)
         {
-            std::vector<int> ids;
-            int index = -1;
-            auto &ini = CMapData::Instance->INI;
-            if (auto pSection = ini.GetSection("Units"))
-            {
-                for (auto &pair : pSection->GetEntities())
-                {
-                    index++;
-                    auto atoms = FString::SplitString(pair.second, 4);
-                    int thisY = atoi(atoms[3]);
-                    int thisX = atoi(atoms[4]);
-                    if (point.X == thisX && point.Y == thisY)
-                    {
-                        ids.push_back(index);
-                    }
-                }
-            }
+            const auto& pool = MapObjects::Objects(MapObjects::Kind::Unit);
+            const auto& ids = pool.AtCell(point.X, point.Y);
             for (auto id : ids)
             {
                 FString line1;
@@ -1266,18 +1230,11 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
                         // int objCount = 0;
                         int objThisCount = 0;
 
-                        for (auto &inf : mapIni.GetSection("Units")->GetEntities())
+                        for (int slot : pool.Ordered())
                         {
-                            auto atoms = FString::SplitString(inf.second);
-                            if (atoms.size() > 4)
-                            {
-                                if (atoms[0] == object.House)
-                                {
-                                    // objCount++;
-                                    if (atoms[1] == object.TypeID)
-                                        objThisCount++;
-                                }
-                            }
+                            const auto& item = *pool.At(slot);
+                            if (item.House == object.House && item.TypeID == object.TypeID)
+                                ++objThisCount;
                         }
                         int cost = mmh.GetInteger(object.TypeID, "Cost");
                         FString house = Translations::ParseHouseName(object.House, true);
@@ -1374,23 +1331,8 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
         }
         if (CIsoView::CurrentCommand->Type == CViewObjectsExt::ObjectTerrainType::Aircraft || CIsoView::CurrentCommand->Type == CViewObjectsExt::ObjectTerrainType::Object || CIsoView::CurrentCommand->Type == CViewObjectsExt::ObjectTerrainType::All || CIsoView::CurrentCommand->Type == CViewObjectsExt::ObjectTerrainType::House || bDrawRange)
         {
-            std::vector<int> ids;
-            int index = -1;
-            auto &ini = CMapData::Instance->INI;
-            if (auto pSection = ini.GetSection("Aircraft"))
-            {
-                for (auto &pair : pSection->GetEntities())
-                {
-                    index++;
-                    auto atoms = FString::SplitString(pair.second, 4);
-                    int thisY = atoi(atoms[3]);
-                    int thisX = atoi(atoms[4]);
-                    if (point.X == thisX && point.Y == thisY)
-                    {
-                        ids.push_back(index);
-                    }
-                }
-            }
+            const auto& pool = MapObjects::Objects(MapObjects::Kind::Aircraft);
+            const auto& ids = pool.AtCell(point.X, point.Y);
             for (auto id : ids)
             {
                 FString line1;
@@ -1415,18 +1357,11 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
                         // int objCount = 0;
                         int objThisCount = 0;
 
-                        for (auto &inf : mapIni.GetSection("Aircraft")->GetEntities())
+                        for (int slot : pool.Ordered())
                         {
-                            auto atoms = FString::SplitString(inf.second);
-                            if (atoms.size() > 4)
-                            {
-                                if (atoms[0] == object.House)
-                                {
-                                    // objCount++;
-                                    if (atoms[1] == object.TypeID)
-                                        objThisCount++;
-                                }
-                            }
+                            const auto& item = *pool.At(slot);
+                            if (item.House == object.House && item.TypeID == object.TypeID)
+                                ++objThisCount;
                         }
                         int cost = mmh.GetInteger(object.TypeID, "Cost");
                         FString house = Translations::ParseHouseName(object.House, true);
@@ -1522,58 +1457,14 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
             FString line4;
             FString line5;
 
+            const auto& pool = MapObjects::Objects(MapObjects::Kind::Building);
             std::vector<int> ids;
-            int index = -1;
-            auto &ini = CMapData::Instance->INI;
-            if (auto pSection = ini.GetSection("Structures"))
-            {
-                bool found = false;
-                for (auto &pair : pSection->GetEntities())
-                {
-                    index++;
-                    auto atoms = FString::SplitString(pair.second, 4);
-                    const int Index = CMapDataExt::GetBuildingTypeIndex(atoms[1]);
-                    const int Y = atoi(atoms[3]);
-                    const int X = atoi(atoms[4]);
-                    const auto &DataExt = CMapDataExt::BuildingDataExts[Index];
-
-                    if (!DataExt.IsCustomFoundation())
-                    {
-                        for (int dx = 0; dx < DataExt.Height; ++dx)
-                        {
-                            for (int dy = 0; dy < DataExt.Width; ++dy)
-                            {
-                                MapCoord coord = {X + dx, Y + dy};
-                                if (CMapDataExt::IsCoordInFullMap(coord.X, coord.Y))
-                                {
-                                    if (coord.X == point.X && coord.Y == point.Y)
-                                    {
-                                        ids.push_back(index);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    else
-                    {
-                        for (const auto &block : *DataExt.Foundations)
-                        {
-                            MapCoord coord = {X + block.Y, Y + block.X};
-                            if (CMapDataExt::IsCoordInFullMap(coord.X, coord.Y))
-                            {
-                                if (coord.X == point.X && coord.Y == point.Y)
-                                {
-                                    ids.push_back(index);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            if (auto* cold = CMapDataExt::GetColdOrNull(Map->GetCoordIndex(point.X, point.Y)))
+                for (const auto& [slot, type] : cold->Structures) ids.push_back(slot);
             for (auto id : ids)
             {
                 CBuildingData object;
-                CMapDataExt::GetBuildingDataByIniID(id, object);
+                MapObjects::Read(MapObjects::Kind::Building, id, object);
 
                 if (bDrawRange)
                     displayRanges(object.TypeID, object.X, object.Y, true);
@@ -1596,20 +1487,16 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
                     FString house = Translations::ParseHouseName(object.House, true);
                     int power = CMapDataExt::GetStructurePower(object).TotalPower;
 
-                    for (auto &str : mapIni.GetSection("Structures")->GetEntities())
+                    for (int slot : pool.Ordered())
                     {
-                        auto atoms = FString::SplitString(str.second);
-                        if (atoms.size() > 4)
-                        {
-                            if (atoms[0] == object.House)
-                            {
-                                auto ppower = CMapDataExt::GetStructurePower(str.second);
-                                housePower += ppower.Output;
-                                houseLoad -= ppower.Drain;
-                                if (atoms[1] == object.TypeID)
-                                    objThisCount++;
-                            }
-                        }
+                        const auto& item = *pool.At(slot);
+                        if (item.House != object.House) continue;
+                        CBuildingData building;
+                        MapObjects::ToHost(item, building);
+                        const auto power = CMapDataExt::GetStructurePower(building);
+                        housePower += power.Output;
+                        houseLoad -= power.Drain;
+                        if (item.TypeID == object.TypeID) ++objThisCount;
                     }
 
                     leftLine1.Format(Translations::TranslateOrDefault("ObjectInfo.HouseInfo.House", "House: %s:"), house);
@@ -2168,11 +2055,11 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
         if ((CIsoView::CurrentCommand->Type == CViewObjectsExt::ObjectTerrainType::Terrain || CIsoView::CurrentCommand->Type == CViewObjectsExt::ObjectTerrainType::AllTerrain || CIsoView::CurrentCommand->Type == CViewObjectsExt::ObjectTerrainType::All))
         {
             FString line1;
-            int id = cell->Terrain;
-
-            if (id > -1 && id < CMapData::Instance->TerrainDatas.size())
+            const auto& objects = MapObjects::Objects(MapObjects::Kind::Terrain);
+            if (const auto* terrain = objects.At(cell->Terrain))
             {
-                FString name = CMapData::Instance->TerrainDatas[cell->Terrain].TypeID;
+                const int id = objects.Ordinal(cell->Terrain);
+                const auto& name = terrain->TypeID;
                 auto name2 = CViewObjectsExt::QueryUIName(name, true);
                 line1.Format(Translations::TranslateOrDefault("ObjectInfo.Terrain",
                                                               "Terrain: %s (%s), ID: %d"),
@@ -2303,12 +2190,8 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
             FString line1;
 
             FString id = "";
-            if (CMapData::Instance().INI.SectionExists("CellTags"))
-            {
-                char tmp[10];
-                _itoa((point.X * 1000 + point.Y), tmp, 10);
-                id = CMapData::Instance().INI.GetString("CellTags", tmp);
-            }
+            if (const auto* tag = MapObjects::Objects(MapObjects::Kind::CellTag).At(cell->CellTag))
+                id = tag->Tag;
 
             if (id != "")
             {
@@ -2339,15 +2222,12 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
         {
             SetTextAlign(hDC, TA_RIGHT);
 
-            if (auto* pSection = cell->Waypoint != -1 ? CINIExt::CurrentDocument->GetSection("Waypoints") : nullptr)
+            if (const auto* waypoint = MapObjects::Objects(MapObjects::Kind::Waypoint).At(cell->Waypoint))
             {
-                auto pWP = pSection->GetKeyAt(cell->Waypoint);
-                auto pVal = pSection->GetValueAt(cell->Waypoint);
-                if (pWP && pVal)
+                const auto* pWP = &waypoint->Key;
                 {
-                    int WPX = atoi(*pVal) / 1000;
-                    int WPY = atoi(*pVal) % 1000;
-
+                    int WPX = waypoint->X;
+                    int WPY = waypoint->Y;
                     if (point.X == WPX && point.Y == WPY)
                     {
                         const float radius = Variables::RulesMap.GetSingle("General", "RevealTriggerRadius");

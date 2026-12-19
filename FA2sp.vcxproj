@@ -345,6 +345,9 @@
     <ClCompile Include="FA2sp\Helpers\FString.cpp" />
     <ClCompile Include="FA2sp\Helpers\InstructionSet.cpp" />
     <ClCompile Include="FA2sp\Helpers\MultimapHelper.cpp" />
+    <ClCompile Include="FA2sp\MapObjects\ObjectStore.cpp" />
+    <ClCompile Include="FA2sp\MapObjects\ObjectIni.cpp" />
+    <ClCompile Include="FA2sp\MapObjects\Host.cpp" />
     <ClCompile Include="FA2sp\Helpers\CINIOrderTracker.cpp" />
     <ClCompile Include="FA2sp\Helpers\ReferenceIndex.cpp" />
     <ClCompile Include="FA2sp\Helpers\STDHelpers.cpp" />
@@ -529,6 +532,9 @@
     <ClInclude Include="FA2sp\Helpers\InstructionSet.h" />
     <ClInclude Include="FA2sp\Helpers\MultimapHelper.h" />
     <ClInclude Include="FA2sp\Helpers\Parser.h" />
+    <ClInclude Include="FA2sp\MapObjects\ObjectStore.h" />
+    <ClInclude Include="FA2sp\MapObjects\ObjectIni.h" />
+    <ClInclude Include="FA2sp\MapObjects\Host.h" />
     <ClInclude Include="FA2sp\Helpers\CINIOrderTracker.h" />
     <ClInclude Include="FA2sp\Helpers\SequencedKeyList.h" />
     <ClInclude Include="FA2sp\Helpers\STDHelpers.h" />

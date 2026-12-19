@@ -1,4 +1,5 @@
 #include "Common.h"
+#include "../MapObjects/ObjectStore.h"
 #include "CNewTrigger/CNewTrigger.h"
 #include "../Helpers/Helper.h"
 #include "../Helpers/STDHelpers.h"
@@ -485,18 +486,13 @@ void ExtraWindow::LoadParams(VirtualComboBoxEx& vcb, FString idx, CNewTrigger* i
 
 void ExtraWindow::LoadParam_Waypoints(VirtualComboBoxEx& vcb)
 {
-    if (auto pSection = map.GetSection("Waypoints")) 
+    const auto& waypoints = MapObjects::Objects(MapObjects::Kind::Waypoint);
+    for (int slot : waypoints.Ordered())
     {
-        for (auto& kvp : pSection->GetEntities())
-        {
-            FString output;
-            int point = atoi(kvp.second);
-            int x = point % 1000;
-            int y = point / 1000;
-
-            output.Format("%s - (%d, %d)", kvp.first, x, y);
-            vcb.AddString(output);
-        }
+        const auto& wp = *waypoints.At(slot);
+        FString output;
+        output.Format("%s - (%d, %d)", wp.Key, wp.Y, wp.X);
+        vcb.AddString(output);
     }
 }
 
@@ -698,84 +694,42 @@ void ExtraWindow::LoadParam_Teamtypes(VirtualComboBoxEx& vcb)
     LoadMapLabelChoices(vcb, "TeamTypes");
 }
 
+namespace
+{
+    void LoadTechnoChoices(VirtualComboBoxEx& vcb, MapObjects::Kind kind)
+    {
+        const auto& pool = MapObjects::Objects(kind);
+        int index = 0;
+        for (int slot : pool.Ordered())
+        {
+            const auto& obj = *pool.At(slot);
+            const auto uiName = CViewObjectsExt::QueryUIName(obj.TypeID, true);
+            const auto house = Translations::ParseHouseName(obj.House, true);
+            FString text;
+            text.Format("%d - %s (%s), %s, (%d, %d)", index++, obj.TypeID, uiName, house, obj.Y, obj.X);
+            vcb.AddString(text);
+        }
+    }
+}
+
 void ExtraWindow::LoadParam_Infantries(VirtualComboBoxEx& vcb)
 {
-    if (auto pSection = map.GetSection("Infantry"))
-    {
-		int index = 0;
-		for (auto& pair : pSection->GetEntities())
-        {
-			FString text;
-            auto house = FString::GetParam(pair.second, 0);
-            auto type = FString::GetParam(pair.second, 1);
-            int x = atoi(FString::GetParam(pair.second, 3));
-            int y = atoi(FString::GetParam(pair.second, 4));
-            auto uiname = CViewObjectsExt::QueryUIName(type, true);
-			auto transedHouse = Translations::ParseHouseName(house, true);
-			text.Format("%d - %s (%s), %s, (%d, %d)", index++, type, uiname, transedHouse, x, y);
-			vcb.AddString(text);
-		}
-    }
+    LoadTechnoChoices(vcb, MapObjects::Kind::Infantry);
 }
 
 void ExtraWindow::LoadParam_Units(VirtualComboBoxEx& vcb)
 {
-    if (auto pSection = map.GetSection("Units"))
-    {
-		int index = 0;
-		for (auto& pair : pSection->GetEntities())
-        {
-			FString text;
-            auto house = FString::GetParam(pair.second, 0);
-            auto type = FString::GetParam(pair.second, 1);
-            int x = atoi(FString::GetParam(pair.second, 3));
-            int y = atoi(FString::GetParam(pair.second, 4));
-            auto uiname = CViewObjectsExt::QueryUIName(type, true);
-			auto transedHouse = Translations::ParseHouseName(house, true);
-			text.Format("%d - %s (%s), %s, (%d, %d)", index++, type, uiname, transedHouse, x, y);
-			vcb.AddString(text);
-		}
-    }
+    LoadTechnoChoices(vcb, MapObjects::Kind::Unit);
 }
 
 void ExtraWindow::LoadParam_Aircrafts(VirtualComboBoxEx& vcb)
 {
-    if (auto pSection = map.GetSection("Aircraft"))
-    {
-		int index = 0;
-		for (auto& pair : pSection->GetEntities())
-        {
-			FString text;
-            auto house = FString::GetParam(pair.second, 0);
-            auto type = FString::GetParam(pair.second, 1);
-            int x = atoi(FString::GetParam(pair.second, 3));
-            int y = atoi(FString::GetParam(pair.second, 4));
-            auto uiname = CViewObjectsExt::QueryUIName(type, true);
-			auto transedHouse = Translations::ParseHouseName(house, true);
-			text.Format("%d - %s (%s), %s, (%d, %d)", index++, type, uiname, transedHouse, x, y);
-			vcb.AddString(text);
-		}
-    }
+    LoadTechnoChoices(vcb, MapObjects::Kind::Aircraft);
 }
 
 void ExtraWindow::LoadParam_Structures(VirtualComboBoxEx& vcb)
 {
-    if (auto pSection = map.GetSection("Structures"))
-    {
-		int index = 0;
-		for (auto& pair : pSection->GetEntities())
-        {
-			FString text;
-            auto house = FString::GetParam(pair.second, 0);
-            auto type = FString::GetParam(pair.second, 1);
-            int x = atoi(FString::GetParam(pair.second, 3));
-            int y = atoi(FString::GetParam(pair.second, 4));
-            auto uiname = CViewObjectsExt::QueryUIName(type, true);
-			auto transedHouse = Translations::ParseHouseName(house, true);
-			text.Format("%d - %s (%s), %s, (%d, %d)", index++, type, uiname, transedHouse, x, y);
-			vcb.AddString(text);
-		}
-    }
+    LoadTechnoChoices(vcb, MapObjects::Kind::Building);
 }
 
 void ExtraWindow::LoadParam_Scenarios(VirtualComboBoxEx& vcb)

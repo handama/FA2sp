@@ -389,6 +389,7 @@ void CLoadingExt::ClearItemTypes(bool releaseNonsurfaces)
 		Renderer::SmudgeTypes.clear();
 		Renderer::TerrainTypes.clear();
 		Renderer::OverlayTypes.clear();
+		++Renderer::TypeEpoch;
 		Renderer::BuildingTypes.clear();
 		Renderer::InfantryTypes.clear();
 		Renderer::VehicleTypes.clear();

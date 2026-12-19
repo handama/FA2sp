@@ -270,6 +270,7 @@ bool SaveMapExt::SaveMapSilent(FString filepath, bool panic)
 
 bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, int previewOption, bool showDialog, bool panic)
 {
+    MapObjects::BeforeDocument(pINI);
     if (!panic)
     {
         SaveMapExt::ResetTimer();
@@ -429,9 +430,8 @@ bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, 
 
                 if (mapData.IsMultiOnly() && cell.Waypoint != -1)
                 {
-                    auto pSection = CINIExt::CurrentDocument->GetSection("Waypoints");
-                    auto& pWP = *pSection->GetKeyAt(cell.Waypoint);
-                    if (const int id = atoi(pWP); id >= 0 && id < playerLimit)
+                    const auto* wp = MapObjects::Objects(MapObjects::Kind::Waypoint).At(cell.Waypoint);
+                    if (const int id = wp ? wp->KeyNumber : -1; id >= 0 && id < playerLimit)
                     {
                         bool found = false;
                         MapCoord pl;
@@ -549,16 +549,9 @@ bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, 
                             //no need to get house color
                             if (cell.Structure != -1 || cell.Infantry[0] != -1 || cell.Infantry[1] != -1 || cell.Infantry[2] != -1 || cell.Unit != -1 || cell.Aircraft != -1)
                                 color = RGB(123, 125, 123);
-                            if (cell.Structure != -1)
-                            {
-                                auto StrINIIndex = CMapDataExt::StructureIndexMap[cell.Structure];
-                                if (StrINIIndex != -1)
-                                {
-                                    auto& objRender = CMapDataExt::BuildingRenderDatasFix[StrINIIndex];
-                                    if (Variables::RulesMap.GetBool(objRender.ID, "NeedsEngineer"))
-                                        color = RGB(215, 215, 215);
-                                }
-                            }
+                            if (const auto* building = MapObjects::Objects(MapObjects::Kind::Building).At(cell.Structure))
+                                if (Variables::RulesMap.GetBool(building->TypeID, "NeedsEngineer"))
+                                    color = RGB(215, 215, 215);
 
                             LightingStruct ret;
                             switch (CFinalSunDlgExt::CurrentLighting)

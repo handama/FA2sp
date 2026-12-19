@@ -199,64 +199,98 @@ void MapObjectList::Refresh()
     m_dataDirty = false;
 }
 
+MapObjects::Kind MapObjectList::KindOf(ObjectType type)
+{
+    constexpr MapObjects::Kind kinds[] = {MapObjects::Kind::Infantry, MapObjects::Kind::Building,
+        MapObjects::Kind::Aircraft, MapObjects::Kind::Unit};
+    return kinds[static_cast<size_t>(type)];
+}
+
 void MapObjectList::LoadRows()
 {
     m_rows.clear();
+    m_positions.clear();
+    m_pending.clear();
+    for (auto type : {ObjectType::Infantry, ObjectType::Unit, ObjectType::Building, ObjectType::Aircraft})
+        for (int slot : MapObjects::Objects(KindOf(type)).Ordered())
+            UpdateRow({type, slot});
+}
 
-    auto loadSection = [this](const char* section, ObjectType type)
+void MapObjectList::UpdateRow(RowKey key)
+{
+    const auto [type, slot] = key;
+    auto& pool = MapObjects::Objects(KindOf(type));
+    const auto* obj = pool.At(slot);
+    if (!obj)
     {
-        auto pSection = CMapData::Instance->INI.GetSection(section);
-        if (!pSection)
-            return;
-
-        int index = 0;
-        for (auto& pair : pSection->GetEntities())
+        const auto it = m_positions.find(key);
+        if (it == m_positions.end()) return;
+        const int dest = it->second;
+        if (dest != static_cast<int>(m_rows.size()) - 1)
         {
-            auto values = FString::SplitString(pair.second);
-            if (values.size() < 5)
-            {
-                ++index;
-                continue;
-            }
-
-            Row row;
-            row.Index = index++;
-            row.Type = type;
-            // Map INI order is OWNER, TypeID, Health, X, Y [, SubCell, ...].
-            row.X = atoi(values[3]);
-            row.Y = atoi(values[4]);
-            row.DisplayName = GetTechnoName(values[1]);
-            row.TypeID = values[1];
-            row.House = Translations::ParseHouseName(values[0], true);
-            row.Health = values[2];
-            if (type == ObjectType::Infantry && values.size() >= 6)
-                row.SubCell = atoi(values[5]);
-
-            // Facing, Status, Tag indices vary by type
-            switch (type)
-            {
-            case ObjectType::Infantry:
-                if (values.size() >= 8) { row.Facing = atoi(values[7]); row.Status = values[6]; }
-                if (values.size() >= 9) row.Tag = ExtraWindow::GetTagDisplayName(values[8]);
-                break;
-            case ObjectType::Building:
-                if (values.size() >= 6) { row.Facing = atoi(values[5]); row.Tag = ExtraWindow::GetTagDisplayName(values[6]); }
-                break;
-            case ObjectType::Unit:
-            case ObjectType::Aircraft:
-                if (values.size() >= 7) { row.Facing = atoi(values[5]); row.Status = values[6]; }
-                if (values.size() >= 8) row.Tag = ExtraWindow::GetTagDisplayName(values[7]);
-                break;
-            }
-
-            m_rows.push_back(std::move(row));
+            auto& last = m_rows.back();
+            m_positions[{last.Type, last.Id.Slot}] = dest;
+            m_rows[dest] = std::move(last);
         }
-    };
+        m_positions.erase(it);
+        m_rows.pop_back();
+        return;
+    }
+    const auto [it, inserted] = m_positions.try_emplace(key, static_cast<int>(m_rows.size()));
+    if (inserted) m_rows.emplace_back();
+    auto& row = m_rows[it->second];
+    row.Id = obj->Id;
+    row.Type = type;
+    row.Index = pool.Ordinal(slot);
+    row.X = obj->Y; // Display convention is reversed relative to CellData.
+    row.Y = obj->X;
+    row.SubCell = obj->SubCell;
+    row.DisplayName = GetTechnoName(obj->TypeID);
+    row.TypeID = obj->TypeID;
+    row.House = Translations::ParseHouseName(obj->House, true);
+    row.Health = obj->Health;
+    row.Facing = obj->Facing;
+    row.Status = obj->Status;
+    row.Tag = ExtraWindow::GetTagDisplayName(obj->Tag);
+}
 
-    loadSection("Infantry", ObjectType::Infantry);
-    loadSection("Units", ObjectType::Unit);
-    loadSection("Structures", ObjectType::Building);
-    loadSection("Aircraft", ObjectType::Aircraft);
+void MapObjectList::PostRefresh()
+{
+    if (m_hWnd && !m_refreshPosted && IsVisible())
+        m_refreshPosted = ::PostMessage(m_hWnd, WM_APP + 1, 0, 0) != FALSE;
+}
+
+void MapObjectList::ObjectChanged(MapObjects::Kind kind, int slot)
+{
+    if (!MapObjects::IsTechno(kind)) return;
+    if (!IsVisible())
+    {
+        m_dataDirty = true;
+        return;
+    }
+    constexpr ObjectType types[] = {ObjectType::Building, ObjectType::Unit, ObjectType::Aircraft, ObjectType::Infantry};
+    if (!m_dataDirty) m_pending.emplace(types[MapObjects::Index(kind)], slot);
+    PostRefresh();
+}
+
+void MapObjectList::InvalidateRows()
+{
+    m_dataDirty = true;
+    m_pending.clear();
+    PostRefresh();
+}
+
+void MapObjectList::ApplyChanges()
+{
+    if (m_dataDirty) return Refresh();
+    if (m_pending.empty()) return;
+    auto changes = std::move(m_pending);
+    m_pending.clear();
+    for (const auto& key : changes) UpdateRow(key);
+    // Only the displayed ordinal changes for otherwise unaffected rows.
+    for (auto& row : m_rows)
+        row.Index = MapObjects::Objects(KindOf(row.Type)).Ordinal(row.Id.Slot);
+    ApplyFilterAndSort();
 }
 
 void MapObjectList::ApplyFilterAndSort()
@@ -303,8 +337,8 @@ void MapObjectList::ApplyFilterAndSort()
             }
             if (m_sortColumn == Column::Health)
             {
-                const int l = atoi(left.Health);
-                const int r = atoi(right.Health);
+                const int l = left.Health;
+                const int r = right.Health;
                 if (l != r)
                     return m_sortAscending ? l < r : l > r;
             }
@@ -366,7 +400,7 @@ FString MapObjectList::GetCellText(const Row& row, Column column) const
         text = row.House;
         break;
     case Column::Health:
-        text.Format("%d (%d%%)", atoi(row.Health), (atoi(row.Health) * 100 + 128) / 256);
+        text.Format("%d (%d%%)", row.Health, (row.Health * 100 + 128) / 256);
         break;
     case Column::Facing:
         if (row.Facing >= 0 && row.Facing <= 224 && row.Facing % 32 == 0)
@@ -403,7 +437,22 @@ void MapObjectList::RebuildList()
     if (!m_hList)
         return;
 
+    m_updating = true;
+    ListView_SetItemState(m_hList, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
     ListView_SetItemCountEx(m_hList, m_visibleRows.size(), LVSICF_NOINVALIDATEALL);
+    if (m_selection)
+    {
+        for (size_t i = 0; i < m_visibleRows.size(); ++i)
+        {
+            const auto& row = m_rows[m_visibleRows[i]];
+            if (row.Type == m_selection->first && row.Id == m_selection->second)
+            {
+                ListView_SetItemState(m_hList, i, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+                break;
+            }
+        }
+    }
+    m_updating = false;
     InvalidateRect(m_hList, NULL, TRUE);
     UpdateCount();
 }
@@ -433,6 +482,7 @@ void MapObjectList::SortByColumn(int column)
 
 void MapObjectList::HandleSelection(bool doubleClick)
 {
+    if (m_updating) return;
     int selected = ListView_GetNextItem(m_hList, -1, LVNI_SELECTED);
     if (selected < 0)
         return;
@@ -441,179 +491,20 @@ void MapObjectList::HandleSelection(bool doubleClick)
         return;
 
     const auto& row = m_rows[m_visibleRows[selected]];
-    CObjectSearch::MoveToMapCoord(row.Y, row.X);
+    const auto* obj = MapObjects::Objects(KindOf(row.Type)).Resolve(row.Id);
+    if (!obj) return;
+    m_selection = std::make_pair(row.Type, row.Id);
+    CObjectSearch::MoveToMapCoord(obj->X, obj->Y);
     if (doubleClick)
         OpenProperties(m_visibleRows[selected]);
 }
 
 void MapObjectList::OpenProperties(int rowIndex)
 {
-    auto getIniValue = [](const Row& target)
-    {
-        const char* section = nullptr;
-        switch (target.Type)
-        {
-        case ObjectType::Infantry:
-            section = "Infantry";
-            break;
-        case ObjectType::Unit:
-            section = "Units";
-            break;
-        case ObjectType::Building:
-            section = "Structures";
-            break;
-        case ObjectType::Aircraft:
-            section = "Aircraft";
-            break;
-        }
-
-        if (!section)
-            return FString();
-
-        auto pSection = CMapData::Instance->INI.GetSection(section);
-        if (!pSection)
-            return FString();
-
-        int index = 0;
-        for (auto& pair : pSection->GetEntities())
-        {
-            if (index++ == target.Index)
-            {
-                FString value;
-                value = pair.second;
-                return value;
-            }
-        }
-        return FString();
-    };
-
-    auto& row = m_rows[rowIndex];
-    const FString iniValue = getIniValue(row);
-
-    // Check if cached data matches INI - if stale, full refresh instead of opening properties
-    if (!iniValue.empty())
-    {
-        auto values = FString::SplitString(iniValue);
-        bool match = false;
-        if (values.size() >= 5)
-        {
-            int iniX = atoi(values[3]);
-            int iniY = atoi(values[4]);
-            FString iniTypeID = values[1];
-            FString iniHouse = Translations::ParseHouseName(values[0], true);
-            FString iniHealth = values[2];
-
-            match = (row.X == iniX && row.Y == iniY &&
-                     row.TypeID == iniTypeID &&
-                     row.House == iniHouse &&
-                     row.Health == iniHealth);
-
-            if (match && row.Type == ObjectType::Infantry && values.size() >= 6)
-                match = (row.SubCell == atoi(values[5]));
-
-            // Compare Facing, Status, Tag by type
-            if (match)
-            {
-				FString tagID = row.Tag;
-				FString::TrimIndex(tagID);
-				switch (row.Type)
-                {
-                case ObjectType::Infantry:
-                    if (values.size() >= 8)
-                        match = (row.Facing == atoi(values[7]) && row.Status == values[6]);
-                    if (match && values.size() >= 9)
-                        match = (tagID == values[8]);
-                    break;
-                case ObjectType::Building:
-                    if (values.size() >= 6)
-                        match = (row.Facing == atoi(values[5]));
-                    if (match && values.size() >= 7)
-                        match = (tagID == values[6]);
-                    break;
-                case ObjectType::Unit:
-                case ObjectType::Aircraft:
-                    if (values.size() >= 7)
-                        match = (row.Facing == atoi(values[5]) && row.Status == values[6]);
-                    if (match && values.size() >= 8)
-                        match = (tagID == values[7]);
-                    break;
-                }
-            }
-        }
-
-        if (!match)
-        {
-            Refresh();
-            return;
-        }
-    }
-
-    int type = static_cast<int>(row.Type);
-    if (row.Type == ObjectType::Building)
-        type = 100;
-
-    CIsoView::GetInstance()->HandleProperties(row.Index, type);
-
-    const FString after = getIniValue(row);
-    if (iniValue != after)
-    {
-        // Re-read this row's data from INI instead of full refresh
-        const char* section = nullptr;
-        switch (row.Type)
-        {
-        case ObjectType::Infantry: section = "Infantry"; break;
-        case ObjectType::Unit:     section = "Units"; break;
-        case ObjectType::Building: section = "Structures"; break;
-        case ObjectType::Aircraft: section = "Aircraft"; break;
-        }
-
-        if (section)
-        {
-            if (auto pSection = CMapData::Instance->INI.GetSection(section))
-            {
-                int index = 0;
-                for (auto& pair : pSection->GetEntities())
-                {
-                    if (index++ == row.Index)
-                    {
-                        auto values = FString::SplitString(pair.second);
-                        if (values.size() >= 5)
-                        {
-                            row.X = atoi(values[3]);
-                            row.Y = atoi(values[4]);
-                            row.DisplayName = GetTechnoName(values[1]);
-                            row.TypeID = values[1];
-                            row.House = Translations::ParseHouseName(values[0], true);
-                            row.Health = values[2];
-                            if (row.Type == ObjectType::Infantry && values.size() >= 6)
-                                row.SubCell = atoi(values[5]);
-
-                            // Re-read Facing, Status, Tag by type
-                            switch (row.Type)
-                            {
-                            case ObjectType::Infantry:
-                                if (values.size() >= 8) { row.Facing = atoi(values[7]); row.Status = values[6]; }
-                                if (values.size() >= 9) row.Tag = ExtraWindow::GetTagDisplayName(values[8]);
-                                break;
-                            case ObjectType::Building:
-                                if (values.size() >= 6) { row.Facing = atoi(values[5]); }
-                                if (values.size() >= 7) row.Tag = ExtraWindow::GetTagDisplayName(values[6]);
-                                break;
-                            case ObjectType::Unit:
-                            case ObjectType::Aircraft:
-                                if (values.size() >= 7) { row.Facing = atoi(values[5]); row.Status = values[6]; }
-                                if (values.size() >= 8) row.Tag = ExtraWindow::GetTagDisplayName(values[7]);
-                                break;
-                            }
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-
-        ApplyFilterAndSort();
-    }
+    if (static_cast<size_t>(rowIndex) >= m_rows.size()) return;
+    const auto& row = m_rows[rowIndex];
+    if (MapObjects::Objects(KindOf(row.Type)).Resolve(row.Id))
+        CIsoView::GetInstance()->HandleProperties(row.Id.Slot, static_cast<int>(row.Type));
 }
 
 LRESULT CALLBACK MapObjectList::ListViewSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -683,19 +574,14 @@ LRESULT MapObjectList::HandleMessage(HWND hWnd, UINT message, WPARAM wParam, LPA
         return 0;
     }
     case 114514:
-        m_dataDirty = true;
-        if (!m_refreshPosted)
-        {
-            m_refreshPosted = true;
-            ::PostMessage(hWnd, WM_APP + 1, 0, 0);
-        }
+        InvalidateRows();
         return 0;
     case WM_APP + 1:
         m_refreshPosted = false;
-        if (IsVisible() && m_dataDirty)
-            Refresh();
+        if (IsVisible()) ApplyChanges();
         return 0;
     case WM_DESTROY:
+        m_refreshPosted = false;
         m_hWnd = nullptr;
         return 0;
     case WM_ERASEBKGND:
@@ -767,12 +653,12 @@ void MapObjectList::OnSize() const
 
 void MapObjectList::ShowWindow(bool bShow) const
 {
+    if (bShow) const_cast<MapObjectList*>(this)->ApplyChanges();
     ::ShowWindow(m_hWnd, bShow ? SW_SHOW : SW_HIDE);
 }
 
 void MapObjectList::ShowWindow() const
 {
-    const_cast<MapObjectList*>(this)->Refresh();
     ShowWindow(true);
 }
 

@@ -1,4 +1,5 @@
 #include "Hooks.INI.h"
+#include "../MapObjects/ObjectIni.h"
 #include "../Ext/CMapData/Body.h"
 #include "../Ext/CLoading/Body.h"
 #include "../Helpers/Helper.h"
@@ -93,7 +94,17 @@ namespace
         return {};
     }
 
-    bool SetValue(CINI& ini, INISection* section,
+    void RecordSourceIndex(INISection* section, const ppmfc::CString& key)
+    {
+        // The host retains indices of deleted keys. Counting live entities
+        // would reuse an index and hide a different row in get_ordered_values.
+        auto& indices = section->GetIndices();
+        std::pair<ppmfc::CString, int> ins(key, static_cast<int>(indices.size()));
+        std::pair<INIIndiceDict::iterator, bool> ret;
+        reinterpret_cast<FAINIIndicesMap*>(&indices)->insert(&ret, &ins);
+    }
+
+    bool SetValue(CINI& ini, INISection* section, const ppmfc::CString& name,
         const ppmfc::CString& key, const ppmfc::CString& value)
     {
         // InsertPair returns the existing node on duplicate keys. Assign its
@@ -101,67 +112,223 @@ namespace
         auto [it, inserted] = ini.InsertPair(section->GetEntities(), key, value);
         if (!inserted)
             it->second = value;
+        else if (&ini == &CINIExt::CurrentDocument && MapObjects::SectionKind(name.GetString()) != MapObjects::Kind::Count)
+            RecordSourceIndex(section, key);
         return !inserted;
     }
 }
 
+INISection* CINIExt::GetSection(ppmfc::CString name)
+{
+    MapObjects::BeforeAccess(this, name);
+    return CINI::GetSection(name);
+}
+
+bool CINIExt::SectionExists(ppmfc::CString name)
+{
+    MapObjects::BeforeAccess(this, name);
+    return CINI::SectionExists(name);
+}
+
+int CINIExt::GetKeyCount(ppmfc::CString name)
+{
+    MapObjects::BeforeAccess(this, name);
+    return CINI::GetKeyCount(name);
+}
+
+bool CINIExt::KeyExists(ppmfc::CString name, ppmfc::CString key)
+{
+    MapObjects::BeforeAccess(this, name);
+    return CINI::KeyExists(name, key);
+}
+
+ppmfc::CString CINIExt::GetKeyAt(ppmfc::CString name, int index)
+{
+    MapObjects::BeforeAccess(this, name);
+    return CINI::GetKeyAt(name, index);
+}
+
+ppmfc::CString CINIExt::GetValueAt(ppmfc::CString name, int index)
+{
+    MapObjects::BeforeAccess(this, name);
+    return CINI::GetValueAt(name, index);
+}
+
+ppmfc::CString CINIExt::GetStringAt(ppmfc::CString name, unsigned index, ppmfc::CString fallback)
+{
+    MapObjects::BeforeAccess(this, name);
+    return CINI::GetStringAt(name, index, fallback);
+}
+
+ppmfc::CString* CINIExt::TryGetString(ppmfc::CString name, ppmfc::CString key)
+{
+    MapObjects::BeforeAccess(this, name);
+    return CINI::TryGetString(name, key);
+}
+
+ppmfc::CString* CINIExt::TryGetString(INISection* section, ppmfc::CString key)
+{
+    if (!section) return nullptr;
+    MapObjects::BeforeAccess(this, section);
+    return CINI::TryGetString(section, key);
+}
+
+ppmfc::CString CINIExt::GetString(ppmfc::CString name, ppmfc::CString key, ppmfc::CString fallback)
+{
+    MapObjects::BeforeAccess(this, name);
+    return CINI::GetString(name, key, fallback);
+}
+
+ppmfc::CString CINIExt::GetString(INISection* section, ppmfc::CString key, ppmfc::CString fallback)
+{
+    if (!section) return fallback;
+    MapObjects::BeforeAccess(this, section);
+    return CINI::GetString(section, key, fallback);
+}
+
+int CINIExt::GetInteger(ppmfc::CString name, ppmfc::CString key, int fallback)
+{
+    MapObjects::BeforeAccess(this, name);
+    return CINI::GetInteger(name, key, fallback);
+}
+
+int CINIExt::GetInteger(INISection* section, ppmfc::CString key, int fallback)
+{
+    if (!section) return fallback;
+    MapObjects::BeforeAccess(this, section);
+    return CINI::GetInteger(section, key, fallback);
+}
+
+bool CINIExt::GetBool(ppmfc::CString name, ppmfc::CString key, bool fallback)
+{
+    MapObjects::BeforeAccess(this, name);
+    return CINI::GetBool(name, key, fallback);
+}
+
+bool CINIExt::GetBool(INISection* section, ppmfc::CString key, bool fallback)
+{
+    if (!section) return fallback;
+    MapObjects::BeforeAccess(this, section);
+    return CINI::GetBool(section, key, fallback);
+}
+
+float CINIExt::GetSingle(ppmfc::CString name, ppmfc::CString key, float fallback)
+{
+    MapObjects::BeforeAccess(this, name);
+    return CINI::GetSingle(name, key, fallback);
+}
+
+float CINIExt::GetSingle(INISection* section, ppmfc::CString key, float fallback)
+{
+    if (!section) return fallback;
+    MapObjects::BeforeAccess(this, section);
+    return CINI::GetSingle(section, key, fallback);
+}
+
+double CINIExt::GetDouble(ppmfc::CString name, ppmfc::CString key, double fallback)
+{
+    MapObjects::BeforeAccess(this, name);
+    return CINI::GetDouble(name, key, fallback);
+}
+
+double CINIExt::GetDouble(INISection* section, ppmfc::CString key, double fallback)
+{
+    if (!section) return fallback;
+    MapObjects::BeforeAccess(this, section);
+    return CINI::GetDouble(section, key, fallback);
+}
+
+CPoint CINIExt::GetPoint(ppmfc::CString name, ppmfc::CString key, CPoint fallback)
+{
+    MapObjects::BeforeAccess(this, name);
+    return CINI::GetPoint(name, key, fallback);
+}
+
+CPoint CINIExt::GetPoint(INISection* section, ppmfc::CString key, CPoint fallback)
+{
+    if (!section) return fallback;
+    MapObjects::BeforeAccess(this, section);
+    return CINI::GetPoint(section, key, fallback);
+}
+
+COLORREF CINIExt::GetColor(ppmfc::CString name, ppmfc::CString key, COLORREF fallback)
+{
+    MapObjects::BeforeAccess(this, name);
+    return CINI::GetColor(name, key, fallback);
+}
+
+COLORREF CINIExt::GetColor(INISection* section, ppmfc::CString key, COLORREF fallback)
+{
+    if (!section) return fallback;
+    MapObjects::BeforeAccess(this, section);
+    return CINI::GetColor(section, key, fallback);
+}
+
 bool CINIExt::WriteString(ppmfc::CString pSection, ppmfc::CString pKey, ppmfc::CString pValue)
 {
+    MapObjects::BeforeAccess(this, pSection);
     if (pSection.IsEmpty() || pKey.IsEmpty())
         return false;
 
     if (FnRecordKey != &CINIOrderTracker::RecordKey)
         FnRecordSection(this, pSection);
     FnRecordKey(this, pSection, pKey);
-    if (auto* section = GetSection(pSection))
-        return SetValue(*this, section, pKey, pValue);
-    INISection empty;
-    auto it = InsertSection(pSection, &empty).first;
-    return SetValue(*this, &it->second, pKey, pValue);
+    auto* section = CINI::GetSection(pSection);
+    if (!section)
+    {
+        INISection empty;
+        section = &InsertSection(pSection, &empty).first->second;
+    }
+    const bool replaced = SetValue(*this, section, pSection, pKey, pValue);
+    MapObjects::AfterAccess(this, pSection, pKey, pValue);
+    return replaced;
 }
 
 bool CINIExt::WriteString(INISection* pSection, ppmfc::CString pKey, ppmfc::CString pValue)
 {
     if (!pSection || pKey.IsEmpty())
         return false;
-    if (FnRecordKey != &NoOpRecordKey)
-    {
-        const auto name = SectionName(*this, pSection);
-        if (!name.IsEmpty())
-            FnRecordKey(this, name, pKey);
-    }
-    return SetValue(*this, pSection, pKey, pValue);
+    const bool activeMap = this == &CurrentDocument;
+    const auto name = activeMap || FnRecordKey != &NoOpRecordKey ? SectionName(*this, pSection) : ppmfc::CString{};
+    if (activeMap) MapObjects::BeforeAccess(this, name);
+    if (!name.IsEmpty()) FnRecordKey(this, name, pKey);
+    const bool replaced = SetValue(*this, pSection, name, pKey, pValue);
+    if (activeMap) MapObjects::AfterAccess(this, name, pKey, pValue);
+    return replaced;
 }
 
 bool CINIExt::DeleteKey(ppmfc::CString pSection, ppmfc::CString pKey)
 {
+    MapObjects::BeforeAccess(this, pSection);
     bool bDeleted = CINI::DeleteKey(pSection, pKey);
     if (bDeleted)
     {
         FnRemoveKey(this, pSection, pKey);
+        MapObjects::AfterAccess(this, pSection, pKey);
     }
     return bDeleted;
 }
 
 bool CINIExt::DeleteKey(INISection* pSection, ppmfc::CString pKey)
 {
-    if (!pSection || pKey.IsEmpty() || !CINI::DeleteKey(pSection, pKey))
-        return false;
-    if (FnRemoveKey != &NoOpRemoveKey)
-    {
-        const auto name = SectionName(*this, pSection);
-        if (!name.IsEmpty())
-            FnRemoveKey(this, name, pKey);
-    }
+    if (!pSection || pKey.IsEmpty()) return false;
+    const bool activeMap = this == &CurrentDocument;
+    const auto name = activeMap || FnRemoveKey != &NoOpRemoveKey ? SectionName(*this, pSection) : ppmfc::CString{};
+    if (activeMap) MapObjects::BeforeAccess(this, name);
+    if (!CINI::DeleteKey(pSection, pKey)) return false;
+    if (!name.IsEmpty()) FnRemoveKey(this, name, pKey);
+    if (activeMap) MapObjects::AfterAccess(this, name, pKey);
     return true;
 }
 
 bool CINIExt::DeleteSection(ppmfc::CString pSection)
 {
+    MapObjects::BeforeAccess(this, pSection);
     bool bDeleted = CINI::DeleteSection(pSection);
     if (bDeleted)
     {
         FnRemoveSection(this, pSection);
+        MapObjects::AfterAccess(this, pSection);
     }
     return bDeleted;
 }
@@ -221,7 +388,6 @@ namespace
         void Put(const ppmfc::CString& key, const ppmfc::CString& value)
         {
             auto& entities = section->GetEntities();
-            const int index = static_cast<int>(entities.size());
             auto [it, inserted] = ini->InsertPair(entities, key, value);
             if (!inserted)
                 it->second = value;
@@ -237,9 +403,8 @@ namespace
                 CINIExt::FnRecordKey(ini, name, key);
 
             // Repeated keys replace the value but keep the first index.
-            std::pair<ppmfc::CString, int> ins(key, index);
-            std::pair<INIIndiceDict::iterator, bool> ret;
-            reinterpret_cast<FAINIIndicesMap*>(&section->GetIndices())->insert(&ret, &ins);
+            RecordSourceIndex(section, key);
+            if (ini == &CINIExt::CurrentDocument) MapObjects::AfterAccess(ini, name, key, value);
         }
     };
 }
@@ -247,8 +412,12 @@ namespace
 void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
     bool bClear, bool bTrimSpace, bool bAllowInclude, std::vector<INIPair>* parentIncludeInis)
 {
+    MapObjects::IniBatch edit;
+    MapObjects::BeforeDocument(this);
     if (bClear)
     {
+        if (this == &CurrentDocument)
+            for (const char* name : MapObjects::Sections) MapObjects::AfterAccess(this, name);
         CINIOrderTracker::Clear(this);
         auto itr = Dict.end();
         for (size_t i = 0, sz = Dict.size(); i < sz && itr != Dict.begin(); ++i) {
@@ -823,6 +992,7 @@ DEFINE_HOOK(47FFB0, CLoading_LoadTSINI, 7)
 DEFINE_HOOK(4536B0, CINI_WriteToFile, 8)
 {
     GET(CINIExt*, pThis, ECX);
+    MapObjects::BeforeDocument(pThis);
     GET_STACK(const char*, lpPath, 0x4);
 
     std::ofstream out(lpPath, std::ios::binary | std::ios::out);

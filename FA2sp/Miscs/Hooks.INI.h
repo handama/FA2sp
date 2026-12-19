@@ -33,6 +33,32 @@ public:
     static bool GetAdaptiveSorting();
     static bool GetKeepSectionSorting();
 
+    // Preserve CINI's layout and overloads. Only the active map's managed
+    // sections are materialized on these raw document reads.
+    INISection* GetSection(ppmfc::CString name);
+    bool SectionExists(ppmfc::CString name);
+    int GetKeyCount(ppmfc::CString name);
+    bool KeyExists(ppmfc::CString name, ppmfc::CString key);
+    ppmfc::CString GetKeyAt(ppmfc::CString name, int index);
+    ppmfc::CString GetValueAt(ppmfc::CString name, int index);
+    ppmfc::CString GetStringAt(ppmfc::CString name, unsigned index, ppmfc::CString fallback = "");
+    ppmfc::CString* TryGetString(ppmfc::CString name, ppmfc::CString key);
+    ppmfc::CString* TryGetString(INISection* section, ppmfc::CString key);
+    ppmfc::CString GetString(ppmfc::CString name, ppmfc::CString key, ppmfc::CString fallback = "");
+    ppmfc::CString GetString(INISection* section, ppmfc::CString key, ppmfc::CString fallback = "");
+    int GetInteger(ppmfc::CString name, ppmfc::CString key, int fallback = 0);
+    int GetInteger(INISection* section, ppmfc::CString key, int fallback = 0);
+    bool GetBool(ppmfc::CString name, ppmfc::CString key, bool fallback = false);
+    bool GetBool(INISection* section, ppmfc::CString key, bool fallback = false);
+    float GetSingle(ppmfc::CString name, ppmfc::CString key, float fallback = 0.0f);
+    float GetSingle(INISection* section, ppmfc::CString key, float fallback = 0.0f);
+    double GetDouble(ppmfc::CString name, ppmfc::CString key, double fallback = 0.0);
+    double GetDouble(INISection* section, ppmfc::CString key, double fallback = 0.0);
+    CPoint GetPoint(ppmfc::CString name, ppmfc::CString key, CPoint fallback = {0, 0});
+    CPoint GetPoint(INISection* section, ppmfc::CString key, CPoint fallback = {0, 0});
+    COLORREF GetColor(ppmfc::CString name, ppmfc::CString key, COLORREF fallback = 0xFFFFFF);
+    COLORREF GetColor(INISection* section, ppmfc::CString key, COLORREF fallback = 0xFFFFFF);
+
     bool WriteString(ppmfc::CString pSection, ppmfc::CString pKey, ppmfc::CString pValue);
     bool WriteString(INISection* pSection, ppmfc::CString pKey, ppmfc::CString pValue);
     bool WriteBool(ppmfc::CString pSection, ppmfc::CString pKey, bool pValue);

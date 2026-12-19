@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Body.h"
+#include "../../../MapObjects/ObjectStore.h"
 
 #include <unordered_map>
 #include <vector>
@@ -38,14 +39,14 @@ public:
     operator HWND() const;
 
     static FHashSet attachedTriggers;
-    static FHashMap<std::vector<FString>> BuildingTags;
-    static FHashMap<std::vector<FString>> AircraftTags;
-    static FHashMap<std::vector<FString>> UnitTags;
-    static FHashMap<std::vector<FString>> InfantryTags;
+    static FHashMap<std::vector<MapObjects::Handle>> BuildingTags;
+    static FHashMap<std::vector<MapObjects::Handle>> AircraftTags;
+    static FHashMap<std::vector<MapObjects::Handle>> UnitTags;
+    static FHashMap<std::vector<MapObjects::Handle>> InfantryTags;
     static FHashMap<FString> TagTriggers;  
     static FHashMap<FString> TriggerTags;  
     static FHashMap<std::vector<FString>> TriggerTagsParent;
-    static FHashMap<std::vector<FString>> CellTagTags;
+    static FHashMap<std::vector<MapObjects::Handle>> CellTagTags;
     static FHashMap<std::vector<FString>> TeamTags;
 
     static bool CreateFromTagSort;
@@ -67,4 +68,5 @@ private:
     HWND m_hWnd;
     FString m_strPrefix;
     mutable std::unordered_map<std::string, HTREEITEM> m_labelIndex;
+    mutable std::unordered_map<HTREEITEM, std::pair<MapObjects::Kind, MapObjects::Handle>> m_objects;
 };

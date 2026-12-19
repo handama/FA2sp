@@ -102,11 +102,6 @@ public:
     static sol::state Lua;
     static bool needRedraw;
     static bool recalculateOre;
-    static void RebuildPendingObjects();
-    static bool updateBuilding;
-    static bool updateUnit;
-    static bool updateInfantry;
-    static bool updateAircraft;
     static bool updateNode;
     static bool updateMinimap;
     static bool updateTrigger;
@@ -114,7 +109,6 @@ public:
     static bool updateScript;
     static bool updateTeam;
     static bool updateTaskforce;
-    static bool updateCellTag;
     static bool updateVariable;
     static bool skipBuildingUpdate;
     static bool yoloMode;

@@ -286,8 +286,12 @@ void INISectionSnapshot::Record(CINI& ini, const ppmfc::CString& name)
     if (auto* section = ini.GetSection(name))
     {
         saved.existed = true;
+        saved.entries.reserve(section->GetEntities().size());
         for (const auto& [key, value] : section->GetEntities())
             saved.entries.push_back({key, value});
+        saved.indices.reserve(section->GetIndices().size());
+        for (const auto& [key, index] : section->GetIndices())
+            saved.indices.emplace_back(key, static_cast<int>(index));
     }
     if (const auto* order = CINIOrderTracker::GetKeyOrder(&ini, name))
         saved.keyOrder.assign(order->begin(), order->end());
@@ -305,6 +309,12 @@ bool INISectionSnapshot::RestoreSection(CINI& ini, const ppmfc::CString& name) c
         auto* section = ini.AddSection(name);
         for (const auto& entry : saved->second.entries)
             ini.WriteString(section, entry.Key, entry.Value);
+        auto* indices = reinterpret_cast<FAINIIndicesMap*>(&section->GetIndices());
+        for (auto item : saved->second.indices)
+        {
+            std::pair<INIIndiceDict::iterator, bool> result;
+            indices->insert(&result, &item);
+        }
     }
     return true;
 }

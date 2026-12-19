@@ -259,10 +259,9 @@ std::vector<MapCoord> CMapDataExt::FindPath(MapCoord from, MapCoord to, Pathfind
 		CellData* cell = pThis->GetCellAt(X, Y);
 		if (!ignoreBuilding && cell->Structure != -1)
 			return true;
-		if (cell->Terrain > -1
-			&& cell->Terrain < CMapData::Instance->TerrainDatas.size())
+		if (const auto* terrain = MapObjects::Objects(MapObjects::Kind::Terrain).At(cell->Terrain))
 		{
-			auto& name = CMapData::Instance->TerrainDatas[cell->Terrain].TypeID;
+			const auto& name = terrain->TypeID;
 			ppmfc::CString key = CLoading::Instance->TheaterIdentifier == 'A' ?
 				"SnowOccupationBits" : "TemperateOccupationBits";
 			if (!ignoreTree && objectType == PathfindingObjectType::Vehicle)

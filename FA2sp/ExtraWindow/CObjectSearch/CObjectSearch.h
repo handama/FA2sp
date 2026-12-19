@@ -31,6 +31,7 @@ public:
     }
 
     static void MoveToMapCoord(int x, int y);
+    static bool MoveToWaypoint(const std::string& key);
 
 protected:
     static void Initialize(HWND& hWnd);

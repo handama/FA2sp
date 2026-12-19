@@ -1198,12 +1198,10 @@ DEFINE_HOOK(461766, CIsoView_OnLButtonDown_PropertyBrush, 5)
                             if (!CMapDataExt::IsCoordInFullMap(gx, gy) || !CIsoViewExt::CheckPackedCell(gx, gy))
                                 continue;
 
-                            int intKey = gx * MapFormat::PackedCellBase + gy;
-                            CINIExt::CurrentDocument->WriteString("CellTags", std::to_string(intKey).c_str(), CIsoView::CurrentCommand->ObjectID);
+                            MapObjects::SetCellTag(gx, gy, CIsoView::CurrentCommand->ObjectID);
                         }
                     }         
                 }
-                CMapData::Instance->UpdateFieldCelltagData(FALSE);
                 CIsoView::GetInstance()->RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
             }
             command.reset();

@@ -70,6 +70,7 @@ int CMapValidatorExt::DoValidator()
 
 	JumpTargets.clear();
 
+	MapObjects::FlushAll();
 	CMapData::Instance->UpdateINIFile(SaveMapFlag::ValidateMap);
 	CMapData::Instance->UpdateCurrentDocument();
 

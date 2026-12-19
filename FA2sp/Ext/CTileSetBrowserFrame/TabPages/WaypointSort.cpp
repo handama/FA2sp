@@ -25,8 +25,8 @@ void WaypointSort::LoadAllTriggers()
     ExtConfigs::InitializeMap = false;
     this->Clear();
 
-    auto pSection = CINIExt::CurrentDocument->GetSection("Waypoints");
-    if (!pSection)
+    const auto& waypoints = MapObjects::Objects(MapObjects::Kind::Waypoint);
+    if (waypoints.Size() == 0)
     {
         ExtConfigs::InitializeMap = true;
         return;
@@ -37,23 +37,15 @@ void WaypointSort::LoadAllTriggers()
 
     SendMessage(hWnd, WM_SETREDRAW, FALSE, 0);
 
-    for (auto& pair : pSection->GetEntities())
+    for (int slot : waypoints.Ordered())
     {
-        auto second = atoi(pair.second);
-        if (second < 0)
-            continue;
-
-        int x = second % 1000;
-        int y = second / 1000;
-        auto name2 = atoi(pair.first);
-
+        const auto& wp = *waypoints.At(slot);
+        if (wp.PackedCell() < 0) continue;
         FString pSrc;
-        pSrc.Format("%03d (%d, %d)", name2, x, y);
-
-        HTREEITEM hItem = TreeViewHelper::InsertTreeItem(hWnd, pSrc, pair.first, TVI_ROOT);
-
+        pSrc.Format("%03d (%d, %d)", atoi(wp.Key), wp.Y, wp.X);
+        HTREEITEM hItem = TreeViewHelper::InsertTreeItem(hWnd, pSrc, wp.Key, TVI_ROOT);
         this->IndexAdd(TVI_ROOT, pSrc, hItem);
-        references.VisitLabels(pair.first, [&](const FString& text, const FString& id) {
+        references.VisitLabels(wp.Key, [&](const FString& text, const FString& id) {
             TreeViewHelper::InsertTreeItem(hWnd, text, id, hItem);
         });
     }
@@ -82,14 +74,8 @@ BOOL WaypointSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
             bool Success = false;
             if (strlen(pID) && ExtConfigs::InitializeMap)
             {
-                if (auto pCord = CINIExt::CurrentDocument->TryGetString("Waypoints", pID))
-                {
-                    auto second = atoi(*pCord);
-                    if (second > 0)
-                    {
-                        CObjectSearch::MoveToMapCoord(second / 1000, second % 1000);
-                    }
-                }
+                if (const auto* wp = MapObjects::Objects(MapObjects::Kind::Waypoint).Find(pID))
+                    if (wp->PackedCell() > 0) CObjectSearch::MoveToMapCoord(wp->X, wp->Y);
                 if (IsWindowVisible(CNewTrigger::GetFirstValidInstance().GetHandle()))
                 {
                     FString pStr = CINIExt::CurrentDocument->GetString("Triggers", pID);

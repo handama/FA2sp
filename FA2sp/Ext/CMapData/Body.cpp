@@ -130,7 +130,6 @@ int CMapDataExt::AutoShore_ShoreTileSet;
 int CMapDataExt::AutoShore_GreenTileSet;
 float CMapDataExt::ConditionYellow = 0.5f;
 float CMapDataExt::ConditionRed = 0.25f;
-bool CMapDataExt::DeleteBuildingByIniID = false;
 std::unordered_set<int> CMapDataExt::ShoreTileSets;
 std::unordered_map<int, bool> CMapDataExt::SoftTileSets;
 FString CMapDataExt::BitmapImporterTheater;
@@ -146,7 +145,6 @@ std::set<int> CMapDataExt::Lat_releated_sets;
 std::map<int, std::vector<int>> CMapDataExt::Same_Smooth_tile_lats;
 std::vector<int> CMapDataExt::TileSet_starts;
 FHashMap<std::shared_ptr<Trigger>> CMapDataExt::Triggers;
-std::vector<short> CMapDataExt::StructureIndexMap;
 std::vector<TubeData> CMapDataExt::Tubes;
 std::unordered_map<int, TileAnimation> CMapDataExt::TileAnimations;
 FHashMap<RemapColor> CMapDataExt::Colors;
@@ -208,9 +206,6 @@ bool CMapDataExt::Init_OpenMinimap = false;
 float CMapDataExt::ExtraUnitLight = 0.2f;
 float CMapDataExt::ExtraInfantryLight = 0.2f;
 float CMapDataExt::ExtraAircraftLight = 0.2f;
-std::vector<CUnitDataFS> CMapDataExt::UnitDatasExt;
-std::vector<CAircraftDataFS> CMapDataExt::AircraftDatasExt;
-std::vector<CBuildingDataFS> CMapDataExt::BuildingDatasExt;
 std::unordered_map<CTileBlockClass*, TileBlockExt> CMapDataExt::TileBlockDataExt;
 bool CMapDataExt::IsInitingPropertyDialog = false;
 std::set<VertexHeight> CMapDataExt::RampGeneratorAnchors;
@@ -355,11 +350,8 @@ void CMapDataExt::RemapableOverlay_RefreshBuildingIndices()
 		if (cell.CenterBuildingIndex == -1)
 			continue;
 
-		int strINI = StructureIndexMap[cell.CenterBuildingIndex];
-		if (strINI >= 0) {
-			cell.RemapableColor =
-				BuildingRenderDatasFix[strINI].HouseColor;
-		}
+		if (MapObjects::Objects(MapObjects::Kind::Building).At(cell.CenterBuildingIndex))
+			cell.RemapableColor = BuildingRenderDatasFix[cell.CenterBuildingIndex].HouseColor;
 	}
 }
 
@@ -396,250 +388,6 @@ void CMapDataExt::RemapableOverlay_RemoveBuilding(int buildingIndex)
 		BuildingCenterCoords.erase(it);
 		RemapableOverlay_RefreshBuildingIndices();
 	}
-}
-
-void CMapDataExt::GetBuildingDataFS(const char* str, CBuildingDataFS& data)
-{
-	const char* start = str;
-	int field = 0;
-
-	auto assign = [&](int idx, const char* s, const char* e)
-	{
-		switch (idx)
-		{
-		case 0:  data.House.assign(s, e - s); break;
-		case 1:  data.TypeID.assign(s, e - s); break;
-		case 2:  data.Health.assign(s, e - s); break;
-		case 3:  data.Y.assign(s, e - s); break;
-		case 4:  data.X.assign(s, e - s); break;
-		case 5:  data.Facing.assign(s, e - s); break;
-		case 6:  data.Tag.assign(s, e - s); break;
-		case 7:  data.AISellable.assign(s, e - s); break;
-		case 8:  data.AIRebuildable.assign(s, e - s); break;
-		case 9:  data.PoweredOn.assign(s, e - s); break;
-		case 10: data.Upgrades.assign(s, e - s); break;
-		case 11: data.SpotLight.assign(s, e - s); break;
-		case 12: data.Upgrade1.assign(s, e - s); break;
-		case 13: data.Upgrade2.assign(s, e - s); break;
-		case 14: data.Upgrade3.assign(s, e - s); break;
-		case 15: data.AIRepairable.assign(s, e - s); break;
-		case 16: data.Nominal.assign(s, e - s); break;
-		default: break;
-		}
-	};
-
-	for (const char* p = str; ; ++p)
-	{
-		if (*p == ',' || *p == '\0')
-		{
-			assign(field++, start, p);
-			if (*p == '\0') break;
-			start = p + 1;
-		}
-	}
-}
-
-void CMapDataExt::GetUnitDataFS(const char* str, CUnitDataFS& data)
-{
-	const char* start = str;
-	int field = 0;
-
-	auto assign = [&](int idx, const char* s, const char* e)
-	{
-		switch (idx)
-		{
-		case 0:  data.House.assign(s, e - s); break;
-		case 1:  data.TypeID.assign(s, e - s); break;
-		case 2:  data.Health.assign(s, e - s); break;
-		case 3:  data.Y.assign(s, e - s); break;
-		case 4:  data.X.assign(s, e - s); break;
-		case 5:  data.Facing.assign(s, e - s); break;
-		case 6:  data.Status.assign(s, e - s); break;
-		case 7:  data.Tag.assign(s, e - s); break;
-		case 8:  data.VeterancyPercentage.assign(s, e - s); break;
-		case 9:  data.Group.assign(s, e - s); break;
-		case 10: data.IsAboveGround.assign(s, e - s); break;
-		case 11: data.FollowsIndex.assign(s, e - s); break;
-		case 12: data.AutoNORecruitType.assign(s, e - s); break;
-		case 13: data.AutoYESRecruitType.assign(s, e - s); break;
-		default: break;
-		}
-	};
-
-	for (const char* p = str; ; ++p)
-	{
-		if (*p == ',' || *p == '\0')
-		{
-			assign(field++, start, p);
-			if (*p == '\0') break;
-			start = p + 1;
-		}
-	}
-}
-
-void CMapDataExt::GetAircraftDataFS(const char* str, CAircraftDataFS& data)
-{
-	const char* start = str;
-	int field = 0;
-
-	auto assign = [&](int idx, const char* s, const char* e)
-	{
-		switch (idx)
-		{
-		case 0:  data.House.assign(s, e - s); break;
-		case 1:  data.TypeID.assign(s, e - s); break;
-		case 2:  data.Health.assign(s, e - s); break;
-		case 3:  data.Y.assign(s, e - s); break;
-		case 4:  data.X.assign(s, e - s); break;
-		case 5:  data.Facing.assign(s, e - s); break;
-		case 6:  data.Status.assign(s, e - s); break;
-		case 7:  data.Tag.assign(s, e - s); break;
-		case 8:  data.VeterancyPercentage.assign(s, e - s); break;
-		case 9:  data.Group.assign(s, e - s); break;
-		case 10: data.AutoNORecruitType.assign(s, e - s); break;
-		case 11: data.AutoYESRecruitType.assign(s, e - s); break;
-		default: break;
-		}
-	};
-
-	for (const char* p = str; ; ++p)
-	{
-		if (*p == ',' || *p == '\0')
-		{
-			assign(field++, start, p);
-			if (*p == '\0') break;
-			start = p + 1;
-		}
-	}
-}
-
-void CMapDataExt::GetInfantryData(const char* str, CInfantryData& data)
-{
-	auto splits = STDHelpers::SplitString(str, 13);
-
-	data.House = splits[0];
-	data.TypeID = splits[1];
-	data.Health = splits[2];
-	data.Y = splits[3];
-	data.X = splits[4];
-	data.SubCell = splits[5];
-	data.Status = splits[6];
-	data.Facing = splits[7];
-	data.Tag = splits[8];
-	data.VeterancyPercentage = splits[9];
-	data.Group = splits[10];
-	data.IsAboveGround = splits[11];
-	data.AutoNORecruitType = splits[12];
-	data.AutoYESRecruitType = splits[13];
-}
-
-CBuildingDataFS& CMapDataExt::GetBuildingDataFsFromMap(size_t index)
-{
-	static CBuildingDataFS empty = [] {
-		CBuildingDataFS fs;
-		fs.House = "none";
-		fs.TypeID = "none";
-		fs.Health = "256";
-		fs.Y = "0";
-		fs.X = "0";
-		fs.Facing = "0";
-		fs.Tag = "None";
-		fs.AISellable = "0";
-		fs.AIRebuildable = "0";
-		fs.PoweredOn = "0";
-		fs.Upgrades = "0";
-		fs.SpotLight = "0";
-		fs.Upgrade1 = "None";
-		fs.Upgrade2 = "None";
-		fs.Upgrade3 = "None";
-		fs.AIRepairable = "0";
-		fs.Nominal = "0";
-
-		return fs;
-	}();
-
-	if (index < BuildingDatasExt.size())
-		return BuildingDatasExt[index];
-	return empty;
-}
-
-CUnitDataFS& CMapDataExt::GetUnitDadaFsFromMap(size_t index)
-{
-	static CUnitDataFS empty = [] {
-		CUnitDataFS fs;
-		fs.House = "none";
-		fs.TypeID = "none";
-		fs.Health = "256";
-		fs.Y = "0";
-		fs.X = "0";
-		fs.Facing = "0";
-		fs.Tag = "None";
-		fs.Status = "Guard";
-		fs.VeterancyPercentage = "0";
-		fs.Group = "-1";
-		fs.IsAboveGround = "0";
-		fs.FollowsIndex = "-1";
-		fs.AutoNORecruitType = "0";
-		fs.AutoYESRecruitType = "0";
-
-		return fs;
-	}();
-
-	if (index < UnitDatasExt.size())
-		return UnitDatasExt[index];
-	return empty;
-}
-
-CInfantryData& CMapDataExt::GetInfantryDataFromMap(size_t index)
-{
-	static CInfantryData empty = [] {
-		CInfantryData fs;
-		fs.House = "none";
-		fs.TypeID = "none";
-		fs.Health = "256";
-		fs.Y = "0";
-		fs.X = "0";
-		fs.Facing = "0";
-		fs.SubCell = "0";
-		fs.Tag = "None";
-		fs.Status = "Guard";
-		fs.VeterancyPercentage = "0";
-		fs.Group = "-1";
-		fs.IsAboveGround = "0";
-		fs.AutoNORecruitType = "0";
-		fs.AutoYESRecruitType = "0";
-
-		return fs;
-	}();
-
-	if (index < CMapData::Instance->InfantryDatas.size())
-		return CMapData::Instance->InfantryDatas[index];
-	return empty;
-}
-
-CAircraftDataFS& CMapDataExt::GetAircraftDataFsFromMap(size_t index)
-{
-	static CAircraftDataFS empty = [] {
-		CAircraftDataFS fs;
-		fs.House = "none";
-		fs.TypeID = "none";
-		fs.Health = "256";
-		fs.Y = "0";
-		fs.X = "0";
-		fs.Facing = "0";
-		fs.Tag = "None";
-		fs.Status = "Guard";
-		fs.VeterancyPercentage = "0";
-		fs.Group = "-1";
-		fs.AutoNORecruitType = "0";
-		fs.AutoYESRecruitType = "0";
-
-		return fs;
-	}();
-
-	if (index < AircraftDatasExt.size())
-		return AircraftDatasExt[index];
-	return empty;
 }
 
 int CMapDataExt::GetOreValue(unsigned short nOverlay, unsigned char nOverlayData)
@@ -1017,28 +765,6 @@ BuildingPowers CMapDataExt::GetStructurePower(ppmfc::CString value)
 	return GetStructurePower(object);
 }
 
-void CMapDataExt::GetBuildingDataByIniID(int bldID, CBuildingData& data)
-{
-	auto atoms = STDHelpers::SplitString(CINIExt::CurrentDocument->GetValueAt("Structures", bldID), 16);
-	data.House = atoms[0];
-	data.TypeID = atoms[1];
-	data.Health = atoms[2];
-	data.Y = atoms[3];
-	data.X = atoms[4];
-	data.Facing = atoms[5];
-	data.Tag = atoms[6];
-	data.AISellable = atoms[7];
-	data.AIRebuildable = atoms[8];
-	data.PoweredOn = atoms[9];
-	data.Upgrades = atoms[10];
-	data.SpotLight = atoms[11];
-	data.Upgrade1 = atoms[12];
-	data.Upgrade2 = atoms[13];
-	data.Upgrade3 = atoms[14];
-	data.AIRepairable = atoms[15];
-	data.Nominal = atoms[16];
-}
-
 int CMapDataExt::GetSafeTileIndex(int idx)
 {
 	if (idx >= CMapDataExt::TileDataCount)
@@ -1135,12 +861,9 @@ void CMapDataExt::AddCellTagExt(const char* lpTag, int dwPos)
             if (!CMapDataExt::IsCoordInFullMap(gx, gy) || !CIsoViewExt::CheckPackedCell(gx, gy))
                 continue;
 
-			int intKey = gx * MapFormat::PackedCellBase + gy;
-			CINIExt::CurrentDocument->WriteString("CellTags", std::to_string(intKey).c_str(), lpTag);
+			MapObjects::SetCellTag(gx, gy, lpTag);
         }
     }
-
-    CMapData::Instance->UpdateFieldCelltagData(FALSE);
 }
 
 void CMapDataExt::UpdateTriggers()
@@ -1646,6 +1369,7 @@ void CMapDataExt::PlaceWallAt(int dwPos, int overlay, int damageStage, bool firs
 
 int CMapDataExt::GetInfantryAt(int dwPos, int dwSubPos)
 {
+    if (dwPos < 0 || dwPos >= CMapData::Instance->CellDataCount) return -1;
 	if (dwSubPos < 0)
 	{
 		int i;
@@ -1654,15 +1378,8 @@ int CMapDataExt::GetInfantryAt(int dwPos, int dwSubPos)
 				return CMapData::Instance->CellDatas[dwPos].Infantry[i];
 		return -1;
 	}
-	if (dwSubPos == 4)
-		dwSubPos = 0;
-	else if (dwSubPos == 3)
-		dwSubPos = 2;
-	else if (dwSubPos == 2)
-		dwSubPos = 1;
-	else if (dwSubPos == 1)
-		dwSubPos = 0;
-	return CMapData::Instance->CellDatas[dwPos].Infantry[dwSubPos];
+	const int sub = MapObjects::InfantrySlot(dwSubPos);
+    return sub < 0 ? -1 : CMapData::Instance->CellDatas[dwPos].Infantry[sub];
 }
 
 void CMapDataExt::InitOreValue()
@@ -2101,147 +1818,9 @@ int CMapDataExt::GetRampIndex(int tileIndex, int rampType)
 	return CMapDataExt::TileSet_starts[RampBase] + rampType;
 }
 
-void CMapDataExt::UpdateFieldStructureData_Index(int iniIndex, ppmfc::CString value, bool refreshCenter)
-{
-	if (value == "")
-		value = CINIExt::CurrentDocument->GetValueAt("Structures", iniIndex);
-
-	int cellIndex = StructureIndexMap.size();
-	if (cellIndex > SHRT_MAX && !CIsoView::IsMouseMoving)
-	{
-		// A rebuild can compact deleted indices. Avoid recursively rebuilding
-		// oversized sections when the host's short index cannot represent them.
-		if (refreshCenter)
-			UpdateFieldStructureData_Optimized();
-	}
-	else
-	{
-		// Full rebuilds append in INI order. Only incremental insertions can
-		// displace an existing entry, even after an earlier deletion.
-		if (refreshCenter)
-			for (auto& index : StructureIndexMap)
-				if (index >= iniIndex)
-					++index;
-		StructureIndexMap.push_back(iniIndex);
-
-		CBuildingDataFS obj;
-		GetBuildingDataFS(value.GetString(), obj);
-
-		BuildingRenderData data;
-		data.HouseColor = GetHouseRemapColor(obj.House);
-		data.ID = obj.TypeID;
-		data.Strength = std::clamp(atoi(obj.Health), 0, 256);
-		data.Y = atoi(obj.Y);
-		data.X = atoi(obj.X);
-		data.Facing = atoi(obj.Facing);
-		data.PowerUpCount = atoi(obj.Upgrades);
-		data.PowerUp1 = obj.Upgrade1;
-		data.PowerUp2 = obj.Upgrade2;
-		data.PowerUp3 = obj.Upgrade3;
-		data.poweredOn = obj.PoweredOn != "0";
-		CMapDataExt::BuildingRenderDatasFix.insert(CMapDataExt::BuildingRenderDatasFix.begin() + iniIndex, data);
-		CMapDataExt::BuildingDatasExt.insert(CMapDataExt::BuildingDatasExt.begin() + iniIndex, std::move(obj));
-
-		int X = data.X;
-		int Y = data.Y;
-		const int BuildingIndex = CMapDataExt::GetBuildingTypeIndex(data.ID);
-		const auto& DataExt = CMapDataExt::BuildingDataExts[BuildingIndex];
-		if (!DataExt.IsCustomFoundation())
-		{
-			for (int dy = 0; dy < DataExt.Width; ++dy)
-			{
-				for (int dx = 0; dx < DataExt.Height; ++dx)
-				{
-					const int x = X + dx;
-					const int y = Y + dy;
-					int coord = CMapData::Instance->GetCoordIndex(x, y);
-					if (coord < CMapData::Instance->CellDataCount)
-					{
-						auto pCell = CMapData::Instance->GetCellAt(coord);
-						CMapDataExt::GetCold(coord).Structures_insert(cellIndex, BuildingIndex);
-						pCell->Structure = cellIndex;
-						pCell->TypeListIndex = BuildingIndex;
-						if (!CMapDataExt::SkipUpdateMinimap)
-							CMapData::Instance->UpdateMapPreviewAt(x, y);
-					}
-				}
-			}
-		}
-		else
-		{
-			for (const auto& block : *DataExt.Foundations)
-			{
-				const int x = X + block.Y;
-				const int y = Y + block.X;
-				int coord = CMapData::Instance->GetCoordIndex(x, y);
-				if (coord < CMapData::Instance->CellDataCount)
-				{
-					auto pCell = CMapData::Instance->GetCellAt(coord);
-					CMapDataExt::GetCold(coord).Structures_insert(cellIndex, BuildingIndex);
-					pCell->Structure = cellIndex;
-					pCell->TypeListIndex = BuildingIndex;
-					if (!CMapDataExt::SkipUpdateMinimap)
-						CMapData::Instance->UpdateMapPreviewAt(x, y);
-				}
-			}
-		}
-
-		if (ExtConfigs::InGameDisplay_RemapableOverlay)
-		{
-			if (refreshCenter)
-			{
-				// wall buildings can't affect overlays
-				if (!Variables::RulesMap.GetBool(data.ID, "Wall"))
-					CMapDataExt::RemapableOverlay_AddBuilding(cellIndex, { X + DataExt.Height / 2, Y + DataExt.Width / 2 });
-			}
-			else
-			{
-				if (!Variables::RulesMap.GetBool(data.ID, "Wall"))
-					BuildingCenterCoords[cellIndex] = { X + DataExt.Height / 2, Y + DataExt.Width / 2 };
-			}
-		}
-	}
-}
-
 void CMapDataExt::UpdateFieldStructureData_Optimized()
 {
-	auto Map = &CMapData::Instance();
-	auto& fielddata_size = Map->CellDataCount;
-	auto& fielddata = Map->CellDatas;
-	BuildingCenterCoords.clear();
-	BuildingDatasExt.clear();
-
-	// Only cells that actually carry structures have an entry in the cold table.
-	ClearColdFields([](CellDataExtColdData& cold)
-	{
-		cold.Structures.clear();
-	});
-	int i = 0;
-	for (i = 0; i < fielddata_size; i++)
-	{
-		fielddata[i].Structure = -1;
-		fielddata[i].TypeListIndex = -1;
-	}
-	StructureIndexMap.clear();
-	BuildingRenderDatasFix.clear();
-	if (auto sec = CINIExt::CurrentDocument->GetSection("Structures"))
-	{
-		i = 0;
-		StructureIndexMap.reserve(sec->GetEntities().size());
-		BuildingRenderDatasFix.reserve(sec->GetEntities().size());
-		BuildingDatasExt.reserve(sec->GetEntities().size());
-		for (const auto& data : sec->GetEntities())
-		{
-			UpdateFieldStructureData_Index(i, data.second, false);
-			i++;
-		}
-		if (ExtConfigs::InGameDisplay_RemapableOverlay)
-		{
-			RemapableOverlay_RefreshBuildingIndices();
-		}
-	}
-	if (CFinalSunDlgExt::CurrentLighting != 31000)
-		LightingSourceTint::CalculateMapLamps();
+    MapObjects::UpdateFields(MapObjects::Kind::Building, false);
 }
 
 std::vector<int> CMapDataExt::GetStructureSize(ppmfc::CString structure)
@@ -2663,6 +2242,14 @@ int CMapDataExt::GetBuildingTypeIndex(const FString& ID)
 MapFormat::PlayerStartCells CMapDataExt::ReadPlayerWaypointCells(CINI& ini)
 {
 	MapFormat::PlayerStartCells cells{};
+    const auto& waypoints = MapObjects::Objects(MapObjects::Kind::Waypoint);
+    if (&ini == &CINIExt::CurrentDocument && waypoints.Loaded())
+    {
+        for (int id = 0; id < MapFormat::Vera20kMaxPlayerStarts; ++id)
+            if (const auto* obj = waypoints.Find(std::to_string(id)))
+                cells[id] = std::max(0, obj->PackedCell());
+        return cells;
+    }
 	if (auto* section = ini.GetSection("Waypoints"))
 	{
 		FString key;
@@ -2736,12 +2323,12 @@ int CMapDataExt::GetPlayerLocationCountAtCell(int x, int y)
 			const int index = pThis->GetCellAt(wx, wy)->Waypoint;
 			if (index < 0)
 				continue;
-			const auto key = CINIExt::CurrentDocument->GetKeyAt("Waypoints", index);
-			if (key.IsEmpty())
+			const auto* waypoint = MapObjects::Objects(MapObjects::Kind::Waypoint).At(index);
+			if (!waypoint || waypoint->Key.empty())
 				continue;
 			if (limit == 0)
 				limit = GetPlayerWaypointLimit();
-			const int id = atoi(key);
+			const int id = waypoint->KeyNumber;
 			if (id >= 0 && id < limit)
 				++count;
 		}
@@ -2805,13 +2392,31 @@ void TerrainRecord::recover()
     recover(view);
 }
 
+void ObjectRecord::RecordChanges(int flags)
+{
+    for (auto& pool : MapObjects::Current())
+    {
+        const auto i = MapObjects::Index(pool.Type());
+        const int flag = MapObjects::HistoryFlags[i];
+        if (!(flags & flag) || (recordedFlages & flag)) continue;
+        if (exactObjectSections)
+        {
+            MapObjects::Flush(pool.Type());
+            objectSections.Record(CMapData::Instance->INI, MapObjects::Section(pool.Type()));
+        }
+        objectChanges[i] = pool.Record();
+        recordedFlages |= flag;
+    }
+}
+
 void ObjectRecord::record(int recordType, bool exactObjects)
 {
     if (!exactObjects && !ExtConfigs::UndoRedo_RecordObjects)
         return;
     exactObjectSections = exactObjects;
     objectSections = {};
-    terrainSlots.clear();
+    recordedFlages = 0;
+    objectChanges = {};
     recordFlags = recordType;
     auto& ini = CMapData::Instance->INI;
     // Transactional edits preserve the actual INI rows, including empty sections and keys.
@@ -2843,76 +2448,10 @@ void ObjectRecord::record(int recordType, bool exactObjects)
 				}
 			}
 		};
-	bool recordEditedMark = false;
-	if (recordType & RecordType::Building)
-	{
-		recordIniValue("Structures", BuildingList);
-		recordedFlages |= RecordType::Building;
-		recordEditedMark = true;
-	}
-	if (recordType & RecordType::Unit)
-	{
-		recordIniValue("Units", UnitList);
-		recordedFlages |= RecordType::Unit;
-		recordEditedMark = true;
-	}
-	if (recordType & RecordType::Aircraft)
-	{
-		recordIniValue("Aircraft", AircraftList);
-		recordedFlages |= RecordType::Aircraft;
-		recordEditedMark = true;
-	}
-	if (recordType & RecordType::Infantry)
-	{
-		recordIniValue("Infantry", InfantryList);
-		recordedFlages |= RecordType::Infantry;
-		recordEditedMark = true;
-	}
-	if (recordEditedMark && CIsoViewExt::DrawPropertyBrushMark)
-	{
-		DrawEditedMarkList = CIsoViewExt::DrawEditedMarks;
-	}
-	if (recordType & RecordType::Terrain)
-	{
-		recordedFlages |= RecordType::Terrain;
-        if (recordExact("Terrain"))
-        {
-            auto& map = CMapData::Instance();
-            terrainSlots.reserve(map.TerrainDatas.size());
-            for (const auto& terrain : map.TerrainDatas)
-            {
-                TerrainSlot slot{terrain};
-                const int x = terrain.Y;
-                const int y = terrain.X;
-                if (!terrain.Flag && x >= 0 && y >= 0
-                    && x < map.MapWidthPlusHeight && y < map.MapWidthPlusHeight)
-                {
-                    const int pos = map.GetCoordIndex(x, y);
-                    if (pos < map.CellDataCount)
-                    {
-                        const auto& cell = *map.GetCellAt(pos);
-                        slot.cellIndex = pos;
-                        slot.terrainIndex = cell.Terrain;
-                        slot.terrainType = cell.TerrainType;
-                    }
-                }
-                terrainSlots.push_back(std::move(slot));
-            }
-        }
-        else
-        {
-            FString key;
-            for (const auto& terrain : CMapData::Instance->TerrainDatas)
-            {
-                if (!terrain.Flag)
-                {
-                    key.Format("%04d", terrain.Y * 1000 + terrain.X);
-                    TerrainList[key] = terrain.TypeID;
-                }
-            }
-        }
-	}
-	if (recordType & RecordType::Smudge)
+	RecordChanges(recordType);
+    if ((recordType & MinimapObjects::All) && CIsoViewExt::DrawPropertyBrushMark)
+        DrawEditedMarkList = CIsoViewExt::DrawEditedMarks;
+    if (recordType & RecordType::Smudge)
 	{
 		recordedFlages |= RecordType::Smudge;
         if (!recordExact("Smudge"))
@@ -2933,22 +2472,12 @@ void ObjectRecord::record(int recordType, bool exactObjects)
 		recordedFlages |= RecordType::Tunnel;
 		recordIniValue("Tubes", TunnelList);
 	}
-	if (recordType & RecordType::Waypoint)
-	{
-		recordedFlages |= RecordType::Waypoint;
-		recordIniMap("Waypoints", WaypointList);
-	}
 	if (recordType & RecordType::MaxPlayers)
 	{
 		recordedFlages |= RecordType::MaxPlayers;
 		MaxPlayersValue.reset();
 		if (ini.KeyExists("Basic", "MaxPlayers"))
 			MaxPlayersValue = ini.GetString("Basic", "MaxPlayers");
-	}
-	if (recordType & RecordType::Celltag)
-	{
-		recordedFlages |= RecordType::Celltag;
-		recordIniMap("CellTags", CelltagList);
 	}
 	if (recordType & RecordType::Annotation)
 	{
@@ -3033,40 +2562,10 @@ void ObjectRecord::appendRecord(int recordType)
 				}
 			}
 		};
-	if (recordType & RecordType::Building && !(recordedFlages & RecordType::Building))
-	{
-		recordIniValue("Structures", BuildingList);
-		recordedFlages |= RecordType::Building;
-	}
-	if (recordType & RecordType::Unit && !(recordedFlages & RecordType::Unit))
-	{
-		recordIniValue("Units", UnitList);
-		recordedFlages |= RecordType::Unit;
-	}
-	if (recordType & RecordType::Aircraft && !(recordedFlages & RecordType::Aircraft))
-	{
-		recordIniValue("Aircraft", AircraftList);
-		recordedFlages |= RecordType::Aircraft;
-	}
-	if (recordType & RecordType::Infantry && !(recordedFlages & RecordType::Infantry))
-	{
-		recordIniValue("Infantry", InfantryList);
-		recordedFlages |= RecordType::Infantry;
-	}
-	if (recordType & RecordType::Terrain && !(recordedFlages & RecordType::Terrain))
-	{
-		recordedFlages |= RecordType::Terrain;
-		FString key;
-		for (const auto& terrain : CMapData::Instance->TerrainDatas)
-		{
-			if (!terrain.Flag)
-			{
-				key.Format("%04d", terrain.Y * 1000 + terrain.X);
-				TerrainList[key] = terrain.TypeID;
-			}
-		}
-	}
-	if (recordType & RecordType::Smudge && !(recordedFlages & RecordType::Smudge))
+	if (!(recordedFlages & MinimapObjects::All) && (recordType & MinimapObjects::All) && CIsoViewExt::DrawPropertyBrushMark)
+        DrawEditedMarkList = CIsoViewExt::DrawEditedMarks;
+    RecordChanges(recordType);
+    if (recordType & RecordType::Smudge && !(recordedFlages & RecordType::Smudge))
 	{
 		recordedFlages |= RecordType::Smudge;
 		FString value;
@@ -3084,21 +2583,11 @@ void ObjectRecord::appendRecord(int recordType)
 		recordedFlages |= RecordType::Tunnel;
 		recordIniValue("Tubes", TunnelList);
 	}
-	if (recordType & RecordType::Waypoint && !(recordedFlages & RecordType::Waypoint))
-	{
-		recordedFlages |= RecordType::Waypoint;
-		recordIniMap("Waypoints", WaypointList);
-	}
 	if (recordType & RecordType::MaxPlayers && !(recordedFlages & RecordType::MaxPlayers))
 	{
 		recordedFlages |= RecordType::MaxPlayers;
 		if (ini.KeyExists("Basic", "MaxPlayers"))
 			MaxPlayersValue = ini.GetString("Basic", "MaxPlayers");
-	}
-	if (recordType & RecordType::Celltag && !(recordedFlages & RecordType::Celltag))
-	{
-		recordedFlages |= RecordType::Celltag;
-		recordIniMap("CellTags", CelltagList);
 	}
 	if (recordType & RecordType::Annotation && !(recordedFlages & RecordType::Annotation))
 	{
@@ -3194,47 +2683,20 @@ void ObjectRecord::recover()
 				ini.WriteString(pSection, key, value);
 			}
 		};
-	if (recordFlags & RecordType::Building)
-		recoverIniValue("Structures", BuildingList);
-	if (recordFlags & RecordType::Unit)
-		recoverIniValue("Units", UnitList);
-	if (recordFlags & RecordType::Aircraft)
-		recoverIniValue("Aircraft", AircraftList);
-	if (recordFlags & RecordType::Infantry)
-		recoverIniValue("Infantry", InfantryList);
-	CMapDataExt::RebuildObjectFields(recordFlags);
-	if ((recordFlags & MinimapObjects::All) && CIsoViewExt::DrawPropertyBrushMark)
-		CIsoViewExt::DrawEditedMarks = DrawEditedMarkList;
-	if (recordFlags & RecordType::Terrain)
-	{
-        if (restoreExact("Terrain"))
+	for (auto& pool : MapObjects::Current())
+    {
+        const auto i = MapObjects::Index(pool.Type());
+        if (!objectChanges[i]) continue;
+        pool.Restore(objectChanges[i]);
+        if (exactObjectSections)
         {
-            // Unsaved placements can differ from the document. Preserve their
-            // slots and the cell references independently of the INI rows.
-            for (int index = 0; index < map->TerrainDatas.size(); ++index)
-                map->DeleteTerrainData(index);
-            map->TerrainDatas.clear();
-            for (const auto& slot : terrainSlots)
-            {
-                map->TerrainDatas.push_back(slot.object);
-                if (slot.cellIndex >= 0 && slot.cellIndex < map->CellDataCount)
-                {
-                    auto& cell = *map->GetCellAt(slot.cellIndex);
-                    cell.Terrain = slot.terrainIndex;
-                    cell.TerrainType = slot.terrainType;
-                }
-            }
+            MapObjects::Flush(pool.Type());
+            restoreExact(MapObjects::Section(pool.Type()));
         }
-        else
-        {
-            if (TerrainList.empty())
-                for (int index = 0; index < map->TerrainDatas.size(); ++index)
-                    map->DeleteTerrainData(index);
-            recoverIniMap("Terrain", TerrainList);
-            map->UpdateFieldTerrainData(false);
-        }
-	}
-	if (recordFlags & RecordType::Smudge)
+    }
+    if ((recordFlags & MinimapObjects::All) && CIsoViewExt::DrawPropertyBrushMark)
+        CIsoViewExt::DrawEditedMarks = DrawEditedMarkList;
+    if (recordFlags & RecordType::Smudge)
 	{
 		if (!exactObjectSections && SmudgeList.empty())
 		{
@@ -3258,19 +2720,9 @@ void ObjectRecord::recover()
 		else
 			CINIExt::CurrentDocument->DeleteKey("Basic", "MaxPlayers");
 	}
-	if (recordFlags & RecordType::Waypoint)
-	{
-		const auto previous = CMapDataExt::ReadPlayerWaypointCells(ini);
-		recoverIniMap("Waypoints", WaypointList);
-		map->UpdateFieldWaypointData(false);
-		CMapDataExt::RedrawPlayerWaypoints(&previous);
-	}
-	if (recordFlags & RecordType::Celltag)
-	{
-		recoverIniMap("CellTags", CelltagList);
-		map->UpdateFieldCelltagData(false);
-	}
-	if (recordFlags & RecordType::Annotation)
+	if (recordFlags & (RecordType::Waypoint | RecordType::MaxPlayers))
+        CMapDataExt::RedrawPlayerWaypoints();
+    if (recordFlags & RecordType::Annotation)
 	{
 		recoverIniMap("Annotations", AnnotationList);
 		CMapDataExt::UpdateAnnotation();

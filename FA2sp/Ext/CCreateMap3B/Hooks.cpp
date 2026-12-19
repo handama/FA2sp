@@ -16,20 +16,16 @@ DEFINE_HOOK(42CC84, CCreateMap3B_LoadMap, 5)
 
 DEFINE_HOOK(42CCC8, CCreateMap3B_NoImportTrees, 5)
 {
-    for (int i = 0; i < CMapData::Instance->TerrainDatas.size(); ++i)
-    {
-        CMapData::Instance->DeleteTerrainData(i);
-    }
+    auto& terrain = MapObjects::Objects(MapObjects::Kind::Terrain);
+    for (int i = 0; i < terrain.Capacity(); ++i) terrain.Remove(i);
     return 0x42CCDC;
 }
 
 DEFINE_HOOK(42CCE2, CCreateMap3B_NoImportUnits, 5)
 {
-    CINIExt::CurrentDocument->DeleteSection("Structures");
-    CINIExt::CurrentDocument->DeleteSection("Units");
-    CINIExt::CurrentDocument->DeleteSection("Aircraft");
-    CINIExt::CurrentDocument->DeleteSection("Infantry");
-    CMapDataExt::RebuildObjectFields();
+    for (auto& pool : MapObjects::Current())
+        if (MapObjects::IsTechno(pool.Type()))
+            for (int i = 0; i < pool.Capacity(); ++i) pool.Remove(i);
 
     return 0x42CD5A;
 }

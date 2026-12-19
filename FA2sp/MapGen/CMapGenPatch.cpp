@@ -37,8 +37,7 @@ namespace
         const MapGenTarget& target;
         std::vector<int> offsets;
         std::vector<CellEdit> cells;
-        std::vector<ppmfc::CString> terrainKeys;
-        std::vector<std::pair<ppmfc::CString, int>> oldWaypoints;
+        std::vector<int> oldWaypoints;
         std::vector<WaypointPlacement> waypoints;
         std::vector<int> oldTrees;
         std::vector<int> smudges, infantry, units, aircraft, buildings;
@@ -132,42 +131,30 @@ namespace
                         const MapGenRequest& request, MapPatch& patch, std::string& reason)
     {
         const auto& target = patch.target;
-        if (!request.wholeMap)
-            patch.terrainKeys = FindMapGenTerrainKeys(map.INI, target.left, target.top,
-                                                    target.right, target.bottom);
-        for (int i = 0; i < map.TerrainDatas.size(); ++i)
-        {
-            const auto& tree = map.TerrainDatas[i];
-            if (!tree.Flag && (request.wholeMap || patch.Find(tree.Y, tree.X)))
-                patch.oldTrees.push_back(i);
-        }
+        auto collect = [&](MapObjects::Kind kind, std::vector<int>& result) {
+            const auto& pool = MapObjects::Objects(kind);
+            for (int slot : pool.Ordered())
+            {
+                const auto* obj = pool.At(slot);
+                if ((request.wholeMap && kind == MapObjects::Kind::Terrain) || patch.Find(obj->X, obj->Y))
+                    result.push_back(slot);
+            }
+        };
+        collect(MapObjects::Kind::Terrain, patch.oldTrees);
+        collect(MapObjects::Kind::Infantry, patch.infantry);
+        collect(MapObjects::Kind::Unit, patch.units);
+        collect(MapObjects::Kind::Aircraft, patch.aircraft);
         for (int i = static_cast<int>(map.SmudgeDatas.size()) - 1; i >= 0; --i)
         {
             const auto& item = map.SmudgeDatas[i];
             if (patch.Find(item.Y, item.X))
                 patch.smudges.push_back(i);
         }
-        for (int i = static_cast<int>(map.InfantryDatas.size()) - 1; i >= 0; --i)
+        const auto& buildings = MapObjects::Objects(MapObjects::Kind::Building);
+        for (int index : buildings.Ordered())
         {
-            const auto& item = map.InfantryDatas[i];
-            if (patch.Find(std::atoi(item.X), std::atoi(item.Y)))
-                patch.infantry.push_back(i);
-        }
-        for (int i = static_cast<int>(map.UnitDatas.size()) - 1; i >= 0; --i)
-        {
-            const auto& item = map.UnitDatas[i];
-            if (patch.Find(std::atoi(item.X), std::atoi(item.Y)))
-                patch.units.push_back(i);
-        }
-        const auto& buildingIndices = CMapDataExt::StructureIndexMap;
-        const auto& buildings = CMapDataExt::BuildingRenderDatasFix;
-        for (int index = static_cast<int>(buildingIndices.size()) - 1; index >= 0; --index)
-        {
-            const int iniIndex = buildingIndices[index];
-            if (iniIndex < 0 || static_cast<size_t>(iniIndex) >= buildings.size())
-                continue;
-            const auto& building = buildings[iniIndex];
-            auto footprint = BuildingFootprint(building.ID, building.X, building.Y);
+            const auto& building = *buildings.At(index);
+            auto footprint = BuildingFootprint(building.TypeID, building.X, building.Y);
             if (footprint.empty())
                 footprint.emplace_back(building.Y, building.X);
             bool inside = false, outside = false;
@@ -310,20 +297,19 @@ namespace
 
         std::array<bool,MapGenControls::MaximumPlayers> taken{};
         std::set<int> keptCells;
-        if (auto* section = map.INI.GetSection("Waypoints")) {
-            for (const auto& [key,value] : section->GetEntities()) {
-                char* end = nullptr;
-                const char* name = key.GetString();
-                const long id = std::strtol(name,&end,10);
-                const int packed = std::atoi(value.GetString());
-                const bool player = end != name && !*end && id >= 0 && id < MapGenControls::MaximumPlayers;
-                if (player && (request.wholeMap || patch.Find(packed/1000,packed%1000))) {
-                    patch.oldWaypoints.emplace_back(key,packed);
-                    continue;
-                }
-                if (player) taken[id] = true;
-                keptCells.insert(packed);
+        const auto& waypoints = MapObjects::Objects(MapObjects::Kind::Waypoint);
+        for (int slot : waypoints.Ordered()) {
+            const auto& wp = *waypoints.At(slot);
+            char* end = nullptr;
+            const char* name = wp.Key.c_str();
+            const long id = std::strtol(name, &end, 10);
+            const bool player = end != name && !*end && id >= 0 && id < MapGenControls::MaximumPlayers;
+            if (player && (request.wholeMap || patch.Find(wp.X, wp.Y))) {
+                patch.oldWaypoints.push_back(slot);
+                continue;
             }
+            if (player) taken[id] = true;
+            keptCells.insert(wp.PackedCell());
         }
         for (const auto& start : starts) {
             const int x = start.coords.Y+target.dy, y = start.coords.X+target.dx;
@@ -371,9 +357,6 @@ namespace
                     reason = MapGenPatchLocation("invalid_ground_or_overlay", x, y);
                     return false;
                 }
-                const auto& dst = *map.GetCellAt(index);
-                if (dst.Aircraft >= 0)
-                    patch.aircraft.push_back(dst.Aircraft);
                 patch.offsets[patch.Offset(x, y)] = static_cast<int>(patch.cells.size());
                 patch.cells.push_back({x, y, index, {source->IsoTileTypeIndex, source->Height,
                     source->Level, frame ? frame->RampType : 0, false,
@@ -386,8 +369,6 @@ namespace
             reason = "The selection contains no editable map cells";
             return false;
         }
-        std::sort(patch.aircraft.begin(), patch.aircraft.end(), std::greater<>());
-        patch.aircraft.erase(std::unique(patch.aircraft.begin(), patch.aircraft.end()), patch.aircraft.end());
         if (request.wholeMap && !CheckPatchFootprints(map, patch, false, reason))
             return false;
         if (!PrepareObjects(map, generator, request, patch, reason)
@@ -418,11 +399,9 @@ namespace
         return hasNeutral || first.empty() ? FString(neutral) : first;
     }
 
-    void WritePatch(CMapDataExt& map, const MapGenRequest& request, const MapPatch& patch,
+    void WritePatch(CMapDataExt& map, const MapPatch& patch,
                     const FString& house)
     {
-        auto& document = CINIExt::CurrentDocument();
-        RemoveMapGenTerrain(document, patch.terrainKeys, request.wholeMap);
         for (int index : patch.oldTrees) map.DeleteTerrainData(index);
         for (int index : patch.smudges) map.DeleteSmudgeData(index);
         for (int index : patch.infantry) map.DeleteInfantryData(index);
@@ -451,34 +430,16 @@ namespace
         // Smoothing against the live map here would change the player budgets.
         for (const auto& edit : patch.cells)
             map.UpdateMapPreviewAt(edit.x, edit.y);
-        // Native placement fills TerrainDatas and the cell reference. Keep
-        // the INI row alongside it for writeback and undo.
         for (const auto& tree : patch.trees)
-        {
             map.SetTerrainData(tree.type, tree.index);
-            WriteMapGenTerrain(document, map.GetXFromCoordIndex(tree.index),
-                              map.GetYFromCoordIndex(tree.index), tree.type);
-        }
         for (const auto& building : patch.structures)
             map.SetBuildingData(nullptr, building.type, house, building.index, "");
 
-        CMapDataExt::UpdateFieldStructureData_Optimized();
-        map.UpdateFieldUnitData(false);
-        map.UpdateFieldInfantryData(false);
-        map.UpdateFieldAircraftData(false);
-
         if (!patch.waypoints.empty()) {
-            for (const auto& old : patch.oldWaypoints) document.DeleteKey("Waypoints",old.first);
-            for (const auto& wp : patch.waypoints) {
-                const auto key = std::to_string(wp.id), value = std::to_string(wp.packedCell);
-                document.WriteString("Waypoints",key.c_str(),value.c_str());
-            }
-            map.UpdateFieldWaypointData(false);
-            for (const auto& old : patch.oldWaypoints) {
-                const int x = old.second/1000, y = old.second%1000;
-                for (int dx = -1; dx <= 1; ++dx) for (int dy = -1; dy <= 1; ++dy)
-                    if (map.IsCoordInMap(x+dx,y+dy)) map.UpdateMapPreviewAt(x+dx,y+dy);
-            }
+            auto& waypoints = MapObjects::Objects(MapObjects::Kind::Waypoint);
+            for (int slot : patch.oldWaypoints) waypoints.Remove(slot);
+            for (const auto& wp : patch.waypoints)
+                MapObjects::SetWaypoint(std::to_string(wp.id).c_str(), wp.packedCell / 1000, wp.packedCell % 1000);
         }
     }
 }
@@ -506,7 +467,10 @@ MapGenError ApplyGeneratedMap(const RandomMapGenerator& generator, const MapGenR
     map.UndoRedoDatas.reserve(map.UndoRedoDatas.size() + 1);
     const auto house = ResolveHouseName(map.INI);
     const auto write = [&] {
-        WritePatch(map, request, patch, house);
+        WritePatch(map, patch, house);
+        // Transaction verification below explicitly checks the serialized data.
+        MapObjects::Flush(MapObjects::Kind::Terrain);
+        if (!patch.waypoints.empty()) MapObjects::Flush(MapObjects::Kind::Waypoint);
         for (const auto& edit : patch.cells)
         {
             const auto actual = ReadSurface(map, edit.x, edit.y, -1);

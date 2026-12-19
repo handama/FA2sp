@@ -18,21 +18,17 @@ bool CMapDataExt::ResizeMapExt(MapRect* const pRect)
 			return y >= MapFormat::PackedCellBase && x > 0 && x + y > pRect->Width
 				&& x + y <= pRect->Width + 2 * pRect->Height && std::abs(x - y) < pRect->Width;
 		};
-		const auto sectionConflicts = [&](const char* name, bool coordinateInKey) {
-			if (auto* section = INI.GetSection(name))
+		const auto sectionConflicts = [&](MapObjects::Kind kind) {
+			const auto& pool = MapObjects::Objects(kind);
+			for (int slot : pool.Ordered())
 			{
-				for (const auto& [key, value] : section->GetEntities())
-				{
-					const int cell = atoi(coordinateInKey ? key : value);
-					if (cell > 0 && conflicts(cell / MapFormat::PackedCellBase, cell % MapFormat::PackedCellBase))
-						return true;
-				}
+				const auto* obj = pool.At(slot);
+				if (conflicts(obj->X, obj->Y)) return true;
 			}
 			return false;
 		};
-		if (sectionConflicts("Waypoints", false) || sectionConflicts("CellTags", true)
-			|| std::any_of(TerrainDatas.begin(), TerrainDatas.end(),
-				[&](const auto& terrain) { return !terrain.Flag && conflicts(terrain.Y, terrain.X); }))
+		if (sectionConflicts(MapObjects::Kind::Waypoint) || sectionConflicts(MapObjects::Kind::CellTag)
+			|| sectionConflicts(MapObjects::Kind::Terrain))
 		{
 			::MessageBoxA(CFinalSunDlg::Instance->GetSafeHwnd(),
 				Translations::TranslateOrDefault("Vera20k.ResizePackedCell",
@@ -44,43 +40,9 @@ bool CMapDataExt::ResizeMapExt(MapRect* const pRect)
 
 	CMeasurementToolbox::CancelPendingMeasurements();
 	TempValueHolder tmp(CIsoViewExt::SkipMapScreenConvert, true);
-	std::vector<FString> BuildingList;
-	std::vector<FString> UnitList;
-	std::vector<FString> AircraftList;
-	std::vector<FString> InfantryList;
-	FMap<FString> WaypointList;
-	FMap<FString> CelltagList;
 	CellData* oldCellDatas = CellDatas;
 
 	int os = MapWidthPlusHeight;
-
-	auto recordIniValue = [this](const char* lpName, std::vector<FString>& list)
-	{
-		if (auto pSection = INI.GetSection(lpName))
-		{
-			for (const auto& [key, value] : pSection->GetEntities())
-			{
-				list.push_back(value);
-			}
-		}
-	};
-	auto recordIniMap = [this](const char* lpName, FMap<FString>& list)
-	{
-		if (auto pSection = INI.GetSection(lpName))
-		{
-			for (const auto& [key, value] : pSection->GetEntities())
-			{
-				list[key] = value;
-			}
-		}
-	};
-
-	recordIniValue("Structures", BuildingList);
-	recordIniValue("Units", UnitList);
-	recordIniValue("Aircraft", AircraftList);
-	recordIniValue("Infantry", InfantryList);
-	recordIniMap("Waypoints", WaypointList);
-	recordIniMap("CellTags", CelltagList);
 
 	CellDatas = NULL;
 	CellDataCount = 0;
@@ -172,75 +134,7 @@ bool CMapDataExt::ResizeMapExt(MapRect* const pRect)
 	delete[] oldOverlayData;
 
 	FString buffer;
-	auto recoverIniValue = [&x_move, &y_move, &buffer, this](const char* lpName, std::vector<FString>& list, int x_pos, int y_pos)
-	{
-		INI.DeleteSection(lpName);
-		if (list.empty())
-			return;
-		auto pSection = INI.AddSection(lpName);
-		int index = 0;
-		FString key;
-		for (auto& value : list)
-		{
-			key.Format("%d", index++);
-			std::vector<FString> tokens = FString::SplitString(value);
-			if (x_pos < tokens.size() && y_pos < tokens.size())
-			{
-				int x = atoi(tokens[x_pos]);
-				int y = atoi(tokens[y_pos]);
-				x += x_move;
-				y += y_move;
-				if (!IsCoordInMap(x, y))
-					continue;
-				buffer.Format("%d", x);
-				tokens[x_pos] = buffer;
-				buffer.Format("%d", y);
-				tokens[y_pos] = buffer;
-				INI.WriteString(pSection, key, FString::Join(tokens));
-			}
-		}
-	};
-	recoverIniValue("Structures", BuildingList, 4, 3);
-	recoverIniValue("Units", UnitList, 4, 3);
-	recoverIniValue("Aircraft", AircraftList, 4, 3);
-	recoverIniValue("Infantry", InfantryList, 4, 3);
-
-	UpdateFieldStructureData_Optimized();
-	UpdateFieldUnitData(false);
-	UpdateFieldAircraftData(false);
-	UpdateFieldInfantryData(false);
-
-	INI.DeleteSection("CellTags");
-	if (auto pSection = INI.AddSection("CellTags"))
-	{
-		for (const auto& [key, value] : CelltagList)
-		{
-			int number = atoi(key);
-			int x = number / 1000 + x_move;
-			int y = number % 1000 + y_move;
-			if (!IsCoordInMap(x, y))
-				continue;
-			int keyn = x * 1000 + y;
-			INI.WriteString(pSection, STDHelpers::IntToString(keyn), value);
-		}
-	}
-	UpdateFieldCelltagData(false);
-
-	INI.DeleteSection("Waypoints");
-	if (auto pSection = INI.AddSection("Waypoints"))
-	{
-		for (const auto& [key, value] : WaypointList)
-		{
-			int number = atoi(value);
-			int x = number / 1000 + x_move;
-			int y = number % 1000 + y_move;
-			if (!IsCoordInMap(x, y))
-				continue;
-			int valuen = x * 1000 + y;
-			INI.WriteString(pSection, key, STDHelpers::IntToString(valuen));
-		}
-	}
-	UpdateFieldWaypointData(false);
+	MapObjects::Translate(x_move, y_move);
 
 	std::vector<std::tuple<FString, FString, int, int>> smudges;
 	for (size_t i = 0; i < SmudgeDatas.size(); ++i)
@@ -265,26 +159,6 @@ bool CMapDataExt::ResizeMapExt(MapRect* const pRect)
 		}
 	}
 	UpdateFieldSmudgeData(false);
-
-	std::vector<std::tuple<FString , int, int>> terrains;
-	for (size_t i = 0; i < TerrainDatas.size(); ++i)
-	{
-		const auto& data = TerrainDatas[i];
-		if(!data.Flag)
-			terrains.emplace_back(data.TypeID, data.Y + x_move, data.X + y_move);
-	}
-	INI.DeleteSection("Terrain");
-	if (auto pSection = INI.AddSection("Terrain"))
-	{
-		for (const auto& [id, x, y] : terrains)
-		{
-			if (!IsCoordInMap(x, y))
-				continue;
-			int key = x * 1000 + y;
-			INI.WriteString(pSection, STDHelpers::IntToString(key), id);
-		}
-	}
-	UpdateFieldTerrainData(false);
 
 	for (const auto& [_, house] : Variables::RulesMap.GetSection("Houses"))
 	{

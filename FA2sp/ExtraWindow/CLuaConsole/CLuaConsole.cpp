@@ -65,10 +65,6 @@ int CLuaConsole::dragStartY = 0;
 
 bool CLuaConsole::needRedraw = false;
 bool CLuaConsole::recalculateOre = false;
-bool CLuaConsole::updateBuilding = false;
-bool CLuaConsole::updateUnit = false;
-bool CLuaConsole::updateInfantry = false;
-bool CLuaConsole::updateAircraft = false;
 bool CLuaConsole::updateNode = false;
 bool CLuaConsole::updateMinimap = false;
 bool CLuaConsole::updateTrigger = false;
@@ -76,7 +72,6 @@ bool CLuaConsole::updateAITrigger = false;
 bool CLuaConsole::updateScript = false;
 bool CLuaConsole::updateTeam = false;
 bool CLuaConsole::updateTaskforce = false;
-bool CLuaConsole::updateCellTag = false;
 bool CLuaConsole::updateVariable = false;
 bool CLuaConsole::skipBuildingUpdate = false;
 bool CLuaConsole::yoloMode = false;
@@ -219,12 +214,12 @@ void CLuaConsole::InitializeLuaState()
     Lua.set_function("local_height", []() {return CMapData::Instance->LocalSize.Height; });
     Lua.set_function("local_top", []() {return CMapData::Instance->LocalSize.Top; });
     Lua.set_function("local_left", []() {return CMapData::Instance->LocalSize.Left; });
-    Lua.set_function("waypoint_count", []() {return CINIExt::CurrentDocument->GetKeyCount("Waypoints"); });
-    Lua.set_function("unit_count", []() {return CINIExt::CurrentDocument->GetKeyCount("Units"); });
-    Lua.set_function("infantry_count", []() {return CINIExt::CurrentDocument->GetKeyCount("Infantry"); });
-    Lua.set_function("building_count", []() {return CINIExt::CurrentDocument->GetKeyCount("Structures"); });
-    Lua.set_function("aircraft_count", []() {return CINIExt::CurrentDocument->GetKeyCount("Aircraft"); });
-    Lua.set_function("terrain_count", []() {return CINIExt::CurrentDocument->GetKeyCount("Terrain"); });
+    Lua.set_function("waypoint_count", []() {return MapObjects::Objects(MapObjects::Kind::Waypoint).Size(); });
+    Lua.set_function("unit_count", []() {return MapObjects::Objects(MapObjects::Kind::Unit).Size(); });
+    Lua.set_function("infantry_count", []() {return MapObjects::Objects(MapObjects::Kind::Infantry).Size(); });
+    Lua.set_function("building_count", []() {return MapObjects::Objects(MapObjects::Kind::Building).Size(); });
+    Lua.set_function("aircraft_count", []() {return MapObjects::Objects(MapObjects::Kind::Aircraft).Size(); });
+    Lua.set_function("terrain_count", []() {return MapObjects::Objects(MapObjects::Kind::Terrain).Size(); });
     Lua.set_function("smudge_count", []() {return CINIExt::CurrentDocument->GetKeyCount("Smudge"); });
     Lua.set_function("player_count", []() {
         if (CMapData::Instance->IsMultiOnly())
@@ -234,7 +229,7 @@ void CLuaConsole::InitializeLuaState()
             {
                 FString key;
                 key.Format("%d", i);
-                if (CINIExt::CurrentDocument->TryGetString("Waypoints", key) != nullptr)
+                if (MapObjects::Objects(MapObjects::Kind::Waypoint).Find(key))
                     wp_count++;
             }
             return wp_count;
@@ -1905,15 +1900,6 @@ std::vector<std::pair<int, std::string>> CLuaConsole::ScanHighRiskOperations(con
     return results;
 }
 
-void CLuaConsole::RebuildPendingObjects()
-{
-    const int flags = (updateBuilding ? ObjectRecord::Building : 0) |
-        (updateUnit ? ObjectRecord::Unit : 0) | (updateInfantry ? ObjectRecord::Infantry : 0) |
-        (updateAircraft ? ObjectRecord::Aircraft : 0);
-    updateBuilding = updateUnit = updateInfantry = updateAircraft = false;
-    CMapDataExt::RebuildObjectFields(flags, true);
-}
-
 void CLuaConsole::OnClickRun()
 {
     CancelBrush();
@@ -2067,16 +2053,10 @@ void CLuaConsole::ExecuteScript(FString script)
     }
     LoadedINIs.clear();
     skipBuildingUpdate = false;
-    RebuildPendingObjects();
     if (updateNode)
     {
         updateNode = false;
         CMapData::Instance->UpdateFieldBasenodeData(FALSE);
-    }
-    if (updateCellTag)
-    {
-        updateCellTag = false;
-        CMapData::Instance->UpdateFieldCelltagData(FALSE);
     }
     if (updateTrigger)
     {
@@ -2152,5 +2132,4 @@ void CLuaConsole::ExecuteScript(FString script)
         redraw_window();
         needRedraw = false;
     }
-    CMapDataExt::DeleteBuildingByIniID = false;
 }

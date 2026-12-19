@@ -62,6 +62,7 @@ protected:
     static void Update(HWND& hWnd);
 
     static void OnSelchangeListbox(int index = -1);
+    static void CommitPendingEdit();
     static void OnEditchangeINIEdit();
     static void OnEditchangeSearch();
     static void OnClickNewSection();

@@ -81,6 +81,7 @@ DEFINE_HOOK(4716BB, CLoading_Draw_PowerUpFacingFix, 7)
 
 DEFINE_HOOK(4B85D0, CFinalSunDlg_CreateMap_ClearCLoadingExtData, 5)
 {
+    MapObjects::ResetDocument();
     CLoadingExt::ClearItemTypes();
     return 0;
 }
@@ -248,6 +249,7 @@ DEFINE_HOOK(49D63A, CLoading_LoadMap_ReloadGame, 5)
 
     INIIncludes::SkipBracketFix = true;
     CMapDataExt::IsLoadingMapFile = true;
+    MapObjects::ResetDocument();
     CINIOrderTracker::Clear(&CINIExt::CurrentDocument);
     CMapDataExt::MapInlineComments.clear();
     CMapDataExt::MapFrontlineComments.clear();

@@ -372,16 +372,16 @@ void CNewTeamTypes::Update(HWND& hWnd)
     ExtraWindow::ClearComboKeepText(hWaypoint);
     ExtraWindow::ClearComboKeepText(hTransportWaypoint);
     vcbTransportWaypoint.AddString("None");
-    if (auto pSection = CINIExt::CurrentDocument->GetSection("Waypoints"))
     {
-        auto& waypoints = pSection->GetEntities();
+        const auto& pool = MapObjects::Objects(MapObjects::Kind::Waypoint);
+        const auto& waypoints = pool.Ordered();
         vcbTransportWaypoint.AddBatch(waypoints.size(), [&] {
             vcbWaypoint.AddBatch(waypoints.size(), [&] {
                 FString output;
-                for (const auto& [id, coord] : waypoints)
+                for (int slot : waypoints)
                 {
-                    const int point = atoi(coord);
-                    output.Format("%s - (%d, %d)", id, point % 1000, point / 1000);
+                    const auto& wp = *pool.At(slot);
+                    output.Format("%s - (%d, %d)", wp.Key, wp.Y, wp.X);
                     vcbTransportWaypoint.AddString(output);
                     vcbWaypoint.AddString(output);
                 }
@@ -1828,14 +1828,7 @@ void CNewTeamTypes::OnClickTurnToTransportWaypoint()
 
     FString value = vcbTransportWaypoint.GetSelectedText(true);
 	FString::TrimIndex(value);
-    if (auto pCord = CINIExt::CurrentDocument->TryGetString("Waypoints", value))
-    {
-        auto second = atoi(*pCord);
-        if (second > 0)
-        {
-            CObjectSearch::MoveToMapCoord(second / 1000, second % 1000);
-        }
-    }
+    CObjectSearch::MoveToWaypoint(value);
 }
 
 void CNewTeamTypes::OnClickTurnToWaypoint()
@@ -1845,14 +1838,7 @@ void CNewTeamTypes::OnClickTurnToWaypoint()
 
     FString value = vcbWaypoint.GetSelectedText(true);
     FString::TrimIndex(value);
-    if (auto pCord = CINIExt::CurrentDocument->TryGetString("Waypoints", value))
-    {
-        auto second = atoi(*pCord);
-        if (second > 0)
-        {
-            CObjectSearch::MoveToMapCoord(second / 1000, second % 1000);
-        }
-    }
+    CObjectSearch::MoveToWaypoint(value);
 }
 
 void CNewTeamTypes::OnClickNewTeam()

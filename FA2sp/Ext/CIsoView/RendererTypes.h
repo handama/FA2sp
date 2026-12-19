@@ -133,8 +133,8 @@ namespace Renderer
 
         InfantryType() = default;
         void Init(FString_view id);
-        ImageDataClassSafe* GetImageData(const CInfantryData& obj, const LandType landType) const;
-        ImageDataClassSafe* GetShadowData(const CInfantryData& obj, const LandType landType) const;
+        ImageDataClassSafe* GetImageData(const MapObjects::Data& obj, const LandType landType) const;
+        ImageDataClassSafe* GetShadowData(const MapObjects::Data& obj, const LandType landType) const;
         ImageDataClassSafe* GetTechnoAttachmentImageData(int nFacing, bool bShadow) const;
 
         static const char* IniSection;
@@ -201,14 +201,14 @@ namespace Renderer
     {
     protected:
         bool Visible = false;
-		short IniIndex = -1;
-        void* pObjectData = nullptr;
+        const MapObjects::Data* pObjectData = nullptr;
+        uint64_t objectRevision = 0;
+        uint64_t typeEpoch = 0;
         ObjectType* pType = nullptr;
         RemapColor HouseColor;
     public:
         bool IsVisible();
         RemapColor GetHouseColor();
-        short GetIniIndex();
     };
 
     class Building : public Object
@@ -216,7 +216,7 @@ namespace Renderer
     public:
         void Reload(short index);
         void InitOnPaste(CBuildingDataFS& data, BuildingRenderData& render);
-        CBuildingDataFS* GetData();
+        const CBuildingDataFS* GetData();
         BuildingType* GetType();
         BuildingRenderData* GetRender();
         CellData* GetCellData();
@@ -242,7 +242,7 @@ namespace Renderer
     {
     public:
         void Reload(short index, FrameHouseColors* colors = nullptr);
-        CUnitDataFS* GetData();
+        const CUnitDataFS* GetData();
         VehicleType* GetType();
     };
 
@@ -250,7 +250,7 @@ namespace Renderer
     {
     public:
         void Reload(short index, FrameHouseColors* colors = nullptr);
-        CInfantryData* GetData();
+        const MapObjects::Data* GetData();
         void OffsetInfantrySubcell(int& x, int& y, int rampType = 0);
         static void OffsetInfantrySubcell(int& x, int& y, int subcell, int rampType = 0);
         InfantryType* GetType();
@@ -260,10 +260,12 @@ namespace Renderer
     {
     public:
         void Reload(short index, FrameHouseColors* colors = nullptr);
-        CAircraftDataFS* GetData();
+        const CAircraftDataFS* GetData();
         AircraftType* GetType();
     };
 
+    // Type maps are rebuilt on rules/theater changes, independently of map edits.
+    inline uint64_t TypeEpoch = 1;
     inline FHashMap<SmudgeType> SmudgeTypes;
     inline FHashMap<TerrainType> TerrainTypes;
     inline std::unordered_map<WORD, OverlayType> OverlayTypes;

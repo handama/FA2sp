@@ -51,6 +51,34 @@ std::unordered_map<ppmfc::CString, ppmfc::CString> UserScriptExt::VariablePool;
 std::vector<ppmfc::CString> UserScriptExt::Temps;
 ppmfc::CString UserScriptExt::ParamsTemp[10];
 
+// Original user scripts directly access CINI::Dict. Keep their write log and
+// parameter handling, but route the assignment through the tracked map adapter.
+DEFINE_HOOK(511F0D, CUserScripts_WriteMapKey, 7)
+{
+    GET(ppmfc::CString*, params, ESI);
+    GET_STACK(CINI*, ini, 0x58);
+    if (ini != &CINIExt::CurrentDocument) return 0;
+    CINIExt::CurrentDocument->WriteString(params[0], params[1], params[2]);
+    R->EBX(&params[2]);
+    R->EBP(&params[1]);
+    return 0x511F33;
+}
+
+DEFINE_HOOK(5120C8, CUserScripts_ReadMapKey, 11)
+{
+    GET(ppmfc::CString*, params, ESI);
+    MapObjects::BeforeAccess(R->Stack<CINI*>(0x58), params[1]);
+    return 0;
+}
+
+// Two built-in waypoint expressions bypass the generic script INI reader.
+DEFINE_HOOK_AGAIN(5135D9, CUserScripts_ReadWaypoints, 5)
+DEFINE_HOOK(512B4A, CUserScripts_ReadWaypoints, 5)
+{
+    MapObjects::Flush(MapObjects::Kind::Waypoint);
+    return 0;
+}
+
 DEFINE_HOOK(511713, CUserScripts_GetParamCount, 7)
 {
     GET(int, paramCount, EBP);
@@ -467,25 +495,25 @@ DEFINE_HOOK(516974, CUserScripts_NewFunction_SwitchID, 8)
                 UserScriptExt::Temps.push_back(STDHelpers::IntToString(CMapDataExt::TileData[CMapDataExt::GetSafeTileIndex(cell->TileIndex)].TileSet));
                 break;
             case infantry0Index:
-                UserScriptExt::Temps.push_back(STDHelpers::IntToString(cell->Infantry[0]));
+                UserScriptExt::Temps.push_back(STDHelpers::IntToString(MapObjects::Objects(MapObjects::Kind::Infantry).Ordinal(cell->Infantry[0])));
                 break;
             case infantry1Index:
-                UserScriptExt::Temps.push_back(STDHelpers::IntToString(cell->Infantry[1]));
+                UserScriptExt::Temps.push_back(STDHelpers::IntToString(MapObjects::Objects(MapObjects::Kind::Infantry).Ordinal(cell->Infantry[1])));
                 break;
             case infantry2Index:
-                UserScriptExt::Temps.push_back(STDHelpers::IntToString(cell->Infantry[2]));
+                UserScriptExt::Temps.push_back(STDHelpers::IntToString(MapObjects::Objects(MapObjects::Kind::Infantry).Ordinal(cell->Infantry[2])));
                 break;
             case aircraftIndex:
-                UserScriptExt::Temps.push_back(STDHelpers::IntToString(cell->Aircraft));
+                UserScriptExt::Temps.push_back(STDHelpers::IntToString(MapObjects::Objects(MapObjects::Kind::Aircraft).Ordinal(cell->Aircraft)));
                 break;
             case structureIndex:
-                UserScriptExt::Temps.push_back(STDHelpers::IntToString(cell->Structure));
+                UserScriptExt::Temps.push_back(STDHelpers::IntToString(MapObjects::Objects(MapObjects::Kind::Building).Ordinal(cell->Structure)));
                 break;
             case unitIndex:
-                UserScriptExt::Temps.push_back(STDHelpers::IntToString(cell->Unit));
+                UserScriptExt::Temps.push_back(STDHelpers::IntToString(MapObjects::Objects(MapObjects::Kind::Unit).Ordinal(cell->Unit)));
                 break;
             case terrainIndex:
-                UserScriptExt::Temps.push_back(STDHelpers::IntToString(cell->Terrain));
+                UserScriptExt::Temps.push_back(STDHelpers::IntToString(MapObjects::Objects(MapObjects::Kind::Terrain).Ordinal(cell->Terrain)));
                 break;
             case smudgeIndex:
             {
@@ -519,7 +547,7 @@ DEFINE_HOOK(516974, CUserScripts_NewFunction_SwitchID, 8)
                 break;
             }
             case waypointIndex:
-                UserScriptExt::Temps.push_back(STDHelpers::IntToString(cell->Waypoint));
+                UserScriptExt::Temps.push_back(STDHelpers::IntToString(MapObjects::Objects(MapObjects::Kind::Waypoint).Ordinal(cell->Waypoint)));
                 break;
             case overlay:
                 UserScriptExt::Temps.push_back(STDHelpers::IntToString(cell->Overlay));
@@ -589,6 +617,7 @@ DEFINE_HOOK(516974, CUserScripts_NewFunction_SwitchID, 8)
         }
         else {
             auto pSection = CINIExt::CurrentDocument->GetSection(section);
+            if (!pSection || index < 0 || index >= static_cast<int>(pSection->GetEntities().size())) break;
             if (auto pStr = pSection->GetKeyAt(index)) {
                 UserScriptExt::Temps.push_back(*pStr);
                 UserScriptExt::EditVaribale = true;
@@ -627,6 +656,7 @@ DEFINE_HOOK(516974, CUserScripts_NewFunction_SwitchID, 8)
         }
         else {
             auto pSection = CINIExt::CurrentDocument->GetSection(section);
+            if (!pSection || index < 0 || index >= static_cast<int>(pSection->GetEntities().size())) break;
             if (auto pStr = pSection->GetValueAt(index)) {
                 UserScriptExt::Temps.push_back(*pStr);
                 UserScriptExt::EditVaribale = true;

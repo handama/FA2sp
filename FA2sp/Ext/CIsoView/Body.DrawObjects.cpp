@@ -69,8 +69,6 @@ static std::vector<byte> shadowHeightMask;
 static std::vector<SoftwareShadow::CellHeight> cellHeightMask;
 static std::vector<char> objectOverlapMask;
 static std::vector<MapCoord> RedrawCoords;
-static std::vector<ppmfc::CString *> Celltags;
-static std::vector<const ppmfc::CString *> Waypoints;
 static std::list<BuildingRenderData> pasteObjRenders;
 static std::list<Renderer::Building> pasteBuildings;
 static std::list<CBuildingDataFS> pasteBuildingFSs;
@@ -147,14 +145,14 @@ inline static void GetUnitImageID(FString &ImageID, const CUnitDataFS &obj, cons
 {
 	if (ExtConfigs::InGameDisplay_Water)
 	{
-		if ((landType == LandType::Water || landType == LandType::Beach) && obj.IsAboveGround != "1")
+		if ((landType == LandType::Water || landType == LandType::Beach) && !obj.IsAboveGround)
 		{
 			ImageID = Variables::RulesMap.GetString(obj.TypeID, "WaterImage", obj.TypeID);
 		}
 	}
 	if (ExtConfigs::InGameDisplay_Damage)
 	{
-		int HP = atoi(obj.Health);
+		int HP = obj.Health;
 		if (static_cast<int>((CMapDataExt::ConditionYellow + 0.001f) * 256) > HP)
 		{
 			ImageID = Variables::RulesMap.GetString(obj.TypeID, "Image.ConditionYellow", ImageID);
@@ -165,7 +163,7 @@ inline static void GetUnitImageID(FString &ImageID, const CUnitDataFS &obj, cons
 		}
 		if (ExtConfigs::InGameDisplay_Water)
 		{
-			if ((landType == LandType::Water || landType == LandType::Beach) && obj.IsAboveGround != "1")
+			if ((landType == LandType::Water || landType == LandType::Beach) && !obj.IsAboveGround)
 			{
 				if (static_cast<int>((CMapDataExt::ConditionYellow + 0.001f) * 256) > HP)
 				{
@@ -672,11 +670,11 @@ static void InitAllObjects()
 			baseNodes.push_back(&node);
 		}
 	}
-	int count = CMapDataExt::BuildingDatasExt.size() 
-	+ CMapDataExt::UnitDatasExt.size() 
-	+ CMapDataExt::AircraftDatasExt.size() 
-	+ CMapData::Instance->InfantryDatas.size() 
-	+ CMapData::Instance->TerrainDatas.size() 
+	int count = MapObjects::Objects(MapObjects::Kind::Building).Capacity()
+	+ MapObjects::Objects(MapObjects::Kind::Unit).Capacity()
+	+ MapObjects::Objects(MapObjects::Kind::Aircraft).Capacity()
+	+ MapObjects::Objects(MapObjects::Kind::Infantry).Capacity()
+	+ MapObjects::Objects(MapObjects::Kind::Terrain).Capacity()
 	+ CMapData::Instance->SmudgeDatas.size() 
 	+ overlays.size() + baseNodes.size();
 
@@ -701,33 +699,33 @@ static void InitAllObjects()
 		}
 	};
 
-	for (int i = 0; i < CMapDataExt::BuildingDatasExt.size(); ++i)
+	for (int i : MapObjects::Objects(MapObjects::Kind::Building).Ordered())
 	{
-		Renderer::Buildings[i].Reload(i);
+		if (i <= SHRT_MAX) Renderer::Buildings[i].Reload(i);
 		updateProgress();
 	}
 	keepAlive();
-	for (int i = 0; i < CMapDataExt::UnitDatasExt.size(); ++i)
+	for (int i : MapObjects::Objects(MapObjects::Kind::Unit).Ordered())
 	{
-		Renderer::Vehicles[i].Reload(i);
+		if (i <= SHRT_MAX) Renderer::Vehicles[i].Reload(i);
 		updateProgress();
 	}
 	keepAlive();
-	for (int i = 0; i < CMapDataExt::AircraftDatasExt.size(); ++i)
+	for (int i : MapObjects::Objects(MapObjects::Kind::Aircraft).Ordered())
 	{
-		Renderer::Aircrafts[i].Reload(i);
+		if (i <= SHRT_MAX) Renderer::Aircrafts[i].Reload(i);
 		updateProgress();
 	}
 	keepAlive();
-	for (int i = 0; i < CMapData::Instance->InfantryDatas.size(); ++i)
+	for (int i : MapObjects::Objects(MapObjects::Kind::Infantry).Ordered())
 	{
-		Renderer::Infantries[i].Reload(i);
+		if (i <= SHRT_MAX) Renderer::Infantries[i].Reload(i);
 		updateProgress();
 	}
 	keepAlive();
-	for (int i = 0; i < CMapData::Instance->TerrainDatas.size(); ++i)
+	for (int i : MapObjects::Objects(MapObjects::Kind::Terrain).Ordered())
 	{
-		auto &obj = CMapData::Instance->TerrainDatas[i].TypeID;
+		auto &obj = MapObjects::Objects(MapObjects::Kind::Terrain).At(i)->TypeID;
 		auto pType = Renderer::GetOrCreateTerrain(obj);
 		updateProgress();
 	}
@@ -819,7 +817,7 @@ static int GetRampExtraHeight(int rampType)
 }
 
 static void DrawUnit(Renderer::VehicleType* pType, 
-	CUnitDataFS& obj, 
+	const CUnitDataFS& obj,
 	CellData* cell,
 	CIsoViewExt* pThis,
 	DDSURFACEDESC2& ddsd,
@@ -845,7 +843,7 @@ static void DrawUnit(Renderer::VehicleType* pType,
 			int x1 = x;
 			int y1 = y;
 
-			if (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround == "1")
+			if (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround)
 				y1 -= 60;
 
 			if (ImageDataClassSafe::IsValidImage(pData))
@@ -882,7 +880,7 @@ static void DrawUnit(Renderer::VehicleType* pType,
 
 		if (ImageDataClassSafe::IsValidImage(pData))
 		{
-			if (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround == "1" && !CIsoViewExt::RenderingMap)
+			if (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround && !CIsoViewExt::RenderingMap)
 			{
 				CIsoViewExt::CurrentDrawCellLocation.Height += 4;
 				CIsoViewExt::CurrentDrawCellLocation.Height = std::min(CIsoViewExt::CurrentDrawCellLocation.Height,  static_cast<short>(14));
@@ -907,7 +905,7 @@ static void DrawUnit(Renderer::VehicleType* pType,
 					CIsoViewExt::DirectXNormal(
 						x - pData->FullWidth / 2,
 						y - pData->FullHeight / 2 + 15 - (HoveringUnit ? 10 : 0) -
-							(ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround == "1" ? 60 : 0),
+							(ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround ? 60 : 0),
 						pData, NULL, isCloakable(pType) ? 0.5f : 1.0f, color, 0, true, info.aroundRedrawCell ? cell->Height : 0xFF);
 				}
 				else
@@ -915,7 +913,7 @@ static void DrawUnit(Renderer::VehicleType* pType,
 					CIsoViewExt::BlitSHPTransparent(pThis, ddsd.lpSurface, window, boundary,
 													x - pData->FullWidth / 2,
 													y - pData->FullHeight / 2 + 15 - (HoveringUnit ? 10 : 0) -
-														(ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround == "1" ? 60 : 0),
+														(ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround ? 60 : 0),
 													pData, NULL, isCloakable(pType) ? 128 : 255, color, 0, true,
 													info.aroundRedrawCell ? &objectOverlapMask : nullptr);
 				}
@@ -925,30 +923,30 @@ static void DrawUnit(Renderer::VehicleType* pType,
 			if (CIsoViewExt::DrawVeterancy)
 			{
 				auto &veter = DrawVeterancies.emplace_back();
-				int VP = atoi(obj.VeterancyPercentage);
+				int VP = obj.VeterancyPercentage;
 				veter.X = x;
-				veter.Y = y - (HoveringUnit ? 10 : 0) - (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround == "1" ? 60 : 0);
+				veter.Y = y - (HoveringUnit ? 10 : 0) - (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround ? 60 : 0);
 				veter.VP = VP;
 				veter.ID = obj.TypeID;
 			}
 
 			DrawRootAttachments(draw, pType, obj.Facing,
 									cell, ddsd.lpSurface, boundary,
-									x, y + 15 - (HoveringUnit ? 10 : 0) - (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround == "1" ? 60 : 0),
+									x, y + 15 - (HoveringUnit ? 10 : 0) - (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround ? 60 : 0),
 									color, false);
 		}
 		else
 		{
 			DrawRootAttachments([] {}, pType, obj.Facing,
 									cell, ddsd.lpSurface, boundary,
-									x, y + 15 - (HoveringUnit ? 10 : 0) - (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround == "1" ? 60 : 0),
+									x, y + 15 - (HoveringUnit ? 10 : 0) - (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround ? 60 : 0),
 									color, false);
 		}
 	}
 }
 
 static void DrawInfantry(Renderer::InfantryType* pType, 
-	CInfantryData& obj, 
+	const MapObjects::Data& obj,
 	CellData* cell,
 	CIsoViewExt* pThis,
 	DDSURFACEDESC2& ddsd,
@@ -971,7 +969,7 @@ static void DrawInfantry(Renderer::InfantryType* pType,
 			int y1 = y;
 			Renderer::Infantry::OffsetInfantrySubcell(x1, y1, subcell, rampType);
 
-			if (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround == "1")
+			if (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround)
 				y1 -= 60;
 
 			if (ImageDataClassSafe::IsValidImage(pData))
@@ -1002,14 +1000,14 @@ static void DrawInfantry(Renderer::InfantryType* pType,
 		int y1 = y;
 		Renderer::Infantry::OffsetInfantrySubcell(x1, y1, subcell, rampType);
 
-		if (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround == "1")
+		if (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround)
 		{
 			y1 -= 60;
 			CIsoViewExt::CurrentDrawCellLocation.Height += 4;
 			CIsoViewExt::CurrentDrawCellLocation.Height = std::min(CIsoViewExt::CurrentDrawCellLocation.Height,  static_cast<short>(14));
 		}
 
-		if (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround == "1" && !CIsoViewExt::RenderingMap)
+		if (ExtConfigs::InGameDisplay_Bridge && obj.IsAboveGround && !CIsoViewExt::RenderingMap)
 		{
 			if (ExtConfigs::DirectXRendering)
 			{
@@ -1049,7 +1047,7 @@ static void DrawInfantry(Renderer::InfantryType* pType,
 			if (CIsoViewExt::DrawVeterancy)
 			{
 				auto &veter = DrawVeterancies.emplace_back();
-				int VP = atoi(obj.VeterancyPercentage);
+				int VP = obj.VeterancyPercentage;
 				veter.X = x1 - 5;
 				veter.Y = y1 - 4 - 15;
 				veter.VP = VP;
@@ -1072,7 +1070,7 @@ static void DrawInfantry(Renderer::InfantryType* pType,
 }
 
 static void DrawAircraft(Renderer::AircraftType* pType, 
-	CAircraftDataFS& obj, 
+	const CAircraftDataFS& obj,
 	CellData* cell,
 	CIsoViewExt* pThis,
 	DDSURFACEDESC2& ddsd,
@@ -1121,7 +1119,7 @@ static void DrawAircraft(Renderer::AircraftType* pType,
 			if (CIsoViewExt::DrawVeterancy)
 			{
 				auto &veter = DrawVeterancies.emplace_back();
-				int VP = atoi(obj.VeterancyPercentage);
+				int VP = obj.VeterancyPercentage;
 				veter.X = x;
 				veter.Y = y;
 				veter.VP = VP;
@@ -1616,8 +1614,6 @@ static void DrawMap()
 		visibleCells.clear();
 		DrawnBaseNodes.clear();
 		RedrawCoords.clear();
-		Celltags.clear();
-		Waypoints.clear();
 		pasteObjRenders.clear();
 		pasteBuildings.clear();
 		pasteBuildingFSs.clear();
@@ -1728,7 +1724,6 @@ static void DrawMap()
 	// Footprint cells refer to the same building. Reload on its first visible
 	// cell each frame, before any of the ordered shadow and object passes.
 	std::bitset<std::size(Renderer::Buildings)> preparedBuildings;
-	short lastCellTag = -1, lastWaypoint = -1;
 	const auto bounds = GetVisibleCellBounds();
 	for (int sum = std::max(1, bounds.minSum + 1); sum < bounds.maxSum; ++sum)
 	{
@@ -1776,8 +1771,6 @@ static void DrawMap()
 									false});
 
 			cell->Flag.RedrawTerrain = false;
-			lastCellTag = std::max(lastCellTag, cell->CellTag);
-			lastWaypoint = std::max(lastWaypoint, cell->Waypoint);
 
 			if (cell->Structure >= 0 && !preparedBuildings[cell->Structure])
 			{
@@ -1803,16 +1796,10 @@ static void DrawMap()
 		}
 	}
 
-	// Indices refer to INI iteration order. Keep that exact prefix, and
-	// avoid walking either section when the viewport contains no such label.
-	if (CIsoViewExt::DrawCelltags && lastCellTag >= 0)
-		if (auto section = CINIExt::CurrentDocument->GetSection("CellTags"))
-			CellLabelEntries::Collect(section->GetEntities(), Celltags, &INIStringDict::value_type::second, lastCellTag + 1);
-	if (CIsoViewExt::DrawWaypoints && lastWaypoint >= 0)
-		if (auto section = CINIExt::CurrentDocument->GetSection("Waypoints"))
-			CellLabelEntries::Collect(section->GetEntities(), Waypoints, &INIStringDict::value_type::first, lastWaypoint + 1);
+	const auto& cellTags = MapObjects::Objects(MapObjects::Kind::CellTag);
+    const auto& waypoints = MapObjects::Objects(MapObjects::Kind::Waypoint);
 
-	auto isCellHidden = [](CellData *pCell)
+    auto isCellHidden = [](CellData *pCell)
 	{
 		return CMapDataExt::IsHiddenCell(pCell) && (!CIsoViewExt::RenderingMap || CIsoViewExt::RenderingMap && CIsoViewExt::RenderCurrentLayers);
 	};
@@ -2190,24 +2177,24 @@ static void DrawMap()
 		if (cell->Waypoint != -1 && CIsoViewExt::DrawWaypoints)
 		{
 			WaypointsToDraw.push_back(std::make_pair(MapCoord{x, y},
-													 cell->Waypoint < Waypoints.size() ? Waypoints[cell->Waypoint]->GetString() : ""));
+													 waypoints.At(cell->Waypoint) ? waypoints.At(cell->Waypoint)->Key.c_str() : ""));
 		}
 		if (info.pCold->PasteBuilding)
 		{
 			auto& obj = pasteBuildingFSs.emplace_back();
-			CMapDataExt::GetBuildingDataFS(info.pCold->PasteBuilding, obj);
+			obj = MapObjects::Parse(MapObjects::Kind::Building, {}, info.pCold->PasteBuilding);
 			auto& pasteObjRender = pasteObjRenders.emplace_back();
 			pasteObjRender.HouseColor = houseColors.Get(obj.House);
 			pasteObjRender.ID = obj.TypeID;
-			pasteObjRender.Strength = std::clamp(atoi(obj.Health), 0, 256);
+			pasteObjRender.Strength = std::clamp(obj.Health, 0, 256);
 			pasteObjRender.Y = Y;
 			pasteObjRender.X = X;
-			pasteObjRender.Facing = atoi(obj.Facing);
-			pasteObjRender.PowerUpCount = atoi(obj.Upgrades);
+			pasteObjRender.Facing = obj.Facing;
+			pasteObjRender.PowerUpCount = obj.Upgrades;
 			pasteObjRender.PowerUp1 = obj.Upgrade1;
 			pasteObjRender.PowerUp2 = obj.Upgrade2;
 			pasteObjRender.PowerUp3 = obj.Upgrade3;
-			pasteObjRender.poweredOn = obj.PoweredOn != "0";
+			pasteObjRender.poweredOn = obj.PoweredOn;
 			auto& pasteBuilding = pasteBuildings.emplace_back();
 			pasteBuilding.InitOnPaste(obj, pasteObjRender);
 			DrawBuilding(pasteBuilding.GetType(),
@@ -2400,8 +2387,8 @@ static void DrawMap()
 		{
 			if (shadow && info.pCold->PasteInfantry[i])
 			{
-				CInfantryData obj;
-				CMapDataExt::GetInfantryData(info.pCold->PasteInfantry[i], obj);
+				MapObjects::Data obj;
+				obj = MapObjects::Parse(MapObjects::Kind::Infantry, {}, info.pCold->PasteInfantry[i]);
 				auto pType = Renderer::GetOrCreateInfantry(obj.TypeID);
 				DrawInfantry(pType,
 						 obj,
@@ -2409,7 +2396,7 @@ static void DrawMap()
 						 pThis,
 						 ddsd,
 						 boundary,
-						 x, y, i, atoi(obj.SubCell),
+						 x, y, i, obj.SubCell,
 						 info,
 						 true);
 			}
@@ -2424,7 +2411,7 @@ static void DrawMap()
 					pThis,
 					ddsd,
 					boundary,
-					x, y, i, atoi(obj.SubCell),
+					x, y, i, obj.SubCell,
 					info,
 					true);
 			}
@@ -2433,7 +2420,7 @@ static void DrawMap()
 		if (shadow && info.pCold->PasteUnit)
 		{
 			CUnitDataFS obj;
-			CMapDataExt::GetUnitDataFS(info.pCold->PasteUnit, obj);
+			obj = MapObjects::Parse(MapObjects::Kind::Unit, {}, info.pCold->PasteUnit);
 			auto pType = Renderer::GetOrCreateVehicle(obj.TypeID);
 			DrawUnit(pType,
 					 obj,
@@ -2463,7 +2450,7 @@ static void DrawMap()
 		if (shadow && info.pCold->PasteAircraft)
 		{
 			CAircraftDataFS obj;
-			CMapDataExt::GetAircraftDataFS(info.pCold->PasteAircraft, obj);
+			obj = MapObjects::Parse(MapObjects::Kind::Aircraft, {}, info.pCold->PasteAircraft);
 			auto pType = Renderer::GetOrCreateAircraft(obj.TypeID);
 			DrawAircraft(pType,
 					 obj,
@@ -2501,11 +2488,11 @@ static void DrawMap()
 				info);
 		}
 		if (shadow && cell->Terrain != -1 
-			&& cell->Terrain < CMapData::Instance->TerrainDatas.size() 
+			&& MapObjects::Objects(MapObjects::Kind::Terrain).At(cell->Terrain)
 			&& CIsoViewExt::DrawTerrains
 			&& (!cellExt->IsPasteCell || !CIsoViewExt::PasteTerrains || !CIsoViewExt::PasteOverriding))
 		{
-			DrawTerrain(CMapData::Instance->TerrainDatas[cell->Terrain].TypeID,
+			DrawTerrain(MapObjects::Objects(MapObjects::Kind::Terrain).At(cell->Terrain)->TypeID,
 						pThis,
 						ddsd,
 						boundary,
@@ -2848,12 +2835,12 @@ static void DrawMap()
 				info);
 		}
 		if (cell->Terrain != -1 
-			&& cell->Terrain < CMapData::Instance->TerrainDatas.size() 
+			&& MapObjects::Objects(MapObjects::Kind::Terrain).At(cell->Terrain)
 			&& CIsoViewExt::DrawTerrains
 			&& (info.isInMap || ExtConfigs::DisplayObjectsOutside)
 			&& (!cellExt->IsPasteCell || !CIsoViewExt::PasteTerrains || !CIsoViewExt::PasteOverriding))
 		{
-			DrawTerrain(CMapData::Instance->TerrainDatas[cell->Terrain].TypeID,
+			DrawTerrain(MapObjects::Objects(MapObjects::Kind::Terrain).At(cell->Terrain)->TypeID,
 				pThis,
 				ddsd,
 				boundary,
@@ -3182,7 +3169,7 @@ static void DrawMap()
 		if (info.pCold->PasteUnit)
 		{
 			CUnitDataFS obj;
-			CMapDataExt::GetUnitDataFS(info.pCold->PasteUnit, obj);
+			obj = MapObjects::Parse(MapObjects::Kind::Unit, {}, info.pCold->PasteUnit);
 			auto pType = Renderer::GetOrCreateVehicle(obj.TypeID);
 			DrawUnit(pType,
 					 obj,
@@ -3220,7 +3207,7 @@ static void DrawMap()
 		if (info.pCold->PasteAircraft)
 		{
 			CAircraftDataFS obj;
-			CMapDataExt::GetAircraftDataFS(info.pCold->PasteAircraft, obj);
+			obj = MapObjects::Parse(MapObjects::Kind::Aircraft, {}, info.pCold->PasteAircraft);
 			auto pType = Renderer::GetOrCreateAircraft(obj.TypeID);
 			DrawAircraft(pType,
 					 obj,
@@ -3259,8 +3246,8 @@ static void DrawMap()
 		{
 			if (info.pCold->PasteInfantry[i])
 			{
-				CInfantryData obj;
-				CMapDataExt::GetInfantryData(info.pCold->PasteInfantry[i], obj);
+				MapObjects::Data obj;
+				obj = MapObjects::Parse(MapObjects::Kind::Infantry, {}, info.pCold->PasteInfantry[i]);
 				auto pType = Renderer::GetOrCreateInfantry(obj.TypeID);
 				DrawInfantry(pType,
 						 obj,
@@ -3268,7 +3255,7 @@ static void DrawMap()
 						 pThis,
 						 ddsd,
 						 boundary,
-						 x, y, i, atoi(obj.SubCell),
+						 x, y, i, obj.SubCell,
 						 info,
 						 false,
 						 houseColors.Get(obj.House));
@@ -3286,7 +3273,7 @@ static void DrawMap()
 					pThis,
 					ddsd,
 					boundary,
-					x, y, i, atoi(obj.SubCell),
+					x, y, i, obj.SubCell,
 					info,
 					false);
 				if (CIsoViewExt::RenderingScreenshot)
@@ -3607,7 +3594,7 @@ static void DrawMap()
 			auto &x = info.screenX;
 			auto &y = info.screenY;
 
-			auto drawCellTagImage = [&](const ppmfc::CString &id)
+			auto drawCellTagImage = [&](const FString &id)
 			{
 				auto itr = CMapDataExt::CustomCelltagColors.find(id);
 				if (itr != CMapDataExt::CustomCelltagColors.end())
@@ -3623,7 +3610,7 @@ static void DrawMap()
 				}
 			};
 
-			auto drawWaypointImage = [&](const ppmfc::CString &id)
+			auto drawWaypointImage = [&](const FString &id)
 			{
 				auto itr = CMapDataExt::CustomWaypointColors.find(id);
 				if (itr != CMapDataExt::CustomWaypointColors.end())
@@ -3637,9 +3624,9 @@ static void DrawMap()
 				}
 			};
 
-			if (cell->CellTag > -1 && cell->CellTag < Celltags.size())
+			if (cell->CellTag > -1 && cellTags.At(cell->CellTag))
 			{
-				auto id = Celltags[cell->CellTag];
+				const auto* id = &cellTags.At(cell->CellTag)->Tag;
 				if (id)
 				{
 					if (CIsoViewExt::DrawCellTagsFilter && !CViewObjectsExt::ObjectFilterCT.empty() && !id->IsEmpty())
@@ -3672,9 +3659,9 @@ static void DrawMap()
 				}
 			}
 
-			if (cell->Waypoint > -1 && cell->Waypoint < Waypoints.size())
+			if (cell->Waypoint > -1 && waypoints.At(cell->Waypoint))
 			{
-				auto id = Waypoints[cell->Waypoint];
+				const auto* id = &waypoints.At(cell->Waypoint)->Key;
 				if (id)
 					drawWaypointImage(*id);
 			}
@@ -3722,7 +3709,7 @@ static void DrawMap()
 			auto &x = info.screenX;
 			auto &y = info.screenY;
 
-			auto drawCellTagImage = [&](const ppmfc::CString &id)
+			auto drawCellTagImage = [&](const FString &id)
 			{
 				auto itr = CMapDataExt::CustomCelltagColors.find(id);
 				if (itr != CMapDataExt::CustomCelltagColors.end())
@@ -3744,7 +3731,7 @@ static void DrawMap()
 				}
 			};
 
-			auto drawWaypointImage = [&](const ppmfc::CString &id)
+			auto drawWaypointImage = [&](const FString &id)
 			{
 				auto itr = CMapDataExt::CustomWaypointColors.find(id);
 				if (itr != CMapDataExt::CustomWaypointColors.end())
@@ -3764,9 +3751,9 @@ static void DrawMap()
 				}
 			};
 
-			if (CellTagLocked && cell->CellTag > -1 && cell->CellTag < Celltags.size())
+			if (CellTagLocked && cell->CellTag > -1 && cellTags.At(cell->CellTag))
 			{
-				auto id = Celltags[cell->CellTag];
+				const auto* id = &cellTags.At(cell->CellTag)->Tag;
 				if (id)
 				{
 					if (CIsoViewExt::DrawCellTagsFilter && !CViewObjectsExt::ObjectFilterCT.empty() && !id->IsEmpty())
@@ -3799,9 +3786,9 @@ static void DrawMap()
 				}
 			}
 
-			if (WaypointLocked && cell->Waypoint > -1 && cell->Waypoint < Waypoints.size())
+			if (WaypointLocked && cell->Waypoint > -1 && waypoints.At(cell->Waypoint))
 			{
-				auto id = Waypoints[cell->Waypoint];
+				const auto* id = &waypoints.At(cell->Waypoint)->Key;
 				if (id)
 					drawWaypointImage(*id);
 			}

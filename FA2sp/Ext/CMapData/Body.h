@@ -3,6 +3,7 @@
 #include "MapFormat.h"
 
 #include <CMapData.h>
+#include "../../MapObjects/Host.h"
 
 #include <unordered_map>
 #include <vector>
@@ -103,67 +104,9 @@ struct VertexHeight
 	static std::set<VertexHeight> GetVerticesFromCells(const std::set<MapCoord>& coords);
 };
 
-class CBuildingDataFS
-{
-public:
-
-    FString House;
-    FString TypeID;
-    FString Health;
-    FString Y;
-    FString X;
-    FString Facing;
-    FString Tag;
-    FString AISellable;
-    FString AIRebuildable;
-    FString PoweredOn;
-    FString Upgrades;
-    FString SpotLight;
-    FString Upgrade1;
-    FString Upgrade2;
-    FString Upgrade3;
-    FString AIRepairable;
-    FString Nominal;
-    bool Deleted = false;
-};
-
-class CUnitDataFS
-{
-public:
-    FString House;
-    FString TypeID;
-    FString Health;
-    FString Y;
-    FString X;
-    FString Facing;
-    FString Status;
-    FString Tag;
-    FString VeterancyPercentage;
-    FString Group;
-    FString IsAboveGround;
-    FString FollowsIndex;
-    FString AutoNORecruitType;
-    FString AutoYESRecruitType;
-    bool Deleted = false;
-};
-
-class CAircraftDataFS
-{
-public:
-    FString House;
-    FString TypeID;
-    FString Health;
-    FString Y;
-    FString X;
-    FString Facing;
-    FString Status;
-    FString Tag;
-    FString VeterancyPercentage;
-    FString Group;
-    FString AutoNORecruitType;
-    FString AutoYESRecruitType;
-    bool Deleted = false;
-};
+using CBuildingDataFS = MapObjects::Data;
+using CUnitDataFS = MapObjects::Data;
+using CAircraftDataFS = MapObjects::Data;
 
 struct LatInfo
 {
@@ -339,7 +282,7 @@ struct TechnoAttachment
 struct CellDataExtColdData
 {
     std::vector<BaseNodeDataExt> BaseNodes;
-    // first = index of StructureIndexMap, second = index in GetBuildingTypeID 
+    // first = stable building slot, second = building type index
     std::vector<std::pair<short, short>> Structures;
 
     // first = index, second = type 
@@ -642,17 +585,11 @@ public:
     int recordedFlages = 0;
     bool exactObjectSections = false;
     INISectionSnapshot objectSections;
-    std::vector<FString> BuildingList;
-    std::vector<FString> UnitList;
-    std::vector<FString> AircraftList;
-    std::vector<FString> InfantryList;
-    FMap<FString> TerrainList;
+    std::array<MapObjects::Checkpoint, MapObjects::KindCount> objectChanges;
     std::vector<FString> SmudgeList;
     FMap<std::vector<FString>> BasenodeList;
     std::vector<FString> TunnelList;
-    FMap<FString> WaypointList;
     std::optional<FString> MaxPlayersValue;
-    FMap<FString> CelltagList;
     FMap<FString> AnnotationList;
     FMap<FString> GeometricAnnotationList;
     std::vector<EditedMarks> DrawEditedMarkList;
@@ -672,14 +609,7 @@ public:
     static ObjectRecord* ObjectRecord_HoldingPtr;
 
 private:
-    struct TerrainSlot
-    {
-        CTerrainData object;
-        int cellIndex = -1;
-        short terrainIndex = -1;
-        int terrainType = -1;
-    };
-    std::vector<TerrainSlot> terrainSlots;
+    void RecordChanges(int flags);
 };
 
 class MixedRecord : public HistoryRecord {
@@ -874,7 +804,7 @@ public:
     static std::vector<BuildingRenderData> BuildingRenderDatasFix;
     static std::vector<OverlayTypeData> OverlayTypeDatas;
     static void UpdateFieldStructureData_Optimized();
-    static void UpdateFieldStructureData_Index(int iniIndex, ppmfc::CString value = "", bool refreshCenter = true);
+
     static void SmoothAll();
     static void SmoothTileAt(int X, int Y, bool gameLAT = false);
     static bool CreateSlopeAt(int x, int y, bool IgnoreMorphable = false, bool considerRamp = false);
@@ -882,7 +812,6 @@ public:
     static void SmoothWater();
     static BuildingPowers GetStructurePower(CBuildingData object);
     static BuildingPowers GetStructurePower(ppmfc::CString value);
-    static void GetBuildingDataByIniID(int bldID, CBuildingData& data);
     static int GetSafeTileIndex(int idx);
     static bool IsBridgeTerrainTile(int tile);
     static bool IsBridgeTileSet(int tileSet);
@@ -1019,14 +948,6 @@ public:
     static void RemapableOverlay_AddBuilding(int buildingIndex, const MapCoord& center);
     static void RemapableOverlay_RemoveBuilding(int buildingIndex);
 
-    static void GetBuildingDataFS(const char* str, CBuildingDataFS& data);
-    static void GetUnitDataFS(const char* str, CUnitDataFS& data);
-    static void GetAircraftDataFS(const char* str, CAircraftDataFS& data);
-	static void GetInfantryData(const char* str, CInfantryData& data);
-	static CBuildingDataFS& GetBuildingDataFsFromMap(size_t index);
-    static CUnitDataFS& GetUnitDadaFsFromMap(size_t index);
-    static CAircraftDataFS& GetAircraftDataFsFromMap(size_t index);
-    static CInfantryData& GetInfantryDataFromMap(size_t index);
 
     static int OreValue[4];
     static std::vector<LatInfo> Tile_to_lat;
@@ -1099,9 +1020,7 @@ public:
     static int BitmapImporterHeight;
     static float ConditionYellow;
     static float ConditionRed;
-    static bool DeleteBuildingByIniID;
     static FHashMap<std::shared_ptr<Trigger>> Triggers;
-    static std::vector<short> StructureIndexMap;
     static std::vector<TubeData> Tubes;
     static RemapColor GetHouseRemapColor(const char* house, const char* colorName = nullptr);
     static void LoadHouseColors();
@@ -1161,7 +1080,4 @@ public:
     static std::set<VertexHeight> RampGeneratorAnchors;
     static int RampGeneratorAnchorHeight;
 
-    static std::vector<CUnitDataFS> UnitDatasExt;
-    static std::vector<CAircraftDataFS> AircraftDatasExt;
-    static std::vector<CBuildingDataFS> BuildingDatasExt;
 };

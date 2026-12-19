@@ -22,15 +22,16 @@ constexpr auto MakeBrightnessLUT() {
 }
 constexpr std::array<BYTE, 256> BrightnessLUT = MakeBrightnessLUT();
 
-DEFINE_HOOK(4D1E34, CMinimap_Update_NOTOPMOST, 7)
+DEFINE_HOOK(4D1DDF, CMinimap_Update_QueueLayout, 6)
 {
 	CFinalSunDlgExt::HasMinimap = true;
 	CFinalSunDlgExt::GetExtension()->CheckToolBarButton(30107, true);
 	CFinalSunDlg::Instance->GetMenu()->CheckMenuItem(30107, MF_CHECKED);
-	CFinalSunDlg::Instance->MyViewFrame.Minimap.SetWindowPos(ppmfc::CWnd::FromHandle(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
-	::PostMessage(CFinalSunDlg::Instance->MyViewFrame.Minimap, WM_APP + 100, NULL, NULL);
+	CMinimapExt::QueueLayout();
 
-	return 0;
+	// Skip the host's topmost show and synchronous paint. The popup is owned
+	// by the editor and will be shown at its final size after loading.
+	return 0x4D1E34;
 }
 
 DEFINE_HOOK(4D1B50, CMinimap_OnDraw, 7)
@@ -279,6 +280,7 @@ DEFINE_HOOK(4D1E4A, CMinimap_OnSysCommand, 5)
 	ShowWindow(CFinalSunDlg::Instance->MyViewFrame.Minimap, SW_HIDE);
 	CFinalSunDlgExt::HasMinimap = false;
 	CFinalSunDlgExt::GetExtension()->CheckToolBarButton(30107, false);
+	CFinalSunDlg::Instance->GetMenu()->CheckMenuItem(30107, MF_UNCHECKED);
 	return 0x4D1E5B;
 }
 

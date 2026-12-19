@@ -6,10 +6,12 @@ WNDPROC CMinimapExt::g_pfnOriginalMinimapProc = NULL;
 double CMinimapExt::ASPECT_RATIO = 1.0;
 int CMinimapExt::InitWidth = 100;
 double CMinimapExt::CurrentScale = 1.0;
-static bool first = true;
 
 namespace
 {
+    constexpr UINT LayoutMessage = WM_APP + 100;
+    bool layoutQueued = false;
+
     void __fastcall MinimapPostNcDestroy(CMinimap* minimap, void*)
     {
         const auto* dialog = CFinalSunDlg::Instance();
@@ -30,45 +32,62 @@ void CMinimapExt::ProgramStartupInit()
     RunTime::ResetMemoryContentAt(0x594EF4, &MinimapPostNcDestroy);
 }
 
+void CMinimapExt::QueueLayout()
+{
+    // Loading a map can request several updates in the same message loop turn.
+    const HWND minimap = CFinalSunDlg::Instance->MyViewFrame.Minimap.GetSafeHwnd();
+    if (minimap && !layoutQueued)
+        layoutQueued = ::PostMessage(minimap, LayoutMessage, 0, 0) != FALSE;
+}
+
 LRESULT CALLBACK CMinimapExt::MinimapWndProc(
     HWND hWnd,
     UINT uMsg,
     WPARAM wParam,
     LPARAM lParam)
 {
-    auto initSize = []()
-    {
-        int desiredWidth = CMapData::Instance->Size.Width * 2 * CFinalSunAppExt::ProgramScaleFactor;
-        int desiredHeight = CMapData::Instance->Size.Height * CFinalSunAppExt::ProgramScaleFactor;
-
-        CRect clientRect;
-        CFinalSunDlg::Instance->MyViewFrame.Minimap.GetClientRect(&clientRect);
-
-        CRect windowRect;
-        CFinalSunDlg::Instance->MyViewFrame.Minimap.GetWindowRect(&windowRect);
-
-        int nonClientWidth = windowRect.Width() - clientRect.Width();
-        int nonClientHeight = windowRect.Height() - clientRect.Height();
-
-        int newWindowWidth = desiredWidth + nonClientWidth;
-        int newWindowHeight = desiredHeight + nonClientHeight;
-
-        CFinalSunDlg::Instance->MyViewFrame.Minimap.MoveWindow(
-            windowRect.left,
-            windowRect.top - (first ? (desiredHeight - desiredHeight / CFinalSunAppExt::ProgramScaleFactor) : 0),
-            newWindowWidth,
-            newWindowHeight,
-            TRUE
-        );
-        first = false;
-
-        CMinimapExt::ASPECT_RATIO = (double)desiredWidth / desiredHeight;
-		CMinimapExt::InitWidth = CMapData::Instance->Size.Width * 2;
-		CMinimapExt::CurrentScale = CFinalSunAppExt::ProgramScaleFactor;
-    };
-
     switch (uMsg)
     {
+    case LayoutMessage:
+    {
+        layoutQueued = false;
+        const auto& size = CMapData::Instance->Size;
+        if (!CFinalSunDlgExt::HasMinimap || !CMapData::Instance->MapWidthPlusHeight
+            || size.Width <= 0 || size.Height <= 0)
+            return 0;
+
+        InitWidth = size.Width * 2;
+        CurrentScale = CFinalSunAppExt::ProgramScaleFactor;
+        const int width = static_cast<int>(InitWidth * CurrentScale);
+        const int height = static_cast<int>(size.Height * CurrentScale);
+        ASPECT_RATIO = static_cast<double>(width) / height;
+
+        // The initial popup has a zero-sized client and frame. Compute its
+        // borders from the style so it can be shown in one positioning call.
+        RECT frame{ 0, 0, width, height };
+        ::AdjustWindowRectEx(&frame, ::GetWindowLong(hWnd, GWL_STYLE), FALSE,
+            ::GetWindowLong(hWnd, GWL_EXSTYLE));
+        RECT position{};
+        ::GetWindowRect(hWnd, &position);
+        static bool firstLayout = true;
+        if (firstLayout)
+            position.top -= height - size.Height;
+
+        const HWND editor = CFinalSunDlg::Instance->GetSafeHwnd();
+        UINT flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        if (!::IsIconic(editor))
+            flags |= SWP_SHOWWINDOW;
+        if (::GetForegroundWindow() != editor)
+            flags |= SWP_NOZORDER;
+
+        if (::SetWindowPos(hWnd, HWND_TOP, position.left, position.top,
+            frame.right - frame.left, frame.bottom - frame.top, flags))
+        {
+            firstLayout = false;
+            ::RedrawWindow(hWnd, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME);
+        }
+        return 0;
+    }
     case WM_SIZING:
     {
         RECT* r = (RECT*)lParam;
@@ -203,18 +222,6 @@ LRESULT CALLBACK CMinimapExt::MinimapWndProc(
 
         break;
     }
-    case WM_APP + 100:
-    {
-        initSize();
-        ::PostMessage(CFinalSunDlg::Instance->MyViewFrame.Minimap, WM_APP + 101, NULL, NULL);
-        return TRUE;
-    }
-    case WM_APP + 101:
-    {
-        initSize();
-        return TRUE;
-    }
-
     default:
         if (g_pfnOriginalMinimapProc)
             return CallWindowProc(g_pfnOriginalMinimapProc, hWnd, uMsg, wParam, lParam);

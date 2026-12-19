@@ -602,6 +602,15 @@ DEFINE_HOOK(43307C, CFinalSunDlg_OnSize_Minimap, 5)
 {
     GET(UINT, nType, EAX);
 
+    // A map loaded while minimized has a sized but still hidden popup.
+    if ((nType == SIZE_RESTORED || nType == SIZE_MAXIMIZED) && CFinalSunDlgExt::HasMinimap
+        && CMapData::Instance->MapWidthPlusHeight)
+    {
+        const HWND minimap = CFinalSunDlg::Instance->MyViewFrame.Minimap.GetSafeHwnd();
+        if (minimap && !::IsWindowVisible(minimap))
+            ::ShowWindow(minimap, SW_SHOWNOACTIVATE);
+    }
+
     if (ExtConfigs::TileSetBrowserFloating && CFinalSunDlg::Instance->MyViewFrame.pTileSetBrowserFrame) {
         HWND hTileBrowser = CFinalSunDlg::Instance->MyViewFrame.pTileSetBrowserFrame->GetSafeHwnd();
         if (hTileBrowser) {

@@ -1093,7 +1093,7 @@ void CNewINIEditor::UpdateGameObject(const char* lpSectionName)
 
     if (!IsGameObject(lpSectionName) && !IsHouse(lpSectionName)) return;
     if (strcmp(lpSectionName, "Structures") == 0) {
-        CMapDataExt::UpdateFieldStructureData_RedrawMinimap();
+        CMapDataExt::RebuildObjectFields(ObjectRecord::Building);
     }
     else if (strcmp(lpSectionName, "Terrain") == 0) {
         CMapData::Instance->UpdateFieldTerrainData(false);
@@ -1108,16 +1108,16 @@ void CNewINIEditor::UpdateGameObject(const char* lpSectionName)
         CMapData::Instance->UpdateFieldSmudgeData(false);
     }
     else if (strcmp(lpSectionName, "Units") == 0) {
-        CMapDataExt::UpdateFieldUnitData_RedrawMinimap();
+        CMapDataExt::RebuildObjectFields(ObjectRecord::Unit);
     }
     else if (strcmp(lpSectionName, "CellTags") == 0) {
         CMapData::Instance->UpdateFieldCelltagData(false);
     }
     else if (strcmp(lpSectionName, "Aircraft") == 0) {
-        CMapDataExt::UpdateFieldAircraftData_RedrawMinimap();
+        CMapDataExt::RebuildObjectFields(ObjectRecord::Aircraft);
     }
     else if (strcmp(lpSectionName, "Infantry") == 0) {
-        CMapDataExt::UpdateFieldInfantryData_RedrawMinimap();
+        CMapDataExt::RebuildObjectFields(ObjectRecord::Infantry);
     }
     else if (strcmp(lpSectionName, "Annotations") == 0) {
         CMapDataExt::UpdateAnnotation();
@@ -1137,10 +1137,7 @@ void CNewINIEditor::UpdateGameObject(const char* lpSectionName)
 
 void CNewINIEditor::UpdateAllGameObject()
 {
-    CMapDataExt::UpdateFieldStructureData_RedrawMinimap();
-    CMapDataExt::UpdateFieldUnitData_RedrawMinimap();
-    CMapDataExt::UpdateFieldAircraftData_RedrawMinimap();
-    CMapDataExt::UpdateFieldInfantryData_RedrawMinimap();
+    CMapDataExt::RebuildObjectFields();
     CMapData::Instance->UpdateFieldTerrainData(false);
     CMapData::Instance->UpdateFieldWaypointData(false);
     CMapData::Instance->UpdateFieldSmudgeData(false);

@@ -1,4 +1,6 @@
 #include "Body.h"
+#include "../CLoading/AssetLookup.h"
+#include <chrono>
 
 #include "../../Helpers/Translations.h"
 #include "../../Helpers/STDHelpers.h"
@@ -150,6 +152,7 @@ struct TreeStateItem
 
 static std::vector<TreeStateItem> g_TreeState;
 static bool g_InsideRedraw = false;
+static std::unordered_map<std::string, int> g_ThumbnailIndices;
 
 static std::string ThumbnailDirectory()
 {
@@ -172,28 +175,36 @@ HTREEITEM CViewObjectsExt::InsertString(const char* pString, DWORD dwItemData,
     
     if (ExtConfigs::TreeViewCameo_Display)
     {
+        // Several entries can use the same on-disk thumbnail. Indices
+        // belong to this image list and must never survive its replacement.
+        auto loadIcon = [&](const std::string& path, COLORREF mask)
+        {
+            if (g_InsideRedraw)
+            {
+                if (auto it = g_ThumbnailIndices.find(path); it != g_ThumbnailIndices.end())
+                {
+                    this->GetTreeCtrl().SetItemImage(item, it->second, it->second);
+                    return true;
+                }
+            }
+            CBitmap bitmap;
+            if (!CLoadingExt::LoadBMPToCBitmap(path.c_str(), bitmap))
+                return false;
+            const int index = m_ImageList.Add(&bitmap, mask);
+            if (g_InsideRedraw && index >= 0)
+                g_ThumbnailIndices.emplace(path, index);
+            this->GetTreeCtrl().SetItemImage(item, index, index);
+            return true;
+        };
         if (pOriString)
         {
             std::string pics = CFinalSunAppExt::ExePathExt;
-            pics += "\\pics";
-            if (fs::exists(pics) && fs::is_directory(pics))
-            {
-                pics += "\\";
-                pics += pOriString;
-                pics += ".bmp";
-                if (fs::exists(pics))
-                {
-                    CBitmap cBitmap;
-                    if (CLoadingExt::LoadBMPToCBitmap(pics.c_str(), cBitmap))
-                    {
-                        int index = m_ImageList.Add(&cBitmap, RGB(255, 255, 255));
-                        this->GetTreeCtrl().SetItemImage(item, index, index);
-                        return item;
-                    }
-                }
-            }   
+            pics += "\\pics\\";
+            pics += pOriString;
+            pics += ".bmp";
+            if (loadIcon(pics, RGB(255, 255, 255)))
+                return item;
         }
-    
         if (InsertingSpecialBitmap)
         {
             CIsoViewExt::ScaleBitmap(&SpecialBitmap, ExtConfigs::TreeViewCameo_Size, RGB(255, 255, 255), true, false);
@@ -219,16 +230,8 @@ HTREEITEM CViewObjectsExt::InsertString(const char* pString, DWORD dwItemData,
                 std::string path = ThumbnailDirectory();
                 path += "\\";
                 path += fileName;
-                if (fs::exists(path))
-                {
-                    CBitmap cBitmap;
-                    if (CLoadingExt::LoadBMPToCBitmap(path.c_str(), cBitmap))
-                    {
-                        int index = m_ImageList.Add(&cBitmap, RGB(255, 0, 255));
-                        this->GetTreeCtrl().SetItemImage(item, index, index);
-                        return item;
-                    }
-                }
+                if (loadIcon(path, RGB(255, 0, 255)))
+                    return item;
 
                 ImageDataClass data;
                 data.pImageBuffer = subTile.ImageData;
@@ -306,16 +309,8 @@ HTREEITEM CViewObjectsExt::InsertString(const char* pString, DWORD dwItemData,
             }
             path += "\\";
             path += fileName;
-            if (fs::exists(path))
-            {
-                CBitmap cBitmap;
-                if (CLoadingExt::LoadBMPToCBitmap(path.c_str(), cBitmap))
-                {
-                    int index = m_ImageList.Add(&cBitmap, RGB(255, 0, 255));
-                    this->GetTreeCtrl().SetItemImage(item, index, index);
-                    return item;
-                }
-            }
+            if (loadIcon(path, RGB(255, 0, 255)))
+                return item;
             if (InsertingOverlay > -1)
             {
                 auto imageName = CLoadingExt::GetOverlayName(InsertingOverlay, InsertingOverlayData);
@@ -458,37 +453,16 @@ int CViewObjectsExt::PropagateFirstNonZeroIcon(HTREEITEM hItem)
     int image = 0, selected = 0;
     tree.GetItemImage(hItem, image, selected);
 
-    if (image != 0)
-        return image;
-
-    HTREEITEM hChild = tree.GetChildItem(hItem);
-    while (hChild)
+    for (HTREEITEM child = tree.GetChildItem(hItem); child; child = tree.GetNextSiblingItem(child))
     {
-        int childIcon = PropagateFirstNonZeroIcon(hChild);
-        if (childIcon != 0)
+        const int childIcon = PropagateFirstNonZeroIcon(child);
+        if (!image && childIcon)
         {
-            tree.SetItemImage(hItem, childIcon, childIcon);
-            return childIcon;
+            image = childIcon;
+            tree.SetItemImage(hItem, image, image);
         }
-
-        hChild = tree.GetNextSiblingItem(hChild);
     }
-    return 0;
-}
-
-void CViewObjectsExt::UpdateTreeIconsForSubtree(HTREEITEM hItem)
-{
-    if (!hItem) return;
-    auto& tree = this->GetTreeCtrl();
-
-    HTREEITEM hChild = tree.GetChildItem(hItem);
-    while (hChild)
-    {
-        UpdateTreeIconsForSubtree(hChild);
-        hChild = tree.GetNextSiblingItem(hChild);
-    }
-
-    PropagateFirstNonZeroIcon(hItem);
+    return image;
 }
 
 void CViewObjectsExt::Redraw()
@@ -501,7 +475,13 @@ void CViewObjectsExt::Redraw()
         return;
     }
 
+    const auto start = std::chrono::steady_clock::now();
+    AssetLookup::Batch assets("Object browser");
     g_InsideRedraw = true;
+    const auto hTree = this->GetTreeCtrl().GetSafeHwnd();
+    const bool redraw = (::GetWindowLong(hTree, GWL_STYLE) & WS_VISIBLE) != 0;
+    if (redraw)
+        ::SendMessage(hTree, WM_SETREDRAW, FALSE, 0);
 
 	if (ExtConfigs::TreeViewCameo_Display)
     {
@@ -509,7 +489,7 @@ void CViewObjectsExt::Redraw()
         if (m_ImageList.GetSafeHandle())
             m_ImageList.DeleteImageList();
 
-        m_ImageList.Create(ExtConfigs::TreeViewCameo_Size, ExtConfigs::TreeViewCameo_Size, ILC_COLOR24 | ILC_MASK, 4, 4);
+        m_ImageList.Create(ExtConfigs::TreeViewCameo_Size, ExtConfigs::TreeViewCameo_Size, ILC_COLOR24 | ILC_MASK, 128, 128);
         HBITMAP hBmp = (HBITMAP)LoadImage(static_cast<HINSTANCE>(FA2sp::hInstance), MAKEINTRESOURCE(1002),
             IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
         CBitmap cBitmap;
@@ -536,7 +516,7 @@ void CViewObjectsExt::Redraw()
     }
 
     AddedItemCount = 0;
-    for (auto root : ExtNodes)
+    for (auto& root : ExtNodes)
         root = NULL;
     this->GetTreeCtrl().DeleteAllItems();
 
@@ -568,12 +548,20 @@ void CViewObjectsExt::Redraw()
         HTREEITEM hItem = this->GetTreeCtrl().GetRootItem();
         while (hItem)
         {
-            UpdateTreeIconsForSubtree(hItem);
+            PropagateFirstNonZeroIcon(hItem);
             hItem = this->GetTreeCtrl().GetNextSiblingItem(hItem);
         }
     }
 
-    Logger::Raw("[CViewObjectsExt] Redraw TreeView_ViewObjects done. %d labels loaded.\n", AddedItemCount);
+    g_ThumbnailIndices.clear();
+    if (redraw)
+    {
+        ::SendMessage(hTree, WM_SETREDRAW, TRUE, 0);
+        ::InvalidateRect(hTree, nullptr, TRUE);
+    }
+    const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
+    Logger::Raw("[CViewObjectsExt] Redraw TreeView_ViewObjects done. %d labels loaded. %.2f ms.\n",
+        AddedItemCount, elapsed.count());
 
     // must be here to load after tile view refresh
     if (CTerrainGenerator::GetHandle())

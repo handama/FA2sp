@@ -2,6 +2,7 @@
 
 #include "../../Helpers/Translations.h"
 #include "../../Helpers/STDHelpers.h"
+#include "../../Helpers/ReferenceParameters.h"
 #include "../../Ext/CMapData/Body.h"
 #include "../../Ext/CFinalSunDlg/Body.h"
 #include "../../FA2sp.h"
@@ -761,30 +762,15 @@ void CMapValidatorExt::ValidateEmptyTeamTrigger(BOOL& result)
 	ppmfc::CString Format2 = this->FetchLanguageString(
 		"MV_ValidateEmptyTeamTriggerAction", "Action - %1 has wrong Team params! Please check.");
 
-	auto getLoadSectionName = [](const ppmfc::CString& index) {
-			ppmfc::CString result = "";
-			if (atoi(index) < 500)
-				return index;
-			if (auto pSectionNewParamTypes = CINI::FAData().GetSection("NewParamTypes"))
-			{
-				auto atoms3 = STDHelpers::SplitString(CINI::FAData().GetString("NewParamTypes", index), 4);
-				result = atoms3[0];
-			}
-			return result;
-		};
-	auto isTeam = [](const ppmfc::CString& param)
+	ReferenceParameters parameters(CINI::FAData(), ExtraWindow::GetTranslatedSectionName);
+	FHashSet teamIDs;
+	if (auto* section = CINIExt::CurrentDocument->GetSection("TeamTypes"))
 	{
-		return param == "15" || param == "TeamTypes";
-	};
-	auto teamExists = [](ppmfc::CString team) {
-			if (auto pSection = CINIExt::CurrentDocument->GetSection("TeamTypes")) {
-				for (auto& pair : pSection->GetEntities()) {
-					if (pair.second == team)
-						return true;
-				}
-			}
-			return false;
-		};
+		teamIDs.reserve(section->GetEntities().size());
+		for (const auto& [key, id] : section->GetEntities())
+			teamIDs.emplace(id);
+	}
+	const auto missingTeam = [&](const FString& id) { return !teamIDs.contains(id); };
 
 	for (auto& triggerPair : CMapDataExt::Triggers)
 	{
@@ -793,35 +779,11 @@ void CMapValidatorExt::ValidateEmptyTeamTrigger(BOOL& result)
 		int badAction = -1;
 		for (size_t i = 0; i < trigger->Events.size(); ++i)
 		{
-			auto& thisEvent = trigger->Events[i];
-			auto eventInfos = FString::SplitString(CINI::FAData->GetString(ExtraWindow::GetTranslatedSectionName("EventsRA2"), thisEvent.EventNum, "MISSING,0,0,0,0,MISSING,0,1,0"), 8);
-			FString paramType[2];
-			paramType[0] = eventInfos[1];
-			paramType[1] = eventInfos[2];
-			std::vector<FString> pParamTypes[2];
-			pParamTypes[0] = FString::SplitString(CINI::FAData->GetString(ExtraWindow::GetTranslatedSectionName("ParamTypes"), paramType[0], "MISSING,0"));
-			pParamTypes[1] = FString::SplitString(CINI::FAData->GetString(ExtraWindow::GetTranslatedSectionName("ParamTypes"), paramType[1], "MISSING,0"));
-			FString thisTeam = "-1";
-			if (thisEvent.Params[0] == "2")
+			const auto& event = trigger->Events[i];
+			if (parameters.MatchEvent(event.EventNum, event.Params, ReferenceParameters::Kind::Team, missingTeam))
 			{
-				if (isTeam(getLoadSectionName(pParamTypes[0][1])))
-				{
-					thisTeam = thisEvent.Params[1];
-					if (!teamExists(thisTeam) && badEvent < 0) badEvent = (int)i;
-				}
-				if (isTeam(getLoadSectionName(pParamTypes[1][1])))
-				{
-					thisTeam = thisEvent.Params[2];
-					if (!teamExists(thisTeam) && badEvent < 0) badEvent = (int)i;
-				}
-			}
-			else
-			{
-				if (isTeam(getLoadSectionName(pParamTypes[1][1])))
-				{
-					thisTeam = thisEvent.Params[1];
-					if (!teamExists(thisTeam) && badEvent < 0) badEvent = (int)i;
-				}
+				badEvent = static_cast<int>(i);
+				break;
 			}
 		}
 		if (badEvent >= 0)
@@ -833,25 +795,11 @@ void CMapValidatorExt::ValidateEmptyTeamTrigger(BOOL& result)
 
 		for (size_t actionIndex = 0; actionIndex < trigger->Actions.size(); ++actionIndex)
 		{
-			auto& thisAction = trigger->Actions[actionIndex];
-			auto actionInfos = FString::SplitString(CINI::FAData->GetString(ExtraWindow::GetTranslatedSectionName("ActionsRA2"), thisAction.ActionNum, "MISSING,0,0,0,0,0,0,0,0,0,MISSING,0,1,0"), 13);
-			FString thisTeam = "-1";
-			FString paramType[7];
-			for (int i = 0; i < 7; i++)
-				paramType[i] = actionInfos[i + 1];
-
-			std::vector<FString> pParamTypes[6];
-			for (int i = 0; i < 6; i++)
-				pParamTypes[i] = FString::SplitString(CINI::FAData->GetString(ExtraWindow::GetTranslatedSectionName("ParamTypes"), paramType[i], "MISSING,0"));
-
-			for (int i = 0; i < 6; i++)
+			const auto& action = trigger->Actions[actionIndex];
+			if (parameters.GetAction(action.ActionNum).Matches(action.Params, ReferenceParameters::Kind::Team, missingTeam))
 			{
-				auto& param = pParamTypes[i];
-				if (isTeam(getLoadSectionName(param[1])))
-				{
-					thisTeam = thisAction.Params[i];
-					if (!teamExists(thisTeam) && badAction < 0) badAction = (int)actionIndex;
-				}
+				badAction = static_cast<int>(actionIndex);
+				break;
 			}
 		}
 		if (badAction >= 0)

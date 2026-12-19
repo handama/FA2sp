@@ -28,7 +28,16 @@ DEFINE_HOOK(51CD20, CViewObjects_Redraw, 7)
         if (CViewObjectsExt::RedrawCalledCount % 2 == 0)
             return 0x523173;
         GET(CViewObjectsExt*, pThis, ECX);
+        const HWND tree = pThis->GetTreeCtrl().GetSafeHwnd();
+        if (CViewObjectsExt::LoadingBrowser && tree && tree == CViewObjectsExt::LoadedBrowser &&
+            pThis->GetTreeCtrl().GetCount() != 0)
+        {
+            CViewObjectsExt::SetBrowserLoad(false);
+            return 0x523173;
+        }
         pThis->Redraw();
+        if (CViewObjectsExt::LoadingBrowser)
+            CViewObjectsExt::LoadedBrowser = tree;
         return 0x523173;
     }
     return 0;

@@ -105,6 +105,9 @@
     <ClInclude Include="FA2sp\Ext\CLoading\Body.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="FA2sp\Ext\CLoading\AssetLookup.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="FA2sp\Miscs\MapLighting.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -166,6 +169,9 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="FA2sp\Ext\CMapData\IndexedCellStore.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\Ext\CMapData\MinimapObjects.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="FA2sp\Ext\CFinalSunApp\Body.h">
@@ -324,6 +330,21 @@
     <ClInclude Include="FA2sp\Helpers\FString.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="FA2sp\Helpers\MapLabelLookup.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\Helpers\IndexedIniEntries.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\Helpers\ReferenceParameters.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\Helpers\ReferenceIndex.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\Helpers\IniOutput.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="FA2sp\ExtraWindow\CNewEasterEgg\CNewEasterEgg.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -394,6 +415,9 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="FA2sp\Ext\CIsoView\OrderedQuadPass.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\Ext\CIsoView\BaseTilePixels.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="FA2sp\Ext\CIsoView\RenderPreparation.h">
@@ -587,6 +611,9 @@
     <ClCompile Include="FA2sp\Ext\CLoading\Body.LoadObjects.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="FA2sp\Ext\CLoading\AssetLookup.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="FA2sp\Miscs\AudioBagSound.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
@@ -765,6 +792,9 @@
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="FA2sp\Helpers\CINIOrderTracker.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="FA2sp\Helpers\ReferenceIndex.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="FA2sp\Helpers\STDHelpers.cpp">

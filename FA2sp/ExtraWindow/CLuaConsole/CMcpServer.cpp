@@ -1236,10 +1236,7 @@ void CMcpServer::HandleRunLua(MCPRequest* req)
             body; \
         }
 
-    REDRAW_IF(updateBuilding, CMapDataExt::UpdateFieldStructureData_RedrawMinimap());
-    REDRAW_IF(updateUnit,      CMapDataExt::UpdateFieldUnitData_RedrawMinimap());
-    REDRAW_IF(updateInfantry,  CMapDataExt::UpdateFieldInfantryData_RedrawMinimap());
-    REDRAW_IF(updateAircraft,  CMapDataExt::UpdateFieldAircraftData_RedrawMinimap());
+    CLuaConsole::RebuildPendingObjects();
     REDRAW_IF(updateNode,      CMapData::Instance->UpdateFieldBasenodeData(FALSE));
     REDRAW_IF(updateCellTag,   CMapData::Instance->UpdateFieldCelltagData(FALSE));
 

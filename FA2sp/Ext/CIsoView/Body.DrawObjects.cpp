@@ -11,6 +11,7 @@
 #include "../CIsoView/Body.h"
 #include "../CIsoView/DirectXCore.h"
 #include "../CLoading/Body.h"
+#include "../CLoading/AssetLookup.h"
 #include "../CMapData/Body.h"
 #include "../CTileSetBrowserFrame/Body.h"
 #include "RendererTypes.h"
@@ -1573,6 +1574,9 @@ static void DrawMap()
 
 	DDBoundary boundary{ddsd.dwWidth, ddsd.dwHeight, ddsd.lPitch};
 
+	// Share file resolutions only across the draw that loads the visible
+	// objects for a new document. Ordinary frames keep no lookup state.
+	std::optional<AssetLookup::Batch> firstPass;
 	// clear static containers, init some game logics
 	{
 		if (CLoadingExt::ObjectsNeedReloaded)
@@ -1580,6 +1584,7 @@ static void DrawMap()
 			CIsoViewExt::MouseCenterPosition = {-1919810, -1919810};
 			InitAllObjects();
 			CLoadingExt::ObjectsNeedReloaded = false;
+			firstPass.emplace("First visible objects");
 			CTileSetBrowserFrameExt::RefreshWindows();
 			if (ExtConfigs::HiDPIAwareness_ScaleIsoView && !CIsoViewExt::RenderingMap && ExtConfigs::DirectXRendering)
 				CIsoViewExt::GetExtension()->Zoom(0.0, true);
@@ -2119,6 +2124,9 @@ static void DrawMap()
 			}
 		}
 	}
+
+	if (CIsoViewExt::DirectXReady())
+		CIsoViewExt::g_pDX->ReportFirstTerrainPass();
 
 	// loop2: smudges
 	for (const auto &info : visibleCells)
@@ -3475,14 +3483,12 @@ static void DrawMap()
 	}
 	if (CIsoViewExt::RockCells)
 	{
-		auto thisTheater = CINIExt::CurrentDocument().GetString("Map", "Theater");
 		auto Map = &CMapData::Instance();
-		for (int i = 0; i < Map->CellDataCount; i++)
+		RenderPreparation::ForEachVisibleIndex(Map->MapWidthPlusHeight, Map->CellDataCount, bounds,
+			[&](int i, int x, int y)
 		{
 			auto cell = &Map->CellDatas[i];
 			auto &cellExt = CMapDataExt::CellDataExts[i];
-			int x = i % Map->MapWidthPlusHeight;
-			int y = i / Map->MapWidthPlusHeight;
 			int tileIndex = cell->TileIndex;
 			if (tileIndex == 65535)
 				tileIndex = 0;
@@ -3506,7 +3512,7 @@ static void DrawMap()
 					}
 				}
 			}
-		}
+		});
 	}
 	if (CTerrainGenerator::RangeFirstCell.X > -1 && CTerrainGenerator::RangeSecondCell.X > -1 && (!CIsoViewExt::RenderingMap || CIsoViewExt::RenderingMap && CIsoViewExt::RenderCurrentLayers))
 	{

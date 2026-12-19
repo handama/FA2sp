@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "AssetLookup.h"
 
 #include <CFinalSunApp.h>
 #include <CMixFile.h>
@@ -52,29 +53,11 @@ const std::vector<FString>& CLoadingExt::GetExtraDirectories()
 	return s_extraDirectories;
 }
 
-bool CLoadingExt::FindInExtraDirectories(const char* filename, FString* outPath)
-{
-	std::ifstream fin;
-	for (const auto& dir : GetExtraDirectories())
-	{
-		FString path = dir;
-		path += filename;
-		fin.open(path, std::ios::in | std::ios::binary);
-		if (fin.is_open())
-		{
-			fin.close();
-			if (outPath)
-				*outPath = path;
-			return true;
-		}
-	}
-	return false;
-}
-
 bool CLoadingExt::InitMixFilesFix()
 {
 	HasMdFile = true;
 	CLoadingExt::Ra2dotMixes.clear();
+	AssetLookup::Invalidate();
 	CLoadingExt::NotFoundFiles.clear();
 
 	// Force [ExtraDirectories] to be re-parsed on every initialization

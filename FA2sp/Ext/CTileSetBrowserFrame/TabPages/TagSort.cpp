@@ -93,59 +93,29 @@ void TagSort::LoadAllTriggers()
         }
     }
     TriggerTags.clear();
-    if (auto pObjSection = CINIExt::CurrentDocument->GetSection("Triggers"))
-    {
-        for (auto& pair : pObjSection->GetEntities())
-        {
-            auto atoms = FString::SplitString(pair.second);
-            if (atoms.size() > 2)
-            {
-                if (atoms[1] != "<none>")
-                {
-                    for (auto& pair2 : pObjSection->GetEntities())
-                    {
-                        if (atoms[1] == pair2.first)
-                        {
-                            TriggerTags[pair.first] = pair2.first;
-                            break;
-                        }   
-                    } 
-                }    
-            }
-        }
-    }
     TriggerTagsParent.clear();
-    if (auto pObjSection = CINIExt::CurrentDocument->GetSection("Triggers"))
-    {
-        for (auto& pair : pObjSection->GetEntities())
-        {
-            auto atoms = FString::SplitString(pair.second);
-            if (atoms.size() > 2)
-            {
-                if (atoms[1]!= "<none>")
-                    TriggerTagsParent[atoms[1]].push_back(pair.first);
-            }
-        }
-    }
     TagTriggers.clear();
-    if (auto pObjSection = CINIExt::CurrentDocument->GetSection("Tags"))
+    if (auto* section = CINIExt::CurrentDocument->GetSection("Triggers"))
     {
-        for (auto& pair : pObjSection->GetEntities())
+        auto& triggers = section->GetEntities();
+        for (const auto& [id, value] : triggers)
         {
-            auto atoms = FString::SplitString(pair.second);
-            if (atoms.size() > 2)
+            const auto atoms = FString::SplitString(value);
+            if (atoms.size() < 3 || atoms[1] == "<none>")
+                continue;
+
+            // Parent references are retained even for a missing target.
+            TriggerTagsParent[atoms[1]].push_back(id);
+            if (triggers.find(atoms[1]) != triggers.end())
+                TriggerTags[id] = atoms[1];
+        }
+        if (auto* tags = CINIExt::CurrentDocument->GetSection("Tags"))
+        {
+            for (const auto& [id, value] : tags->GetEntities())
             {
-                if (auto pObjSection = CINIExt::CurrentDocument->GetSection("Triggers"))
-                {
-                    for (auto& pair2 : pObjSection->GetEntities())
-                    {
-                        if (atoms[2] == pair2.first)
-                        {
-                            TagTriggers[pair.first] = pair2.first;
-                            break;
-                        }
-                    }
-                }
+                const auto atoms = FString::SplitString(value);
+                if (atoms.size() >= 3 && triggers.find(atoms[2]) != triggers.end())
+                    TagTriggers[id] = atoms[2];
             }
         }
     }

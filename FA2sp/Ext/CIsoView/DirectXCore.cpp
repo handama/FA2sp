@@ -8,6 +8,7 @@
 #include "../CLoading/Body.h"
 #include "Body.h"
 #include "DirectXCore.h"
+#include "BaseTilePixels.h"
 #include "../../Miscs/Palettes.h"
 #include <glad/glad.h>
 
@@ -354,8 +355,20 @@ void DirectXCore::RemoveTexturesFor(const void* pData)
     }
 }
 
+void DirectXCore::ReportFirstTerrainPass()
+{
+    if (m_reportTerrainPass && !m_tileTextureMap.empty())
+    {
+        Logger::Debug("[Perf] First terrain pass: %u base textures.\n",
+            static_cast<unsigned>(m_tileTextureMap.size()));
+        m_reportTerrainPass = false;
+    }
+}
+
 void DirectXCore::ClearTileTextures()
 {
+    m_tileTextureGeneration = ++s_nextTileGeneration;
+    m_reportTerrainPass = true;
     if (m_bUseOpenGL)
     {
         for (auto &[k, v] : m_tileTextureMap)
@@ -368,6 +381,8 @@ void DirectXCore::ClearTileTextures()
 
 void DirectXCore::Cleanup()
 {
+    m_tileTextureGeneration = ++s_nextTileGeneration;
+    m_reportTerrainPass = true;
     m_drawCommands.clear();
     m_textureMap.clear();
     m_bitmapTextureMap.clear();
@@ -2547,7 +2562,7 @@ TextureResource *DirectXCore::LoadTexture(const ImageDataView &view, RemapColor 
     return ret;
 }
 
-TextureResource *DirectXCore::LoadTileTexture(CTileBlockClass *tileBlock, const ImageDataView &view)
+TextureResource *DirectXCore::LoadTileTexture(CTileBlockClass *tileBlock, const Palette &palette)
 {
     auto [itr, inserted] = m_tileTextureMap.try_emplace(tileBlock);
     if (!inserted)
@@ -2555,21 +2570,11 @@ TextureResource *DirectXCore::LoadTileTexture(CTileBlockClass *tileBlock, const 
     if (!tileBlock)
         return nullptr;
     auto texRes = std::make_unique<TextureResource>();
-    texRes->sourceView = view;
+    constexpr int w = BaseTilePixels::Width, h = BaseTilePixels::Height;
+    texRes->sourceView = {w, h, nullptr, nullptr, &palette, ImageDataView::TileBlockData, tileBlock};
     texRes->bIsIndexTexture = false;
-    int w = view.FullWidth, h = view.FullHeight;
-    std::vector<uint32_t> rgbaData(w * h);
-    for (int y = 0; y < h; ++y)
-    {
-        for (int x = 0; x < w; ++x)
-        {
-            unsigned char idx = view.pImageBuffer[y * w + x];
-            unsigned char opacity = idx == 0 ? 0 : 255;
-            BGRStruct color = view.pPalette->Data[idx];
-            uint32_t rgba = (color.R << 0) | (color.G << 8) | (color.B << 16) | (opacity << 24);
-            rgbaData[y * w + x] = rgba;
-        }
-    }
+    BaseTilePixels::Pixels rgbaData;
+    BaseTilePixels::Expand(*tileBlock, palette, CIsoViewExt::TilePixels, rgbaData);
 
     // === OpenGL path ===
     if (m_bUseOpenGL)

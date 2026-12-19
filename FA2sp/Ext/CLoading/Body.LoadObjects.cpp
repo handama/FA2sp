@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "AssetLookup.h"
 
 #include <CINI.h>
 #include <CMixFile.h>
@@ -45,10 +46,6 @@ std::unordered_map<WORD, WORD> CLoadingExt::OverlayDataLimits;
 int CLoadingExt::TallestBuildingHeight = 0;
 bool CLoadingExt::ObjectsNeedReloaded = true;
 FHashSet CLoadingExt::NotFoundFiles;
-std::unordered_map<std::string, std::vector<unsigned char>> CLoadingExt::g_cache[2];
-std::unordered_map<std::string, uint64_t> CLoadingExt::g_cacheTime[2];
-uint64_t CLoadingExt::g_lastCleanup = 0;
-
 FHashMap<std::unique_ptr<ImageDataClassSafe>> CLoadingExt::CurrentFrameImageDataMap;
 FHashMap<std::unique_ptr<ImageDataClassSafe>> CLoadingExt::ImageDataMap;
 FHashMap<std::vector<std::unique_ptr<ImageDataClassSafe>>> CLoadingExt::BuildingClipsImageDataMap;
@@ -313,7 +310,8 @@ void CLoadingExt::LoadObjects(const FString& ID, GameObjectType eItemType)
 
 	if (eItemType == CLoadingExt::GameObjectType::Unknown)
 		eItemType = GetItemType(ID);
-	if (eItemType != CLoadingExt::GameObjectType::Unknown)
+	AssetLookup::Batch assets;
+	if (eItemType != CLoadingExt::GameObjectType::Unknown && AssetLookup::Verbose())
 		Logger::Debug("CLoadingExt::LoadObjects loading: %s\n", ID);
 
 	switch (eItemType)
@@ -364,11 +362,14 @@ void CLoadingExt::ClearItemTypes(bool releaseNonsurfaces)
 {
 	if (releaseNonsurfaces)
 	{
+		AssetLookup::Invalidate();
 		ObjectTypes.clear();
 		LoadedObjects.clear();
 		LoadedPreviewObjects.clear();
 		LoadedOverlays.clear();
 		SwimableInfantries.clear();
+		// Tile records borrow extra images and palettes owned by this batch.
+		CMapDataExt::TileBlockDataExt.clear();
 		ImageDataMap.clear();
 		AvailableFacings.clear();
 		ExtTilts.clear();
@@ -3894,71 +3895,6 @@ void CLoadingExt::SetGenericTheaterLetter(FString& string)
 	string.SetAt(1, 'G');
 }
 
-int CLoadingExt::HasFileMix(FString filename, int nMix)
-{
-	FString filepath;
-	std::ifstream fin;
-
-	filepath = CFinalSunApp::ExePath();
-	filepath += "Resources\\HighPriority\\";
-	filepath += filename;
-	fin.open(filepath, std::ios::in | std::ios::binary);
-
-	if (!fin.is_open())
-	{
-		// [ExtraDirectories] lower than HighPriority, higher than FilePath()
-		if (CLoadingExt::FindInExtraDirectories(filename.c_str(), &filepath))
-			fin.open(filepath, std::ios::in | std::ios::binary);
-	}
-
-	if (!fin.is_open())
-	{
-		filepath = CFinalSunApp::FilePath();
-		filepath += filename;
-		fin.open(filepath, std::ios::in | std::ios::binary);
-	}
-
-	if (fin.is_open())
-	{
-		fin.close();
-		return -1;
-	}
-
-	if (ResourcePackManager::instance().hasFile(filename))
-	{
-		return -1;
-	}
-
-	if (ExtConfigs::ExtMixLoader)
-	{
-		auto& manager = MixLoader::Instance();
-		int result = manager.QueryFileIndex(filename, nMix);
-		if (result >= 0)
-			return result;
-	}
-
-	if (nMix == -114)
-	{
-		nMix = SearchFileExt(filename);
-		if (nMix)
-			return nMix;
-	}
-	if (CMixFile::HasFile(filename, nMix))
-		return nMix;
-
-	filepath = CFinalSunApp::ExePath();
-	filepath += "Resources\\LowPriority\\";
-	filepath += filename;
-	fin.open(filepath, std::ios::in | std::ios::binary);
-	if (fin.is_open())
-	{
-		fin.close();
-		return -1;
-	}
-
-	return -2;
-}
-
 int CLoadingExt::SearchFileExt(const FString& filename, bool debugLog)
 {
 	if (!CLoadingExt::NotFoundFiles.contains(filename))
@@ -4903,7 +4839,9 @@ void CLoadingExt::LoadOverlay(const FString& pRegName, int nIndex)
 
 	CFinalSunDlg::LastSucceededOperation = 11;
 
-	Logger::Debug("CLoadingExt::LoadOverlay loading: %s\n", pRegName);
+	AssetLookup::Batch assets;
+	if (AssetLookup::Verbose())
+		Logger::Debug("CLoadingExt::LoadOverlay loading: %s\n", pRegName);
 	if (!IsLoadingObjectView)
 		LoadedOverlays.insert(pRegName);
 
@@ -4932,17 +4870,19 @@ void CLoadingExt::LoadOverlay(const FString& pRegName, int nIndex)
 
 	filename = ArtID + GetFileExtension();
 
-	bool findFile = false;
-	findFile = HasFileExt(filename);
+	auto probe = [](const FString& candidate) {
+		return CLoadingExt::HasFileExt(candidate);
+	};
+	bool findFile = probe(filename);
 
 	if (!findFile)
 	{
-		auto searchNewTheater = [&findFile, this, &filename](char t)
+		auto searchNewTheater = [&findFile, &filename, &probe](char t)
 			{
 				if (!findFile)
 				{
 					filename.SetAt(1, t);
-					findFile = HasFileExt(filename);
+					findFile = probe(filename);
 				}
 			};
 
@@ -4957,7 +4897,7 @@ void CLoadingExt::LoadOverlay(const FString& pRegName, int nIndex)
 			if (!findFile)
 			{
 				SetTheaterLetter(filename, ExtConfigs::NewTheaterType ? 1 : 0);
-				findFile = HasFileExt(filename);
+				findFile = probe(filename);
 			}
 			searchNewTheater('G');
 			searchNewTheater(ArtID[1]);
@@ -4974,15 +4914,15 @@ void CLoadingExt::LoadOverlay(const FString& pRegName, int nIndex)
 		}
 		else
 		{
-			findFile = HasFileExt(filename);
+			findFile = probe(filename);
 		}
 	}
-	auto searchOtherTheater = [this, &filename, &ArtID, &findFile, &palette](const char* theater)
+	auto searchOtherTheater = [this, &filename, &ArtID, &findFile, &palette, &probe](const char* theater)
 		{
 			if (!findFile)
 			{
 				filename = ArtID + "." + theater;
-				findFile = HasFileExt(filename);
+				findFile = probe(filename);
 				if (findFile)
 				{
 					FString palName;
@@ -5033,22 +4973,22 @@ void CLoadingExt::LoadOverlay(const FString& pRegName, int nIndex)
 
 		if (applyNewTheater || forceNewTheater == 1)
 			SetTheaterLetter(file, ExtConfigs::NewTheaterType ? 1 : 0);
-		if (!HasFileExt(file))
+		if (!probe(file))
 		{
 			SetGenericTheaterLetter(file);
-			if (!HasFileExt(file))
+			if (!probe(file))
 			{
 				if (!ExtConfigs::UseStrictNewTheater)
 				{
-					auto searchNewTheater = [this, &file](char t)
+					auto searchNewTheater = [&file, &probe](char t)
 					{
 						if (file.GetLength() >= 2)
 							file.SetAt(1, t);
-						return HasFileExt(file);
+						return probe(file);
 					};
 					file = name + ".SHP";
 					auto& letter = TheaterHelpers::GetFileTheaterLetter();
-					if (!HasFileExt(file))
+					if (!probe(file))
 						if (!searchNewTheater(letter['T']))
 							if (!searchNewTheater(letter['A']))
 								if (!searchNewTheater(letter['U']))
@@ -5133,6 +5073,32 @@ void CLoadingExt::LoadOverlay(const FString& pRegName, int nIndex)
 			int nCount = std::min({ header.FrameCount, (short)ExtConfigs::OverlayDataLimit, nDisplayLimit });
 			int nMaxData = 0;
 
+			// All frames of this overlay use the same source and target palette.
+			// Resolve lazily: object previews can skip every frame.
+			auto loadCellAnimPalette = [&]() -> Palette* {
+				FString name = istiberium ? "unit~~~.pal" :
+					CINI::Art->GetString(CellAnimImageID, "CustomPalette", "anim.pal").GetString();
+				GetFullPaletteName(name);
+				if (name.empty())
+					return nullptr;
+				if (!istiberium)
+					return PalettesManager::LoadPalette(name);
+
+				ppmfc::CString type = "Riparius";
+				if (nIndex >= CRUENTUS_BEGIN && nIndex <= CRUENTUS_END)
+					type = "Cruentus";
+				else if (nIndex >= VINIFERA_BEGIN && nIndex <= VINIFERA_END)
+					type = "Vinifera";
+				else if (nIndex >= ABOREUS_BEGIN && nIndex <= ABOREUS_END)
+					type = "Aboreus";
+				const auto color = Miscs::GetColorRef(type);
+				BGRStruct c(GetBValue(color), GetGValue(color), GetRValue(color));
+				return PalettesManager::LoadTiberiumCellAnimPalette(c, name);
+			};
+			Palette* cellAnimPal = nullptr;
+			std::vector<int> lookupTable;
+			bool paletteResolved = false;
+
 			for (int i = 0; i < nCount; ++i)
 			{
 				if (IsLoadingObjectView && i != CViewObjectsExt::InsertingOverlayData)
@@ -5160,53 +5126,14 @@ void CLoadingExt::LoadOverlay(const FString& pRegName, int nIndex)
 
 					offset += CIsoViewExt::GetOverlayDrawOffset(nIndex, i);
 
-					// use CellAnim palette instead
-					FString customPal = CINI::Art->GetString(CellAnimImageID, "CustomPalette", "anim.pal");
-					Palette* cellAnimPal = nullptr;
-					if (istiberium)
-						customPal = "unit~~~.pal";
-					GetFullPaletteName(customPal);
-					if (customPal != "")
+					if (!paletteResolved)
 					{
-						if (istiberium)
-						{
-							ppmfc::CString type;
-							if (nIndex >= RIPARIUS_BEGIN && nIndex <= RIPARIUS_END)
-								type = "Riparius";
-							else if (nIndex >= CRUENTUS_BEGIN && nIndex <= CRUENTUS_END)
-								type = "Cruentus";
-							else if (nIndex >= VINIFERA_BEGIN && nIndex <= VINIFERA_END)
-								type = "Vinifera";
-							else if (nIndex >= ABOREUS_BEGIN && nIndex <= ABOREUS_END)
-								type = "Aboreus";
-							else
-								type = "Riparius";
-
-							auto color = Miscs::GetColorRef(type);
-							BGRStruct c;
-							c.R = GetRValue(color);
-							c.G = GetGValue(color);
-							c.B = GetBValue(color);
-							cellAnimPal = PalettesManager::LoadTiberiumCellAnimPalette(c, customPal);
-						}
-						else
-							cellAnimPal = PalettesManager::LoadPalette(customPal);
-
+						cellAnimPal = loadCellAnimPalette();
 						if (cellAnimPal)
-						{
-							std::vector<int> lookupTable = GeneratePalLookupTable(palette, cellAnimPal);
-							int counter = 0;
-							for (int j = 0; j < header.Height; ++j)
-							{
-								for (int i = 0; i < header.Width; ++i)
-								{
-									unsigned char& ch = FramesBuffers[0][counter];
-									ch = lookupTable[ch];
-									counter++;
-								}
-							}
-						}
+							lookupTable = GeneratePalLookupTable(palette, cellAnimPal);
+						paletteResolved = true;
 					}
+					SHPFrame::RemapIndices(FramesBuffers[0], header.Width, header.Height, lookupTable);
 
 					unsigned char* TempBuffers[2]{ 0 };
 					unsigned char* pOutBuffers[2]{ 0 };
@@ -5362,275 +5289,6 @@ TextureResource* CLoadingExt::DirectXGetOrLoadFlagOrCelltagFromMap(COLORREF newC
 		return it->second;
 	}
 	return itr->second;
-}
-
-void* CLoadingExt::ReadWholeFile(const char* filename, DWORD* pDwSize, bool fa2path, bool useCache)
-{
-#ifndef NDEBUG
-	Logger::Debug("Requesting file [%s] in %s... ", filename, fa2path ? "FA2 path" : "Game path");	
-#endif
-
-	using Clock = std::chrono::steady_clock;
-	const uint64_t nowMs =
-		std::chrono::duration_cast<std::chrono::milliseconds>(
-			Clock::now().time_since_epoch()).count();
-
-	constexpr uint64_t CACHE_TTL_MS = 500;
-	constexpr uint64_t CLEANUP_INTERVAL_MS = 1000;
-
-	// Strip directory part for virtual filesystem lookups and cache key
-	const char* basename = filename;
-	for (const char* p = filename; *p; ++p)
-	{
-		if (*p == '\\' || *p == '/')
-			basename = p + 1;
-	}
-
-	if (useCache)
-	{
-		auto it = g_cache[fa2path].find(basename);
-		if (it != g_cache[fa2path].end())
-		{
-			const auto lastUsed = g_cacheTime[fa2path][basename];
-			const auto& src = it->second;
-			const auto size = src.size();
-			auto pBuffer = GameCreateArray<unsigned char>(size);
-			memcpy(pBuffer, src.data(), size);
-			if (pDwSize)
-				*pDwSize = (DWORD)size;
-
-			g_cacheTime[fa2path][basename] = nowMs;
-
-			if (nowMs - lastUsed > CACHE_TTL_MS)
-			{
-				g_cache[fa2path].erase(it);
-				g_cacheTime[fa2path].erase(basename);
-			}
-
-	#ifndef NDEBUG
-			Logger::Raw("Loaded from CACHE. Done, dwSize = [%d].\n", size);
-	#endif
-			return pBuffer;
-		}
-	}
-
-	FString filepath;
-
-	auto readFile = [&](const std::string& path) -> std::vector<unsigned char>
-	{
-		std::ifstream f(path, std::ios::in | std::ios::binary);
-		if (!f.is_open())
-			return {};
-
-		f.seekg(0, std::ios::end);
-		int size = (int)f.tellg();
-		if (size <= 0)
-			return {};
-
-		f.seekg(0, std::ios::beg);
-		std::vector<unsigned char> buffer(size);
-		f.read((char*)buffer.data(), size);
-#ifndef NDEBUG
-		Logger::Raw("Loaded from [%s]. ", path);
-#endif
-		return buffer;
-	};
-
-	std::vector<unsigned char> loadedData;
-
-	if (fa2path)
-	{
-		filepath = CFinalSunApp::ExePath();
-		filepath += filename;
-		loadedData = readFile(filepath.c_str());
-	}
-	else
-	{
-		filepath = CFinalSunApp::ExePath();
-		filepath += "Resources\\HighPriority\\";
-		filepath += filename;
-		loadedData = readFile(filepath.c_str());
-
-		if (loadedData.empty())
-		{
-			// [ExtraDirectories] lower than HighPriority, higher than FilePath()
-			for (const auto& dir : CLoadingExt::GetExtraDirectories())
-			{
-				filepath = dir;
-				filepath += filename;
-				loadedData = readFile(filepath.c_str());
-				if (!loadedData.empty())
-					break;
-			}
-		}
-
-		if (loadedData.empty())
-		{
-			filepath = CFinalSunApp::FilePath();
-			filepath += filename;
-			loadedData = readFile(filepath.c_str());
-		}
-	}
-
-	if (loadedData.empty())
-	{
-		size_t size = 0;
-		auto data = ResourcePackManager::instance().getFileData(basename, &size);
-		if (data && size > 0)
-		{
-			loadedData.assign(data.get(), data.get() + size);
-		}
-	}
-
-	if (loadedData.empty() && ExtConfigs::ExtMixLoader)
-	{
-		auto& manager = MixLoader::Instance();
-		size_t sizeM = 0;
-		auto result = manager.LoadFile(basename, &sizeM);
-		if (result && sizeM > 0)
-		{
-			loadedData.assign(result.get(), result.get() + sizeM);
-		}
-	}
-
-	if (loadedData.empty())
-	{
-		if (auto nMix = CLoadingExt::GetExtension()->SearchFileExt(basename, false))
-		{
-			Ccc_file file(true);
-			file.open(basename, CMixFile::Array[nMix - 1]);
-			loadedData.assign(
-				(unsigned char*)file.get_data(),
-				(unsigned char*)file.get_data() + file.get_size());
-			file.close();
-#ifndef NDEBUG
-			Logger::Raw("Loaded from MixLoader, nMix = [%d]. ", nMix);
-#endif
-		}
-	}
-
-	if (loadedData.empty())
-	{
-		filepath = CFinalSunApp::ExePath();
-		filepath += "Resources\\LowPriority\\";
-		filepath += filename;
-		loadedData = readFile(filepath.c_str());
-	}
-
-	if (loadedData.empty())
-	{
-#ifndef NDEBUG
-		Logger::Raw("Failed.\n");
-#endif
-		return nullptr;
-	}
-
-	const auto* fileBytes = &loadedData;
-	if (useCache)
-	{
-		auto& cachedData = g_cache[fa2path][basename];
-		cachedData = std::move(loadedData);
-		g_cacheTime[fa2path][basename] = nowMs;
-		fileBytes = &cachedData;
-	}
-
-	if (useCache && nowMs - g_lastCleanup > CLEANUP_INTERVAL_MS)
-	{
-		for (auto it2 = g_cacheTime[fa2path].begin(); it2 != g_cacheTime[fa2path].end();)
-		{
-			if (nowMs - it2->second > CACHE_TTL_MS)
-			{
-				g_cache[fa2path].erase(it2->first);
-				it2 = g_cacheTime[fa2path].erase(it2);
-			}
-			else
-			{
-				++it2;
-			}
-		}
-		g_lastCleanup = nowMs;
-	}
-
-	auto pBuffer = GameCreateArray<unsigned char>(fileBytes->size());
-	memcpy(pBuffer, fileBytes->data(), fileBytes->size());
-	if (pDwSize)
-		*pDwSize = (DWORD)fileBytes->size();
-#ifndef NDEBUG
-	Logger::Raw("Done, dwSize = [%d].\n", fileBytes->size());
-#endif
-	return pBuffer;
-}
-
-bool CLoadingExt::HasFileExt(ppmfc::CString filename, int nMix)
-{
-	// Strip directory part for virtual filesystem lookups
-	const char* fn = filename.GetString();
-	const char* basename = fn;
-	for (const char* p = fn; *p; ++p)
-	{
-		if (*p == '\\' || *p == '/')
-			basename = p + 1;
-	}
-
-	FString filepath;
-	std::ifstream fin;
-
-	filepath = CFinalSunApp::ExePath();
-	filepath += "Resources\\HighPriority\\";
-	filepath += filename;
-	fin.open(filepath, std::ios::in | std::ios::binary);
-
-	if (!fin.is_open())
-	{
-		// [ExtraDirectories] lower than HighPriority, higher than FilePath()
-		if (CLoadingExt::FindInExtraDirectories(filename.GetString(), &filepath))
-			fin.open(filepath, std::ios::in | std::ios::binary);
-	}
-
-	if (!fin.is_open())
-	{
-		filepath = CFinalSunApp::FilePath();
-		filepath += filename;
-		fin.open(filepath, std::ios::in | std::ios::binary);
-	}
-
-	if (fin.is_open())
-	{
-		fin.close();
-		return true;
-	}
-
-	if (ResourcePackManager::instance().hasFile(basename))
-	{
-		return true;
-	}
-
-	if (ExtConfigs::ExtMixLoader)
-	{
-		auto& manager = MixLoader::Instance();
-		int result = manager.QueryFileIndex(basename, nMix);
-		if (result >= 0)
-			return true;
-	}
-
-	if (nMix == -114)
-	{
-		if (CLoadingExt::GetExtension()->SearchFileExt(basename))
-			return true;
-	}
-	if (CMixFile::HasFile(basename, nMix))
-		return true;
-
-	filepath = CFinalSunApp::ExePath();
-	filepath += "Resources\\LowPriority\\";
-	filepath += filename;
-	fin.open(filepath, std::ios::in | std::ios::binary);
-	if (fin.is_open())
-	{
-		fin.close();
-		return true;
-	}
-	return false;
 }
 
 TextureResource* ImageDataClassSafe::GetTexture(Palette* newPal, bool isAlphaImage)

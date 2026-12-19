@@ -119,6 +119,8 @@
     <ClCompile Include="SHPVehicleFacingTest.cpp" />
     <ClCompile Include="MapRenderLightingTest.cpp" />
     <ClCompile Include="RenderingPipelineTest.cpp" />
+    <ClCompile Include="EditorPerformanceTest.cpp" />
+    <ClCompile Include="MapReplayTest.cpp" />
     <ClCompile Include="MapGenDataFeedTest.cpp" />
     <ClCompile Include="MapGenPatchTest.cpp" />
     <ClCompile Include="MapFormatTest.cpp" />
@@ -128,6 +130,7 @@
     <ClCompile Include="..\FA2sp\Algorithms\lzo1x_d.cpp" />
     <ClCompile Include="..\FA2sp\Ext\CMapData\TerrainHistory.cpp" />
     <ClCompile Include="..\FA2sp\Helpers\CINIOrderTracker.cpp" />
+    <ClCompile Include="..\FA2sp\Helpers\MultimapHelper.cpp" />
     <ClCompile Include="..\FA2sp\Miscs\Hooks.INI.cpp" />
     <ClCompile Include="..\FA2sp\Helpers\FString.cpp" />
     <ClCompile Include="TestStubs.cpp" />

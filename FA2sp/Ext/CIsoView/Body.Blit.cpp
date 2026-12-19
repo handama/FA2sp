@@ -1488,9 +1488,28 @@ void CIsoViewExt::DirectXTerrain(int x, int y, CTileBlockClass* subTile,
 {
     if (!subTile || !subTile->HasValidImage 
         || !subTile->ImageData || !subTile->pPixelValidRanges
-        || !dataExt.pTexture) {
+        || !dataExt.pPalette)
         return;
+
+    const bool doFlatToGround = ExtConfigs::FlatToGroundHideExtra && CFinalSunApp::Instance->FlatToGround;
+    if (!onlyExtra)
+    {
+        const auto generation = g_pDX->TileTextureGeneration();
+        if (dataExt.textureGeneration != generation)
+        {
+            dataExt.pTexture = g_pDX->LoadTileTexture(subTile, *dataExt.pPalette);
+            dataExt.textureGeneration = generation;
+        }
+        if (!dataExt.pTexture)
+            return;
     }
+
+    // Extra images use the image cache, whose lifetime is independent of
+    // base textures. Do not keep a borrowed texture across image reloads.
+    auto* extra = (onlyExtra || !doFlatToGround) && ImageDataClassSafe::IsVisibleImage(dataExt.pExtraImage)
+        ? dataExt.pExtraImage->GetTexture() : nullptr;
+    if (onlyExtra && !extra)
+        return;
 
     constexpr int X_OFFSET = 61;
     constexpr int Y_OFFSET = 1;
@@ -1523,7 +1542,6 @@ void CIsoViewExt::DirectXTerrain(int x, int y, CTileBlockClass* subTile,
         }
     }
 
-    const bool doFlatToGround = ExtConfigs::FlatToGroundHideExtra && CFinalSunApp::Instance->FlatToGround;
     const bool doMultiSel = multiSelected && (!RenderingMap || (RenderingMap && RenderCurrentLayers));
     const bool doOre = isEmphasizingOre;
     const bool doPlayer = isEmphasizingPlayer;
@@ -1551,14 +1569,14 @@ void CIsoViewExt::DirectXTerrain(int x, int y, CTileBlockClass* subTile,
         }
     }
 
-    if (onlyExtra && dataExt.pExtraTexture)
+    if (onlyExtra)
     {            
         if (height>= 0)
         {
             params.SetStencilRef(std::min(static_cast<int>(height + 1), 127));
         }
         params.SetPosition(x + dataExt.ExtraOffset.x, y + dataExt.ExtraOffset.y);
-        g_pDX->DrawTexture(dataExt.pExtraTexture, params);
+        g_pDX->DrawTexture(extra, params);
     }
     else if (!onlyExtra)
     {
@@ -1568,14 +1586,14 @@ void CIsoViewExt::DirectXTerrain(int x, int y, CTileBlockClass* subTile,
         }
         g_pDX->DrawTexture(dataExt.pTexture, params);
 
-        if (!doFlatToGround && dataExt.pExtraTexture)
+        if (extra)
         {
             if (height>= 0)
             {
                 params.SetStencilRef(std::min(static_cast<int>(height + 1), 127));
             }
             params.SetPosition(x + dataExt.ExtraOffset.x, y + dataExt.ExtraOffset.y);
-            g_pDX->DrawTexture(dataExt.pExtraTexture, params);
+            g_pDX->DrawTexture(extra, params);
         }
     }
 }

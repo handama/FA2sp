@@ -2280,6 +2280,8 @@ bool CFinalSunDlgExt::DeleteMousePointedObjects(int X, int Y)
 
 BOOL CFinalSunDlgExt::PreTranslateMessageExt(MSG* pMsg)
 {
+	if (CViewObjectsExt::LoadingBrowser)
+		CViewObjectsExt::SetBrowserLoad(false);
 	if (pMsg->message == WM_SYSKEYDOWN || pMsg->message == WM_SYSKEYUP) {
 		if (pMsg->wParam == VK_MENU) {
 			return TRUE;

@@ -1905,6 +1905,15 @@ std::vector<std::pair<int, std::string>> CLuaConsole::ScanHighRiskOperations(con
     return results;
 }
 
+void CLuaConsole::RebuildPendingObjects()
+{
+    const int flags = (updateBuilding ? ObjectRecord::Building : 0) |
+        (updateUnit ? ObjectRecord::Unit : 0) | (updateInfantry ? ObjectRecord::Infantry : 0) |
+        (updateAircraft ? ObjectRecord::Aircraft : 0);
+    updateBuilding = updateUnit = updateInfantry = updateAircraft = false;
+    CMapDataExt::RebuildObjectFields(flags, true);
+}
+
 void CLuaConsole::OnClickRun()
 {
     CancelBrush();
@@ -2058,26 +2067,7 @@ void CLuaConsole::ExecuteScript(FString script)
     }
     LoadedINIs.clear();
     skipBuildingUpdate = false;
-    if (updateBuilding)
-    {
-        updateBuilding = false;	
-        CMapDataExt::UpdateFieldStructureData_RedrawMinimap();
-    }
-    if (updateUnit)
-    {
-        updateUnit = false;
-        CMapDataExt::UpdateFieldUnitData_RedrawMinimap();
-    }
-    if (updateInfantry)
-    {
-        updateInfantry = false;
-        CMapDataExt::UpdateFieldInfantryData_RedrawMinimap();
-    }
-    if (updateAircraft)
-    {
-        updateAircraft = false;
-        CMapDataExt::UpdateFieldAircraftData_RedrawMinimap();
-    }
+    RebuildPendingObjects();
     if (updateNode)
     {
         updateNode = false;

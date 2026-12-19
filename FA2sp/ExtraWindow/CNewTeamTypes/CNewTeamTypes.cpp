@@ -7,6 +7,7 @@
 #include "../../Helpers/Translations.h"
 #include "../../Helpers/STDHelpers.h"
 #include "../../Helpers/MultimapHelper.h"
+#include "../../Helpers/MapLabelLookup.h"
 
 #include <CLoading.h>
 #include <CFinalSunDlg.h>
@@ -1653,56 +1654,19 @@ void CNewTeamTypes::OnSelchangeTeamtypes(bool edited)
         else
             SendMessage(hHouse, WM_SETTEXT, 0, (LPARAM)house.GetString());
 
-        bool found = false;
-        for (int idx = 0; idx < SendMessage(hTaskforce, CB_GETCOUNT, NULL, NULL); idx++)
+        auto selectReference = [](HWND hwnd, const VirtualComboBoxEx& choices,
+                                  const ppmfc::CString& id, bool hasNone = false)
         {
-            FString id = vcbTaskForce.GetItemText(idx);
-            FString::TrimIndex(id);
-            if (id == taskforce)
-            {
-                SendMessage(hTaskforce, CB_SETCURSEL, idx, NULL);
-                found = true;
-                break;
-            }
-        }
-        if (taskforce == "")
-            taskforce = "None";
-        if (!found)
-            SendMessage(hTaskforce, WM_SETTEXT, 0, (LPARAM)taskforce.GetString());
-
-        found = false;
-        for (int idx = 0; idx < SendMessage(hScript, CB_GETCOUNT, NULL, NULL); idx++)
-        {
-            FString id = vcbScript.GetItemText(idx);
-            FString::TrimIndex(id);
-            if (id == script)
-            {
-                SendMessage(hScript, CB_SETCURSEL, idx, NULL);
-                found = true;
-                break;
-            }
-        }
-        if (script == "")
-            script = "None";
-        if (!found)
-            SendMessage(hScript, WM_SETTEXT, 0, (LPARAM)script.GetString());
-
-        found = false;
-        for (int idx = 0; idx < SendMessage(hTag, CB_GETCOUNT, NULL, NULL); idx++)
-        {
-            FString id = vcbTag.GetItemText(idx);
-            FString::TrimIndex(id);
-            if (id == tag)
-            {
-                SendMessage(hTag, CB_SETCURSEL, idx, NULL);
-                found = true;
-                break;
-            }
-        }
-        if (tag == "")
-            tag = "None";
-        if (!found)
-            SendMessage(hTag, WM_SETTEXT, 0, (LPARAM)tag.GetString());
+            const int row = FindSortedMapLabel(id.GetString(), choices.GetCount(), hasNone,
+                [&](int index) { return choices.GetItemText(index); });
+            if (row >= 0)
+                SendMessage(hwnd, CB_SETCURSEL, row, 0);
+            else
+                SendMessage(hwnd, WM_SETTEXT, 0, (LPARAM)(id.IsEmpty() ? "None" : id.GetString()));
+        };
+        selectReference(hTaskforce, vcbTaskForce, taskforce);
+        selectReference(hScript, vcbScript, script);
+        selectReference(hTag, vcbTag, tag, true);
 
         auto SetCurSel = [](HWND hwnd, const char* text)
         {

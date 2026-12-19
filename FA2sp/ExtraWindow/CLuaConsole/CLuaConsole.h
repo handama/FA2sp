@@ -102,6 +102,7 @@ public:
     static sol::state Lua;
     static bool needRedraw;
     static bool recalculateOre;
+    static void RebuildPendingObjects();
     static bool updateBuilding;
     static bool updateUnit;
     static bool updateInfantry;

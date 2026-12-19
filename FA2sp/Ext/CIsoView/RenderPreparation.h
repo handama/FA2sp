@@ -7,6 +7,22 @@
 
 namespace RenderPreparation
 {
+    // Traverse the same padded isometric bounds as terrain. Keep row order
+    // for overlays whose outlines touch, including cells outside the diamond.
+    template<class Bounds, class Visit>
+    void ForEachVisibleIndex(int stride, int count, const Bounds& bounds, Visit visit)
+    {
+        if (stride <= 0 || count <= 0)
+            return;
+        for (int y = 0, row = 0; row < count; ++y, row += stride)
+        {
+            const int first = std::max({0, bounds.minSum - y + 1, bounds.minDifference + y + 1});
+            const int last = std::min({stride, count - row, bounds.maxSum - y, bounds.maxDifference + y});
+            for (int x = first; x < last; ++x)
+                visit(row + x, x, y);
+        }
+    }
+
     // A neighbor's height is unsigned. Beyond half the virtual height it
     // cannot meet the 2*i threshold. The first diagonal can also propagate
     // a redraw across a single level. Leave forward propagation to the caller.

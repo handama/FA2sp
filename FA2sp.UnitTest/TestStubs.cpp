@@ -38,9 +38,18 @@ ppmfc::CString CMapDataExt::GetAvailableIndex(EIndexType type)
 }
 
 // CLoadingExt stubs
+std::unordered_map<std::string, std::string> TestIncludeFiles;
 void* CLoadingExt::ReadWholeFile(char const* filename, unsigned long* pDwSize, bool fa2path, bool useCache)
 {
-    return nullptr;
+    auto entry = TestIncludeFiles.find(filename);
+    if (entry == TestIncludeFiles.end())
+        return nullptr;
+    const auto& data = entry->second;
+    if (pDwSize)
+        *pDwSize = static_cast<DWORD>(data.size());
+    auto* buffer = GameCreateArray<unsigned char>(data.size());
+    std::memcpy(buffer, data.data(), data.size());
+    return buffer;
 }
 
 // STDHelpers stubs needed by Hooks.INI.cpp
@@ -87,3 +96,13 @@ bool STDHelpers::IsNoneOrEmpty(const char* pSource)
     return !pSource || *pSource == '\0' || _stricmp(pSource, "<none>") == 0;
 }
 
+std::vector<ppmfc::CString> STDHelpers::SplitStringTrimmed(const ppmfc::CString& source, const char* split)
+{
+    auto result = SplitString(source, split);
+    for (auto& item : result)
+    {
+        item.TrimLeft();
+        item.TrimRight();
+    }
+    return result;
+}

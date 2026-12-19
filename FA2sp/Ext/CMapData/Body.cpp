@@ -1,5 +1,7 @@
 #include "Body.h"
+#include "../CLoading/AssetLookup.h"
 #include "IndexedCellStore.h"
+#include "MinimapObjects.h"
 
 #include "../../Miscs/MapLighting.h"
 #include "../../Miscs/SaveMap.h"
@@ -9,6 +11,7 @@
 #include <corecrt_math_defines.h>
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -2106,15 +2109,19 @@ void CMapDataExt::UpdateFieldStructureData_Index(int iniIndex, ppmfc::CString va
 	int cellIndex = StructureIndexMap.size();
 	if (cellIndex > SHRT_MAX && !CIsoView::IsMouseMoving)
 	{
-		UpdateFieldStructureData_Optimized();
+		// A rebuild can compact deleted indices. Avoid recursively rebuilding
+		// oversized sections when the host's short index cannot represent them.
+		if (refreshCenter)
+			UpdateFieldStructureData_Optimized();
 	}
 	else
 	{
-		for (int i = 0; i < cellIndex; ++i)
-		{
-			if (CMapDataExt::StructureIndexMap[i] >= iniIndex)
-				CMapDataExt::StructureIndexMap[i]++;
-		}
+		// Full rebuilds append in INI order. Only incremental insertions can
+		// displace an existing entry, even after an earlier deletion.
+		if (refreshCenter)
+			for (auto& index : StructureIndexMap)
+				if (index >= iniIndex)
+					++index;
 		StructureIndexMap.push_back(iniIndex);
 
 		CBuildingDataFS obj;
@@ -2217,10 +2224,10 @@ void CMapDataExt::UpdateFieldStructureData_Optimized()
 	}
 	StructureIndexMap.clear();
 	BuildingRenderDatasFix.clear();
-	BuildingDatasExt.clear();
 	if (auto sec = CINIExt::CurrentDocument->GetSection("Structures"))
 	{
 		i = 0;
+		StructureIndexMap.reserve(sec->GetEntities().size());
 		BuildingRenderDatasFix.reserve(sec->GetEntities().size());
 		BuildingDatasExt.reserve(sec->GetEntities().size());
 		for (const auto& data : sec->GetEntities())
@@ -3187,35 +3194,17 @@ void ObjectRecord::recover()
 				ini.WriteString(pSection, key, value);
 			}
 		};
-	bool recoverEditedMark = false;
 	if (recordFlags & RecordType::Building)
-	{
 		recoverIniValue("Structures", BuildingList);
-		CMapDataExt::UpdateFieldStructureData_RedrawMinimap();
-		recoverEditedMark = true;
-	}
 	if (recordFlags & RecordType::Unit)
-	{
 		recoverIniValue("Units", UnitList);
-		CMapDataExt::UpdateFieldUnitData_RedrawMinimap();
-		recoverEditedMark = true;
-	}
 	if (recordFlags & RecordType::Aircraft)
-	{
 		recoverIniValue("Aircraft", AircraftList);
-		CMapDataExt::UpdateFieldAircraftData_RedrawMinimap();
-		recoverEditedMark = true;
-	}
 	if (recordFlags & RecordType::Infantry)
-	{
 		recoverIniValue("Infantry", InfantryList);
-		CMapDataExt::UpdateFieldInfantryData_RedrawMinimap();
-		recoverEditedMark = true;
-	}
-	if (recoverEditedMark && CIsoViewExt::DrawPropertyBrushMark)
-	{
+	CMapDataExt::RebuildObjectFields(recordFlags);
+	if ((recordFlags & MinimapObjects::All) && CIsoViewExt::DrawPropertyBrushMark)
 		CIsoViewExt::DrawEditedMarks = DrawEditedMarkList;
-	}
 	if (recordFlags & RecordType::Terrain)
 	{
         if (restoreExact("Terrain"))
@@ -3461,100 +3450,29 @@ void CMapDataExt::RestorePreviewRecord()
 			mr->recover();
 }
 
-void CMapDataExt::UpdateFieldStructureData_RedrawMinimap()
+void CMapDataExt::RebuildObjectFields(int recordFlags, bool infantryFirst)
 {
-	int i = 0;
-	auto pThis = GetExtension();
-	for (i = 0; i < pThis->CellDataCount; i++)
-	{
-		pThis->CellDataExts[i].RecordMinimapUpdateIndex[0] = pThis->CellDatas[i].Structure;
-	}
+	static_assert(int(ObjectRecord::Building) == MinimapObjects::Building &&
+		int(ObjectRecord::Unit) == MinimapObjects::Unit && int(ObjectRecord::Aircraft) == MinimapObjects::Aircraft &&
+		int(ObjectRecord::Infantry) == MinimapObjects::Infantry);
+	if (!(recordFlags & MinimapObjects::All))
+		return;
 
-	pThis->UpdateFieldStructureData_Optimized();
-
-	for (i = 0; i < pThis->CellDataCount; i++)
-	{
-		if (pThis->CellDataExts[i].RecordMinimapUpdateIndex[0] != -1 && pThis->CellDatas[i].Structure == -1)
-		{
-			int x = pThis->GetXFromCoordIndex(i);
-			int y = pThis->GetYFromCoordIndex(i);
-			pThis->UpdateMapPreviewAt(x, y);
-		}
-	}
-}
-
-void CMapDataExt::UpdateFieldUnitData_RedrawMinimap()
-{
-	int i = 0;
-	auto pThis = GetExtension();
-	for (i = 0; i < pThis->CellDataCount; i++)
-	{
-		pThis->CellDataExts[i].RecordMinimapUpdateIndex[0] = pThis->CellDatas[i].Unit;
-	}
-
-	pThis->UpdateFieldUnitData(false);
-
-	for (i = 0; i < pThis->CellDataCount; i++)
-	{
-		if (pThis->CellDataExts[i].RecordMinimapUpdateIndex[0] != -1 && pThis->CellDatas[i].Unit == -1)
-		{
-			int x = pThis->GetXFromCoordIndex(i);
-			int y = pThis->GetYFromCoordIndex(i);
-			pThis->UpdateMapPreviewAt(x, y);
-		}
-	}
-}
-
-void CMapDataExt::UpdateFieldInfantryData_RedrawMinimap()
-{
-	int i = 0;
-	auto pThis = GetExtension();
-	for (i = 0; i < pThis->CellDataCount; i++)
-	{
-		for (int j = 0; j < 3; ++j)
-			pThis->CellDataExts[i].RecordMinimapUpdateIndex[j] = pThis->CellDatas[i].Infantry[j];
-	}
-
-	pThis->UpdateFieldInfantryData(false);
-
-	for (i = 0; i < pThis->CellDataCount; i++)
-	{
-		bool redraw = false;
-		for (int j = 0; j < 3; ++j)
-			if (pThis->CellDataExts[i].RecordMinimapUpdateIndex[j] != -1 && pThis->CellDatas[i].Infantry[j] == -1)
-			{
-				redraw = true;
-				break;
-			}
-		if (redraw)
-		{
-			int x = pThis->GetXFromCoordIndex(i);
-			int y = pThis->GetYFromCoordIndex(i);
-			pThis->UpdateMapPreviewAt(x, y);
-		}
-	}
-}
-
-void CMapDataExt::UpdateFieldAircraftData_RedrawMinimap()
-{
-	int i = 0;
-	auto pThis = GetExtension();
-	for (i = 0; i < pThis->CellDataCount; i++)
-	{
-		pThis->CellDataExts[i].RecordMinimapUpdateIndex[0] = pThis->CellDatas[i].Aircraft;
-	}
-
-	pThis->UpdateFieldAircraftData(false);
-
-	for (i = 0; i < pThis->CellDataCount; i++)
-	{
-		if (pThis->CellDataExts[i].RecordMinimapUpdateIndex[0] != -1 && pThis->CellDatas[i].Aircraft == -1)
-		{
-			int x = pThis->GetXFromCoordIndex(i);
-			int y = pThis->GetYFromCoordIndex(i);
-			pThis->UpdateMapPreviewAt(x, y);
-		}
-	}
+	auto map = GetExtension();
+	const auto before = MinimapObjects::Capture(map->CellDatas, map->CellDataCount, recordFlags);
+	if (recordFlags & ObjectRecord::Building)
+		UpdateFieldStructureData_Optimized();
+	if (recordFlags & ObjectRecord::Unit)
+		map->UpdateFieldUnitData(false);
+	if (infantryFirst && (recordFlags & ObjectRecord::Infantry))
+		map->UpdateFieldInfantryData(false);
+	if (recordFlags & ObjectRecord::Aircraft)
+		map->UpdateFieldAircraftData(false);
+	if (!infantryFirst && (recordFlags & ObjectRecord::Infantry))
+		map->UpdateFieldInfantryData(false);
+	MinimapObjects::RedrawVacated(map->CellDatas, map->CellDataCount, before, [map](int i) {
+		map->UpdateMapPreviewAt(map->GetXFromCoordIndex(i), map->GetYFromCoordIndex(i));
+	});
 }
 
 void CMapDataExt::InitializeTileDataInfo()
@@ -3815,6 +3733,8 @@ void CMapDataExt::InitializeTileDataInfo()
 
 void CMapDataExt::InitializeTileData()
 {
+	const auto start = std::chrono::steady_clock::now();
+	int extraImages = 0;
 	if (CMapDataExt::TileData)
 		delete[] CMapDataExt::TileData;
 	CMapDataExt::TileData = nullptr;
@@ -3888,82 +3808,52 @@ void CMapDataExt::InitializeTileData()
 				currentTile->TileSet = tileData.TileSet; // fix!!
 			}
 
+			const auto palette = TileSetPalettes.find(currentTile->TileSet);
 			for (int k = 0; k < currentTile->TileBlockCount; ++k)
 			{
 				auto tileBlock = &currentTile->TileBlockDatas[k];
-				if (tileBlock && tileBlock->ImageData)
+				if (!tileBlock || !tileBlock->ImageData)
+					continue;
+
+				auto& dataExt = TileBlockDataExt[tileBlock];
+				const auto extra = TileBlockExtraOffsets.find({i, k, j + 1});
+				if (extra != TileBlockExtraOffsets.end())
 				{
-					auto& dataExt = CMapDataExt::TileBlockDataExt[tileBlock];
-					auto& extra = CMapDataExt::TileBlockExtraOffsets[{i, k, j + 1}];
-					dataExt.ExtraOffset = extra.first;
-					dataExt.ExtraSize = extra.second;
-					if (!loadDX)
+					dataExt.ExtraOffset = extra->second.first;
+					dataExt.ExtraSize = extra->second.second;
+				}
+				if (!loadDX)
+					BuildBaseHeightMask(tileBlock);
+
+				if (palette == TileSetPalettes.end())
+					continue;
+				auto* pal = currentTile->TileSet < TileSetPalettes.size() ? palette->second : &Palette_ISO;
+
+				// DrawTMP records offsets and the image together. Do not materialize
+				// placeholder map entries or images for the ordinary base tiles.
+				if (extra != TileBlockExtraOffsets.end())
+				{
+					FString imageID;
+					imageID.Format("EXTRAIMAGE\233%d\233%d\233%d", i, k, j + 1);
+					auto image = CLoadingExt::ImageDataMap.find(imageID);
+					if (image != CLoadingExt::ImageDataMap.end() && image->second)
 					{
-						BuildBaseHeightMask(tileBlock);
-					}
-					
-					auto itr = CMapDataExt::TileSetPalettes.find(currentTile->TileSet);
-					if (itr != CMapDataExt::TileSetPalettes.end())
-					{
-						Palette* pal = &CMapDataExt::Palette_ISO;
-						if (currentTile->TileSet < CMapDataExt::TileSetPalettes.size())
-						{
-							pal = CMapDataExt::TileSetPalettes[currentTile->TileSet];
-						}
-						FString ImageID;
-						ImageID.Format("EXTRAIMAGE\233%d\233%d\233%d", i, k, j + 1);
-						auto pData = CLoadingExt::GetImageDataFromMap(ImageID);
-						pData->pPalette = pal;
-						dataExt.pExtraImage = pData;
-
-						if (loadDX)
-						{
-							auto* extraTexture = pData->GetTexture();
-
-							ImageDataClassSafe tempData;
-							tempData.FullHeight = 30;
-							tempData.FullWidth = 60;
-							tempData.pImageBuffer = std::make_unique<uint8_t[]>(tempData.FullHeight * tempData.FullWidth);
-
-							auto tilePixels = tileBlock->ImageData;
-							
-							int swidth = tileBlock->BlockWidth;
-							int sheight = tileBlock->BlockHeight;
-							constexpr int TILE_WIDTH = 60;
-							constexpr int TILE_HEIGHT = 30;
-						
-							RECT srcRect = { 0, 0, swidth, sheight };
-							for (LONG row = srcRect.top; row < srcRect.bottom; ++row) {
-								LONG left = std::max((LONG)tileBlock->pPixelValidRanges[row].First, srcRect.left);
-								LONG right = std::min((LONG)tileBlock->pPixelValidRanges[row].Last, srcRect.right - 1);
-								if (left > right) continue;
-								for (LONG col = left; col <= right; ++col) {
-									int posInTile = col + tileBlock->XMinusExX + (row + tileBlock->YMinusExY) * TILE_WIDTH;
-									if (col + tileBlock->XMinusExX < 0 ||
-										col + tileBlock->XMinusExX >= TILE_WIDTH ||
-										row + tileBlock->YMinusExY < 0 ||
-										row + tileBlock->YMinusExY >= TILE_HEIGHT ||
-										!CIsoViewExt::TilePixels[posInTile]) {
-										continue;
-									}
-									tempData.pImageBuffer[posInTile] = tilePixels[row * swidth + col];
-								}
-							}
-
-							dataExt.pTexture = CIsoViewExt::g_pDX->LoadTileTexture(tileBlock, CIsoViewExt::MakeImageDataView(&tempData, pal));
-							
-							if (ImageDataClassSafe::IsVisibleImage(dataExt.pExtraImage))
-							{
-								dataExt.pExtraTexture = extraTexture;
-							}
-						}
+						dataExt.pExtraImage = image->second.get();
+						dataExt.pExtraImage->pPalette = pal;
+						++extraImages;
 					}
 				}
+				// The viewport (including its normal scroll margin) or an export
+				// requests the texture on first use, on the rendering thread.
+				dataExt.pPalette = pal;
 			}
 		}
 	}
 
 	CMapDataExt::TileBlockExtraOffsets.clear();
+	const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
+	Logger::Debug("InitializeTileData: %u blocks, %d extra images, GPU=%d, %.2f ms.\n",
+		static_cast<unsigned>(TileBlockDataExt.size()), extraImages, static_cast<int>(loadDX), elapsed.count());
 	if (!CMapDataExt::TileData)
 	{
 		Logger::Error("CMapDataExt::InitializeTileData() cannot initialize tile data!\n");
@@ -5642,12 +5532,17 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 		CTileSetBrowserFrameExt::TerrainDlgLoaded = false;
 
 	CViewObjectsExt::Redraw_Initialize();
-	CLoadingExt::g_cache[0].clear();
-	CLoadingExt::g_cache[1].clear();
-	CLoadingExt::g_cacheTime[0].clear();
-	CLoadingExt::g_cacheTime[1].clear();
-	CLoadingExt::g_lastCleanup = 0;
-	
+	AssetLookup::Invalidate();
+	AssetLookup::Batch assets("Map initialization");
+	using Clock = std::chrono::steady_clock;
+	auto phaseStart = Clock::now();
+	auto finishPhase = [&] {
+		const auto now = Clock::now();
+		const double ms = std::chrono::duration<double, std::milli>(now - phaseStart).count();
+		phaseStart = now;
+		return ms;
+	};
+
 	CIsoView::CurrentCommand->Type = 0;
 	CIsoView::CurrentCommand->Command = 0;
 	FA2sp::g_VEH_Enabled = true;
@@ -5678,6 +5573,7 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 	CMapDataExt::OverlayTypeDatas.clear();
 	const auto& overlays = Variables::RulesMap.ParseIndicies("OverlayTypes", true);
 	LoadExtraBridgeSets(overlays);
+	OverlayTypeDatas.reserve(overlays.size());
 	for (const auto& ol : overlays)
 	{
 		auto& item = CMapDataExt::OverlayTypeDatas.emplace_back();
@@ -5689,12 +5585,13 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 		item.Tiberium = Variables::RulesMap.GetBool(ol, "Tiberium");
 		item.Crushable = Variables::RulesMap.GetBool(ol, "Crushable");
 		item.Overrides = Variables::RulesMap.GetBool(ol, "Overrides");
-		item.Road = Variables::RulesMap.GetString(ol, "Land", "") == "Road";
+		const auto land = Variables::RulesMap.GetString(ol, "Land", "");
+		item.Road = land == "Road";
 		item.CustomPaletteName = CINI::Art->GetString(ol, "Palette");
-		item.TerrainRock = Variables::RulesMap.GetString(ol, "Land", "") == "Rock";
+		item.TerrainRock = land == "Rock";
 		auto name = Variables::RulesMap.GetString(ol, "Name", "");
 		name.MakeLower();
-		item.RailRoad = Variables::RulesMap.GetString(ol, "Land", "") == "Railroad" 
+		item.RailRoad = land == "Railroad"
 			|| name.Find("track") > -1 || name.Find("rail") > -1;
 		std::vector<FString> colors;
 
@@ -5727,6 +5624,7 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 	CFinalSunDlgExt::CurrentLighting = 31000;
 	CheckMenuRadioItem(*CFinalSunDlg::Instance->GetMenu(), 31000, 31003, 31000, MF_UNCHECKED);
 
+	const auto overlayMs = finishPhase();
 	CViewObjectsExt::ConnectedTile_Initialize();
 
 	CMapDataExt::Tile_to_lat.clear();
@@ -5855,6 +5753,8 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 	CIsoViewExt::IsPressingTube = false;
 	CIsoViewExt::TubeNodes.clear();
 
+	const auto terrainMs = finishPhase();
+	double buildingMs = 0;
 	if (reloadImages)
 	{
 		BuildingDataExts.clear();
@@ -5867,8 +5767,9 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 
 		CMapDataExt::PowersUpBuildings.clear();
 		CMapDataExt::PowersUpBuildingSet.clear();
-		auto buildings = Variables::RulesMap.ParseIndicies("BuildingTypes", true);
 		const auto Types = Variables::RulesMap.GetSection("BuildingTypes");
+		BuildingDataExts.reserve(Types.size() + 1);
+		BuildingTypes.reserve(Types.size());
 		for (auto& [_, building] : Types)
 		{
 			CMapDataExt::GetExtension()->ProcessBuildingType(building);
@@ -5905,6 +5806,7 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 			}
 		}
 
+		buildingMs = finishPhase();
 		const char* InsigniaVeteran = "FA2spInsigniaVeteran";
 		const char* InsigniaElite = "FA2spInsigniaElite";
 		const char* DefaultInsigniaFile = "pips.shp";
@@ -6096,12 +5998,13 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 			GetTechnoAttachments(ID);
 		for (auto& [_, ID] : Variables::RulesMap.GetSection("VehicleTypes"))
 			GetTechnoAttachments(ID);
-		for (auto& [_, ID] : Variables::RulesMap.GetSection("BuildingTypes"))
+		for (const auto& [_, ID] : Types)
 			GetTechnoAttachments(ID);
 		for (auto& [_, ID] : Variables::RulesMap.GetSection("AircraftTypes"))
 			GetTechnoAttachments(ID);
 	}
 
+	const auto attachmentMs = finishPhase();
 	if (reloadCellDataExt)
 	{
 		// Re-allocate instead of resize: opening / creating / resizing a map is a rare operation,
@@ -6120,13 +6023,12 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 		UndoRedoDataIndex = -1;
 	}
 
+	const auto cellMs = finishPhase();
 	for (auto& [_, ID] : Variables::RulesMap.GetSection("InfantryTypes"))
 	{
-		auto ArtID = CLoadingExt::GetArtID(ID);
 		auto ImageID = CLoadingExt::GetExtension()->GetInfantryFileID(ID);
 
 		auto sequenceName = CINI::Art->GetString(ImageID, "Sequence");
-		bool deployable = Variables::RulesMap.GetBool(ID, "Deployer") && CINI::Art->KeyExists(sequenceName, "Deployed");
 		bool waterable = Variables::RulesMap.GetString(ID, "MovementZone") == "AmphibiousDestroyer"
 			&& CINI::Art->KeyExists(sequenceName, "Swim");
 		if (ExtConfigs::InGameDisplay_Water && waterable)
@@ -6241,6 +6143,9 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 			}
 		}
 	} 
+	Logger::Debug("[Perf] Map phases (ms): overlays=%.2f terrain=%.2f buildings=%.2f "
+		"attachments=%.2f cells=%.2f other=%.2f.\n",
+		overlayMs, terrainMs, buildingMs, attachmentMs, cellMs, finishPhase());
 }
 
 VertexHeight VertexHeight::GetCoordVertexHeight(const MapCoord& coord, VertexType type, bool IgnoreMorphable, bool considerRamp)

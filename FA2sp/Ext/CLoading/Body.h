@@ -20,6 +20,7 @@
 #include <CPalette.h>
 #include <Drawing.h>
 #include <fstream>
+#include <functional>
 #include <set>
 
 class ImageDataClass;
@@ -404,14 +405,7 @@ public:
 	// [ExtraDirectories] Custom resource directories, read in registration order.
 	// Priority: lower than Resources\HighPriority\, higher than CFinalSunApp::FilePath()
 	static const std::vector<FString>& GetExtraDirectories();
-	// Returns the full path of the first matching file among the custom directories,
-	// or false when not found. outPath (optional) receives the resolved full path.
-	static bool FindInExtraDirectories(const char* filename, FString* outPath = nullptr);
-
 	static FHashSet NotFoundFiles;
-	static std::unordered_map<std::string, std::vector<unsigned char>> g_cache[2];
-	static std::unordered_map<std::string, uint64_t> g_cacheTime[2];
-	static uint64_t g_lastCleanup;
 	static std::vector<FString> s_extraDirectories;
 	static bool s_extraDirectoriesLoaded;
 };
@@ -539,6 +533,8 @@ public:
 	int LoadMixFile(const std::string& path, int specificParent);
 	int QueryFileIndex(const std::string& fileName, int mixIdx = -1);
 	std::unique_ptr<uint8_t[]> LoadFile(const std::string& fileName, size_t* outSize, int mixIdx = -1);
+	// The caller owns the supplied allocation even if a short read fails.
+	bool LoadFileInto(const std::string& fileName, const std::function<uint8_t*(size_t)>& allocate, int mixIdx = -1);
 	bool ExtractFile(const std::string& fileName, const std::string& outPath, int mixIdx = -1);
 	void Clear();
 

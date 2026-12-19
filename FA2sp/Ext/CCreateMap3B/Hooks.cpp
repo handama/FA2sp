@@ -29,10 +29,7 @@ DEFINE_HOOK(42CCE2, CCreateMap3B_NoImportUnits, 5)
     CINIExt::CurrentDocument->DeleteSection("Units");
     CINIExt::CurrentDocument->DeleteSection("Aircraft");
     CINIExt::CurrentDocument->DeleteSection("Infantry");
-    CMapDataExt::UpdateFieldStructureData_RedrawMinimap();
-    CMapDataExt::UpdateFieldUnitData_RedrawMinimap();
-    CMapDataExt::UpdateFieldAircraftData_RedrawMinimap();
-    CMapDataExt::UpdateFieldInfantryData_RedrawMinimap();
+    CMapDataExt::RebuildObjectFields();
 
     return 0x42CD5A;
 }

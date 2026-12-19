@@ -295,6 +295,7 @@
     <ClCompile Include="FA2sp\Ext\CLoading\Body.cpp" />
     <ClCompile Include="FA2sp\Ext\CLoading\Body.Encryption.cpp" />
     <ClCompile Include="FA2sp\Ext\CLoading\Body.LoadObjects.cpp" />
+    <ClCompile Include="FA2sp\Ext\CLoading\AssetLookup.cpp" />
     <ClCompile Include="FA2sp\Ext\CLoading\Body.MixManager.cpp" />
     <ClCompile Include="FA2sp\Ext\CLoading\Body.ResourcePack.cpp" />
     <ClCompile Include="FA2sp\Ext\CLoading\Hooks.cpp" />
@@ -345,6 +346,7 @@
     <ClCompile Include="FA2sp\Helpers\InstructionSet.cpp" />
     <ClCompile Include="FA2sp\Helpers\MultimapHelper.cpp" />
     <ClCompile Include="FA2sp\Helpers\CINIOrderTracker.cpp" />
+    <ClCompile Include="FA2sp\Helpers\ReferenceIndex.cpp" />
     <ClCompile Include="FA2sp\Helpers\STDHelpers.cpp" />
     <ClCompile Include="FA2sp\Helpers\WinVer.cpp" />
     <ClCompile Include="FA2sp\Hooks.Debug.cpp" />
@@ -475,6 +477,7 @@
     <ClInclude Include="FA2sp\Ext\CIsoView\MapPngEncoder.h" />
     <ClInclude Include="FA2sp\Ext\CIsoView\DirectXCore.h" />
     <ClInclude Include="FA2sp\Ext\CIsoView\OrderedQuadPass.h" />
+    <ClInclude Include="FA2sp\Ext\CIsoView\BaseTilePixels.h" />
     <ClInclude Include="FA2sp\Ext\CIsoView\RenderPreparation.h" />
     <ClInclude Include="FA2sp\Ext\CIsoView\SoftwareShadow.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\HeightGenerator.h" />
@@ -485,9 +488,11 @@
     <ClInclude Include="FA2sp\Ext\CLighting\Body.h" />
     <ClInclude Include="FA2sp\Ext\CLoading\Body.Cipher.h" />
     <ClInclude Include="FA2sp\Ext\CLoading\Body.h" />
+    <ClInclude Include="FA2sp\Ext\CLoading\AssetLookup.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\Body.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\MapFormat.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\IndexedCellStore.h" />
+    <ClInclude Include="FA2sp\Ext\CMapData\MinimapObjects.h" />
     <ClInclude Include="FA2sp\Ext\CMapValidator\Body.h" />
     <ClInclude Include="FA2sp\Ext\CMinimap\Body.h" />
     <ClInclude Include="FA2sp\Ext\COptions\Body.h" />
@@ -511,6 +516,11 @@
     <ClInclude Include="FA2sp\FA2sp.h" />
     <ClInclude Include="FA2sp\FA2sp.Constants.h" />
     <ClInclude Include="FA2sp\Helpers\FString.h" />
+    <ClInclude Include="FA2sp\Helpers\MapLabelLookup.h" />
+    <ClInclude Include="FA2sp\Helpers\IndexedIniEntries.h" />
+    <ClInclude Include="FA2sp\Helpers\ReferenceParameters.h" />
+    <ClInclude Include="FA2sp\Helpers\ReferenceIndex.h" />
+    <ClInclude Include="FA2sp\Helpers\IniOutput.h" />
     <ClInclude Include="FA2sp\Helpers\WinVer.h" />
     <ClInclude Include="FA2sp\Miscs\CopyPaste.h" />
     <ClInclude Include="FA2sp\Miscs\DialogStyle.h" />

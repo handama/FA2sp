@@ -110,6 +110,28 @@ TEST(SHPFrameTest, RowCopiesMatchPerPixelClippingAndClearPadding)
     }
 }
 
+TEST(SHPFrameTest, ReusesPaletteAcrossFramesAndSkipsInvalidDimensions)
+{
+    std::array<int, 256> table{};
+    for (int i = 1; i < 256; ++i)
+        table[i] = 256 - i;
+    for (int frame = 0; frame < 16; ++frame)
+    {
+        std::array<unsigned char, 256> pixels;
+        for (int i = 0; i < 256; ++i)
+            pixels[i] = static_cast<unsigned char>(frame + i);
+        auto original = pixels;
+        SHPFrame::RemapIndices(pixels.data(), -1, 16, table);
+        SHPFrame::RemapIndices(pixels.data(), 16, -1, table);
+        SHPFrame::RemapIndices(pixels.data(), 16, 16, {});
+        SHPFrame::RemapIndices(nullptr, 16, 16, table);
+        ASSERT_EQ(pixels, original);
+        SHPFrame::RemapIndices(pixels.data(), 16, 16, table);
+        for (int i = 0; i < 256; ++i)
+            ASSERT_EQ(pixels[i], table[original[i]]);
+    }
+}
+
 TEST(SHPFrameTest, RowBoundsMatchLegacyPixelScanIncludingEmptyAndSingleColumn)
 {
     struct Row { short First, Last; };
@@ -327,4 +349,27 @@ TEST(RenderPreparationTest, ChecksRectangularAndCustomFootprintsInMapAxes)
     EXPECT_FALSE(HasOccupants(map, foundation, 1, 1));
     map.cells[3][1].Aircraft = 0;
     EXPECT_TRUE(HasOccupants(map, foundation, 1, 1));
+}
+
+TEST(RenderPreparationTest, RockOverlayMatchesRowMajorScanOfPaddedViewport)
+{
+    struct Bounds { int minSum, maxSum, minDifference, maxDifference; };
+    for (const Bounds bounds : {Bounds{-30, 40, -22, 18}, {6, 17, -1, 7},
+        {0, 1, -3, 4}, {16, 34, -22, -3}, {44, 55, 22, 32}})
+    {
+        constexpr int stride = 17, count = stride * 17 - 4;
+        std::vector<int> expected, actual;
+        for (int i = 0; i < count; ++i)
+        {
+            const int x = i % stride, y = i / stride;
+            if (x + y > bounds.minSum && x + y < bounds.maxSum &&
+                x - y > bounds.minDifference && x - y < bounds.maxDifference)
+                expected.push_back(i);
+        }
+        RenderPreparation::ForEachVisibleIndex(stride, count, bounds, [&](int i, int x, int y) {
+            EXPECT_EQ(i, y * stride + x);
+            actual.push_back(i);
+        });
+        EXPECT_EQ(expected, actual);
+    }
 }

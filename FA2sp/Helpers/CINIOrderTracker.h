@@ -39,6 +39,36 @@ public:
     static std::vector<SectionItem> GetSections(CINI* ini, bool preserveOrder = true);
     static std::vector<ppmfc::CString> GetSectionNames(CINI* ini, bool preserveOrder = true);
     static std::vector<KeyValueItem> GetEntries(CINI* ini, const ppmfc::CString& sectionName, INISection* section = nullptr, bool adaptiveSorting = true);
+    // Read-only visitors avoid copying every CString when dictionary order
+    // is requested. Writers which mutate the dictionary must use a snapshot.
+    template<class Ini, class Visit>
+    static void VisitSections(Ini* ini, bool preserveOrder, Visit visit)
+    {
+        if (!ini)
+            return;
+        if (!preserveOrder)
+        {
+            for (auto& [name, section] : ini->Dict)
+                visit(name, &section);
+            return;
+        }
+        for (const auto& [name, section] : GetSections(ini, true))
+            visit(name, section);
+    }
+
+    template<class Section, class Visit>
+    static void VisitEntries(CINI* ini, const ppmfc::CString& name, Section* section, bool adaptiveSorting, Visit visit)
+    {
+        if (section && (!adaptiveSorting || !ini))
+        {
+            for (const auto& [key, value] : section->GetEntities())
+                visit(key, value);
+            return;
+        }
+        for (const auto& [key, value] : GetEntries(ini, name, section, adaptiveSorting))
+            visit(key, value);
+    }
+
     static std::vector<ppmfc::CString> GetKeyNames(CINI* ini, const ppmfc::CString& sectionName, INISection* section = nullptr, bool adaptiveSorting = true);
 };
 

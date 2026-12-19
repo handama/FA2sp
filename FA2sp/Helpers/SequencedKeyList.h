@@ -12,13 +12,13 @@ public:
 
     bool Add(const ppmfc::CString& key)
     {
-        if (m_lookup.find(key) == m_lookup.end())
+        auto [it, inserted] = m_lookup.try_emplace(key);
+        if (inserted)
         {
             m_order.push_back(key);
-            m_lookup[key] = std::prev(m_order.end());
-            return true;
+            it->second = std::prev(m_order.end());
         }
-        return false;
+        return inserted;
     }
 
     bool Remove(const ppmfc::CString& key)

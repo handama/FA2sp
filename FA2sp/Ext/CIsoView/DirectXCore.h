@@ -195,6 +195,8 @@ public:
     void Cleanup();
     void ClearTextures();
     void ClearTileTextures();
+    unsigned TileTextureGeneration() const { return m_tileTextureGeneration; }
+    void ReportFirstTerrainPass();
     // Drops draw commands that have not been output yet, so they cannot be
     // rendered later by a pass with a different viewport/projection.
     void DiscardPendingDraws();
@@ -210,7 +212,7 @@ public:
     void OnResize(HWND hwnd);
 
     TextureResource *LoadTexture(const ImageDataView &view, RemapColor color = {}, bool ignoreTransparent = false);
-    TextureResource *LoadTileTexture(CTileBlockClass *tileBlock, const ImageDataView &view);
+    TextureResource *LoadTileTexture(CTileBlockClass *tileBlock, const Palette &palette);
     TextureResource *LoadIndexTexture(const ImageDataView &view);
     TextureResource *LoadBitmapTexture(FString_view name, CBitmap &bitmap,
                                        bool setColorKey = true, COLORREF color = RGB(255, 255, 255));
@@ -383,6 +385,10 @@ private:
     float m_globalOffsetX = 0.0f;
     float m_globalOffsetY = 0.0f;
     float m_renderScale = 1.0f;
+    // A new device must not reuse pointers cached on the same map.
+    inline static unsigned s_nextTileGeneration = 0;
+    unsigned m_tileTextureGeneration = ++s_nextTileGeneration;
+    bool m_reportTerrainPass = true;
     bool m_bInitialized = false;
     bool m_backgroundCacheValid = false;
 

@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "AssetLookup.h"
 
 #include <CFinalSunApp.h>
 #include <CMixFile.h>
@@ -264,6 +265,7 @@ DEFINE_HOOK(52D098, CLoading_DrawTMP_5, 5)
 
 DEFINE_HOOK(48C3D0, CLoading_InitTMPs_InitTileData, 7)
 {
+	AssetLookup::BeginTerrain();
 	CMapDataExt::InitializeTileDataInfo();
 	return 0;
 }
@@ -271,6 +273,7 @@ DEFINE_HOOK(48C3D0, CLoading_InitTMPs_InitTileData, 7)
 DEFINE_HOOK(48E541, CLoading_InitTMPs_LoadTileData, 7)
 {
 	CMapDataExt::InitializeTileData();
+	AssetLookup::FinishTerrain();
 	return 0;
 }
 

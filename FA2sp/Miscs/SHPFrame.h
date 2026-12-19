@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <span>
 
 namespace SHPFrame
 {
@@ -29,6 +30,17 @@ namespace SHPFrame
         for (int row = top; row < bottom; ++row)
             std::memcpy(dst + size_t(row) * width + left,
                 src + size_t(row - y) * w + (left - x), right - left);
+    }
+
+    // Frame dimensions are signed in the SHP header. Reject non-positive
+    // sizes before computing the number of bytes, even when a buffer exists.
+    inline void RemapIndices(unsigned char* pixels, int width, int height, std::span<const int> lookup)
+    {
+        if (!pixels || width <= 0 || height <= 0 || lookup.size() != 256)
+            return;
+        const auto count = size_t(width) * height;
+        for (size_t i = 0; i < count; ++i)
+            pixels[i] = static_cast<unsigned char>(lookup[pixels[i]]);
     }
 
     // Reuse the inclusive row extents already computed for the software blitter.

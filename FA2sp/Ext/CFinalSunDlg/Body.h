@@ -269,6 +269,15 @@ public:
     static std::unordered_map<int, ConnectedTileInfo> TreeView_ConnectedTileMap;
     static int CurrentConnectedTileType;
     static int RedrawCalledCount;
+    // The native load path can request the same populated browser twice
+    // synchronously. A new document or message ends the coalescing window.
+    inline static bool LoadingBrowser = false;
+    inline static HWND LoadedBrowser = nullptr;
+    static void SetBrowserLoad(bool loading)
+    {
+        LoadingBrowser = loading;
+        LoadedBrowser = nullptr;
+    }
     static bool IsOpeningAnnotationDlg;
     static int InsertingOverlayData;
     static FHashSet IgnoreSet;
@@ -325,7 +334,6 @@ private:
     void Redraw_Annotation();
 
     int PropagateFirstNonZeroIcon(HTREEITEM hItem);
-    void UpdateTreeIconsForSubtree(HTREEITEM hItem);
 
     void SnapshotTreeState();
     void RebuildTreeFromState();

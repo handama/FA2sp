@@ -64,8 +64,9 @@ struct TileBlockExt
     ImageDataClassSafe* pExtraImage = nullptr;
     POINT ExtraOffset{};
     POINT ExtraSize{};
-    TextureResource* pTexture = nullptr;
-    TextureResource* pExtraTexture = nullptr;
+    const Palette* pPalette = nullptr;
+    mutable TextureResource* pTexture = nullptr;
+    mutable unsigned textureGeneration = 0;
 };
 
 enum VertexType : int
@@ -554,8 +555,6 @@ struct CellDataExt
     bool HasAnim : 1 = false;
     bool HasAnnotation : 1 = false;
 
-    // short is enough: every value written here comes from a CellData short field
-    short RecordMinimapUpdateIndex[3] = { -1 } ;
     char DamagedFires[8] = { -1 };
 
     // remapable overlay
@@ -996,10 +995,8 @@ public:
     static void MakePreviewRecord(int left, int top, int right, int bottom);
     static void RestorePreviewRecord();
 
-    static void UpdateFieldStructureData_RedrawMinimap();
-    static void UpdateFieldUnitData_RedrawMinimap();
-    static void UpdateFieldInfantryData_RedrawMinimap();
-    static void UpdateFieldAircraftData_RedrawMinimap();
+    static void RebuildObjectFields(int recordFlags = ObjectRecord::Building | ObjectRecord::Unit |
+        ObjectRecord::Aircraft | ObjectRecord::Infantry, bool infantryFirst = false);
 
     static int GetPlayerLocationCountAtCell(int x, int y);
     static MapFormat::PlayerStartCells ReadPlayerWaypointCells(CINI& ini);

@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "AssetLookup.h"
 
 #include <Helpers/Macro.h>
 
@@ -155,11 +156,7 @@ DEFINE_HOOK(49D63A, CLoading_LoadMap_ReloadGame, 5)
                         CLoading::Instance()->Release();
                         strcpy_s(CFinalSunApp::FilePath, 260, folder);
 
-                        CLoadingExt::g_cache[0].clear();
-                        CLoadingExt::g_cache[1].clear();
-                        CLoadingExt::g_cacheTime[0].clear();
-                        CLoadingExt::g_cacheTime[1].clear();
-                        CLoadingExt::g_lastCleanup = 0;
+                        AssetLookup::Invalidate();
 
                         Logger::Debug("CLoading::Load() Called. Reload all files from %s\n", folder);
                         CLoading::Instance()->Load();

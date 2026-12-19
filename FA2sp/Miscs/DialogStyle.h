@@ -31,13 +31,6 @@ struct DarkBtnState {
     bool tracking = false;
 };
 
-struct FileDialogFeatures {
-    bool hasDirectUI = false;
-    bool hasTree = false;
-    bool hasToolbar = false;
-    bool hasReBar = false;
-};
-
 struct FilterSpecEx {
     std::wstring name;
     std::wstring pattern;
@@ -82,6 +75,7 @@ public:
     static std::string GetIniPath(const char* iniFile);
     static std::string ReadIniString(const char* iniFile, const std::string& section, const std::string& key, const std::string& defaultValue);
     static std::vector<FilterSpecEx> ConvertFilter(LPCSTR lpstrFilter);
+    static HRESULT ShowNativeFileDialog(IFileDialog* dialog, HWND owner);
     static BOOL HandleDialogResult(IFileDialog* pfd, OPENFILENAMEA* ofn, std::vector<COMDLG_FILTERSPEC>* specs, bool isSave);
     static BOOL __stdcall MyGetOpenFileNameA(LPOPENFILENAMEA ofn);
     static BOOL __stdcall MyGetSaveFileNameA(LPOPENFILENAMEA ofn);
@@ -144,8 +138,6 @@ public:
     static void SubclassDarkButton(HWND hwndButton);
     static void SubclassDarkGroupBox(HWND hwndButton);
     static void UnsubclassDarkButton(HWND hwndButton);
-    static void EnumChildrenFileDialogCheck(HWND hWnd, FileDialogFeatures& features);
-    static bool IsModernFileDialog(HWND hWnd);
 
     static HBRUSH g_hDarkBackgroundBrush;
     static HBRUSH g_hDarkControlBrush;

@@ -8,27 +8,26 @@ void CCreditsExt::ProgramStartupInit()
 	RunTime::ResetMemoryContentAt(0x592810, &CCreditsExt::PreTranslateMessageExt);
 }
 
-static int loop = -1;
 BOOL CCreditsExt::PreTranslateMessageExt(MSG* pMsg)
 {
 	if (this->DrawHappyFace && pMsg->message == WM_LBUTTONUP)
 	{
-		if (loop == -1)
+		static int game = STDHelpers::RandomSelectInt(0, 3);
+		switch (game)
 		{
-			loop = STDHelpers::RandomSelectInt(0, 2);
+		case 0:
+			if (auto hwnd = CChineseChess::GetHandle()) SetForegroundWindow(hwnd);
+			else CChineseChess::Create(CFinalSunDlg::Instance);
+			break;
+		case 1:
+			if (auto hwnd = CGoBang::GetHandle()) SetForegroundWindow(hwnd);
+			else CGoBang::Create(CFinalSunDlg::Instance);
+			break;
+		case 2:
+			CInternationalChess::Create(CFinalSunDlg::Instance);
+			break;
 		}
-		if (loop % 2 == 0)
-		{
-			if (CChineseChess::GetHandle() == NULL)
-				CChineseChess::Create(CFinalSunDlg::Instance);
-			loop++;
-		}
-		else
-		{
-			if (CGoBang::GetHandle() == NULL)
-				CGoBang::Create(CFinalSunDlg::Instance);
-			loop++;
-		}
+		game = (game + 1) % 3;
 		return TRUE;
 	}
 	else if (this->DrawHappyFace && pMsg->message == WM_LBUTTONDOWN)

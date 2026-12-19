@@ -3,6 +3,8 @@
 #include "../Helpers/WinVer.h"
 #include <windowsx.h>
 #include <vssym32.h>
+#include <optional>
+#include <utility>
 #include "CFinalSunDlg.h"
 #include <psapi.h>
 #include "../ExtraWindow/CTriggerAnnotation/CTriggerAnnotation.h"
@@ -2488,6 +2490,21 @@ void DarkTheme::SubclassAllControls(HWND hWndParent)
     }
 }
 
+static thread_local bool showingFileDialog = false;
+
+static bool IsNativeFileDialogWindow(HWND hWnd)
+{
+    if (!showingFileDialog)
+        return false;
+
+    // The Shell requests colors inside WM_INITDIALOG, before the picker has
+    // populated its child windows. Its autocomplete popup has a separate root.
+    const HWND root = GetAncestor(hWnd, GA_ROOT);
+    const auto module = reinterpret_cast<HMODULE>(GetWindowLongPtrW(root, GWLP_HINSTANCE));
+    return module && (module == GetModuleHandleW(L"comdlg32.dll") ||
+                      module == GetModuleHandleW(L"shell32.dll"));
+}
+
 LRESULT DarkTheme::GenericWindowProcA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
     if (!ExtConfigs::EnableDarkMode)
@@ -2553,39 +2570,6 @@ LRESULT DarkTheme::GenericWindowProcA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM
     return FALSE;
 }
 
-void DarkTheme::EnumChildrenFileDialogCheck(HWND hWnd, FileDialogFeatures& features)
-{
-    HWND hChild = nullptr;
-    while ((hChild = FindWindowExW(hWnd, hChild, nullptr, nullptr)) != nullptr)
-    {
-        wchar_t buf[256];
-        if (GetClassNameW(hChild, buf, 256))
-        {
-            if (_wcsicmp(buf, L"DirectUIHWND") == 0)  features.hasDirectUI = true;
-            else if (_wcsicmp(buf, L"SysTreeView32") == 0)  features.hasTree = true;
-            else if (_wcsicmp(buf, L"ToolbarWindow32") == 0) features.hasToolbar = true;
-            else if (_wcsicmp(buf, L"ReBarWindow32") == 0)   features.hasReBar = true;
-        }
-
-        EnumChildrenFileDialogCheck(hChild, features);
-    }
-}
-
-bool DarkTheme::IsModernFileDialog(HWND hWnd)
-{
-    wchar_t cls[256];
-    if (!GetClassNameW(hWnd, cls, 256))
-        return false;
-    if (wcscmp(cls, L"#32770") != 0)
-        return false;
-
-    FileDialogFeatures features;
-    EnumChildrenFileDialogCheck(hWnd, features);
-
-    return features.hasDirectUI && features.hasTree &&
-        features.hasToolbar && features.hasReBar;
-}
-
 void DarkTheme::InitDialogOptions(HWND hWnd)
 {
     if (ExtConfigs::EnableDarkMode)
@@ -2629,19 +2613,18 @@ void DarkTheme::InitDialogOptions(HWND hWnd)
         col.cx = 800;
         ListView_InsertColumn(mapValidatorList, 0, &col);
     }
+    Translations::TranslateDialog(hWnd);
 }
 
 LRESULT WINAPI DarkTheme::MyDefWindowProcA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
+    if (IsNativeFileDialogWindow(hWnd))
+        return ::DefWindowProcA(hWnd, Msg, wParam, lParam);
+
     if (Msg == WM_INITDIALOG)
     {
         LRESULT result = ::DefWindowProcA(hWnd, Msg, wParam, lParam);
-        if (IsModernFileDialog(hWnd))
-        {
-            return result;
-        }
         InitDialogOptions(hWnd);
-        Translations::TranslateDialog(hWnd);
         return result;
     }
 
@@ -2659,15 +2642,13 @@ LRESULT WINAPI DarkTheme::MyCallWindowProcA(
     WPARAM wParam,
     LPARAM lParam)
 {
+    if (IsNativeFileDialogWindow(hWnd))
+        return ::CallWindowProcA(lpPrevWndFunc, hWnd, Msg, wParam, lParam);
+
     if (Msg == WM_INITDIALOG)
     {
         LRESULT result = ::CallWindowProcA(lpPrevWndFunc, hWnd, Msg, wParam, lParam);
-        if (IsModernFileDialog(hWnd))
-        {
-            return result;
-        }
         InitDialogOptions(hWnd);
-        Translations::TranslateDialog(hWnd);
         return result;
     }
 
@@ -2841,7 +2822,7 @@ BOOL WINAPI DarkTheme::MyGetOpenFileNameA(LPOPENFILENAMEA ofn)
         pFileOpen->SetFileTypeIndex(ofn->nFilterIndex);
     }
 
-    hr = pFileOpen->Show(ofn->hwndOwner);
+    hr = ShowNativeFileDialog(pFileOpen, ofn->hwndOwner);
     if (FAILED(hr)) { pFileOpen->Release(); CoUninitialize(); return FALSE; }
 
     BOOL ok = HandleDialogResult(pFileOpen, ofn, nullptr, false);
@@ -2911,7 +2892,7 @@ BOOL WINAPI DarkTheme::MyGetSaveFileNameA(LPOPENFILENAMEA ofn)
         pFileSave->SetFileTypeIndex(ofn->nFilterIndex);
     }
 
-    hr = pFileSave->Show(ofn->hwndOwner);
+    hr = ShowNativeFileDialog(pFileSave, ofn->hwndOwner);
     if (FAILED(hr)) { pFileSave->Release(); CoUninitialize(); return FALSE; }
 
     BOOL ok = HandleDialogResult(pFileSave, ofn, &specs, true);
@@ -2931,19 +2912,20 @@ static double GetDouble(std::string value, double nDefault = 0) {
     return nDefault;
 }
 
-static bool ApplyNativeMenuTheme(bool dark)
+enum class PreferredAppMode { AllowDark = 1, ForceDark = 2, ForceLight = 3 };
+
+static std::optional<PreferredAppMode> ApplyNativeMenuTheme(PreferredAppMode mode)
 {
     // Ordinal 135 has a different signature before Windows 10 version 1903.
     if (!FA2sp::WinInfo.IsWindows10OrGreater() || FA2sp::WinInfo.buildNumber < 18362)
-        return false;
+        return std::nullopt;
 
     HMODULE themeModule = GetModuleHandleW(L"uxtheme.dll");
     if (!themeModule)
-        return false;
+        return std::nullopt;
 
     // These optional UxTheme exports select the process theme for native
     // popup menus, including the window's system menu.
-    enum class PreferredAppMode { ForceDark = 2, ForceLight = 3 };
     using SetPreferredAppMode = PreferredAppMode(WINAPI*)(PreferredAppMode);
     using FlushMenuThemes = void(WINAPI*)();
     const auto setAppMode = reinterpret_cast<SetPreferredAppMode>(
@@ -2951,11 +2933,32 @@ static bool ApplyNativeMenuTheme(bool dark)
     const auto flushMenuThemes = reinterpret_cast<FlushMenuThemes>(
         GetProcAddress(themeModule, MAKEINTRESOURCEA(136)));
     if (!setAppMode || !flushMenuThemes)
-        return false;
+        return std::nullopt;
 
-    setAppMode(dark ? PreferredAppMode::ForceDark : PreferredAppMode::ForceLight);
+    const auto previous = setAppMode(mode);
     flushMenuThemes();
-    return true;
+    return previous;
+}
+
+HRESULT DarkTheme::ShowNativeFileDialog(IFileDialog* dialog, HWND owner)
+{
+    // Let the picker and its native menus use the system preference for the
+    // modal loop. The editor still paints its own windows underneath.
+    struct FileDialogScope
+    {
+        bool nested = std::exchange(showingFileDialog, true);
+        std::optional<PreferredAppMode> previous = nested ? std::nullopt :
+            ApplyNativeMenuTheme(PreferredAppMode::AllowDark);
+
+        ~FileDialogScope()
+        {
+            if (previous)
+                ApplyNativeMenuTheme(*previous);
+            showingFileDialog = nested;
+        }
+    } scope;
+
+    return dialog->Show(owner);
 }
 
 void DarkTheme::ExeStart_DrakThemeHooks()
@@ -2979,7 +2982,8 @@ void DarkTheme::ExeStart_DrakThemeHooks()
         ExtConfigs::EnableDarkMode = ExtConfigs::EnableDarkMode_Init;
     }
 
-    useNativePopupMenus = ApplyNativeMenuTheme(ExtConfigs::EnableDarkMode) && ExtConfigs::EnableDarkMode;
+    const auto mode = ExtConfigs::EnableDarkMode ? PreferredAppMode::ForceDark : PreferredAppMode::ForceLight;
+    useNativePopupMenus = ApplyNativeMenuTheme(mode).has_value() && ExtConfigs::EnableDarkMode;
 
     if (ExtConfigs::EnableDarkMode)
     {

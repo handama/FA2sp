@@ -34,6 +34,7 @@
 #include "../../Ext/CIsoView/DirectXCore.h"
 #include "../../Miscs/StringtableLoader.h"
 #include "../../Miscs/SaveMap.h"
+#include "../../Miscs/DialogStyle.h"
 
 namespace LuaFunctions
 {
@@ -5544,7 +5545,7 @@ namespace LuaFunctions
 
 		if (SUCCEEDED(hr))
 		{
-			hr = pDialog->Show(nullptr);
+			hr = DarkTheme::ShowNativeFileDialog(pDialog, nullptr);
 			if (SUCCEEDED(hr))
 			{
 				IShellItem* pItem = nullptr;
@@ -5585,7 +5586,7 @@ namespace LuaFunctions
 
 		if (SUCCEEDED(hr))
 		{
-			hr = pDialog->Show(nullptr);
+			hr = DarkTheme::ShowNativeFileDialog(pDialog, nullptr);
 			if (SUCCEEDED(hr))
 			{
 				IShellItem* pItem = nullptr;

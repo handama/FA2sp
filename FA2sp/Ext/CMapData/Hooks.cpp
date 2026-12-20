@@ -1,5 +1,7 @@
 #include "Body.h"
+#include "../../MapObjects/CellLayers.h"
 #include "../../Miscs/Hooks.INI.h"
+#include "../../Miscs/UserScripts.h"
 
 #include <Helpers/Macro.h>
 #include <CINI.h>
@@ -117,8 +119,7 @@ namespace
         switch (caller)
         {
         case 0x4C8D35: case 0x4C91F1: case 0x4C9567: // IsYRMap
-        case 0x51463A: case 0x5146E1: case 0x5147DB: // script deletes
-        case 0x5148D5: case 0x5149CF:
+        case 0x51463A: // DeleteTerrain. Techno deletes also track a possible script edit.
         case 0x514A99: case 0x514B99: case 0x51636A: // script reads
         case 0x42D76E: case 0x42D77A:               // remove first waypoint twice
         case 0x42713A: case 0x42809B: case 0x45C072:
@@ -174,7 +175,17 @@ DEFINE_HOOK(4A2AB0, CMapData_UpdateInfantry, 7)
 DEFINE_HOOK(4A7B60, CMapData_DeleteInfantry, 5)
 {
     auto& pool = MapObjects::Objects(MapObjects::Kind::Infantry);
-    pool.Remove(HostSlot(pool.Type(), R->Stack<int>(4), R->Stack<DWORD>(0)));
+    const auto caller = R->Stack<DWORD>(0);
+    const int index = R->Stack<int>(4);
+    if (caller == 0x5146E1)
+    {
+        const int slot = pool.SlotAt(index);
+        const auto* item = pool.At(slot);
+        UserScriptExt::InfantrySlot = slot;
+        UserScriptExt::InfantryKey = item ? item->Key : FString{};
+        UserScriptExt::Edit(pool.Type()).Remove(pool, index);
+    }
+    else pool.Remove(HostSlot(pool.Type(), index, caller));
     return 0x4A7CAA;
 }
 
@@ -193,12 +204,6 @@ DEFINE_HOOK(4AC210, CMapData_AddInfantry, 7)
 	if (lpInfantry != NULL)
 	{
 		infantry = *lpInfantry;
-		dwPos = atoi(infantry.X) + atoi(infantry.Y) * Map->MapWidthPlusHeight;
-
-		// MW Bugfix: not checking if infantry.SubCell does already exist caused crashes with user scripts!
-		const auto occupant = CMapDataExt::GetInfantryAt(dwPos, atoi(infantry.SubCell));
-        if (occupant >= 0 && occupant != MapObjects::MovingInfantrySlot)
-			infantry.SubCell = "-1";
 	}
 	else
 	{
@@ -217,6 +222,24 @@ DEFINE_HOOK(4AC210, CMapData_AddInfantry, 7)
 		infantry.AutoYESRecruitType = ExtConfigs::DefaultInfantryProperty.AutoYESRecruitType;
 		infantry.Health = ExtConfigs::DefaultInfantryProperty.Health;
 	}
+    if (R->Stack<DWORD>(0) == 0x5150B8)
+    {
+        // A matched property edit retains the actual subcell. A new
+        // AddInfantry keeps FA2's automatic placement (SubCell = -1).
+        const FString row = *R->ESI<ppmfc::CString*>();
+        auto& pool = MapObjects::Objects(MapObjects::Kind::Infantry);
+        const int slot = std::exchange(UserScriptExt::InfantrySlot, -1);
+        const FString key = std::exchange(UserScriptExt::InfantryKey, {});
+        const bool edited = UserScriptExt::Edit(pool.Type()).TryApply(pool, row);
+        R->EAX((edited || MapObjects::Place(infantry, row, slot, key)) ? 1 : 0);
+    }
+    else
+        MapObjects::Place(infantry, {}, suggestedIndex);
+	return 0x4ACA49;
+}
+
+MapObjects::Handle MapObjects::Place(CInfantryData& infantry, const std::optional<FString>& original, int suggestedSlot, const FString& key)
+{
 	if (!(CIsoView::CurrentCommand->Command == 1 && CIsoView::CurrentCommand->Type == 7)
 		&& !CIsoView::GetInstance()->Drag
 		&& CIsoView::CurrentCommand->Command != 21)
@@ -227,156 +250,57 @@ DEFINE_HOOK(4AC210, CMapData_AddInfantry, 7)
 			CViewObjectsExt::ApplyPropertyBrush_Infantry(infantry);
 	}
 
-	if (dwPos >= static_cast<DWORD>(Map->CellDataCount)) return 0x4ACA49;
-	if (infantry.SubCell == "-1")
+	auto& pool = Objects(Kind::Infantry);
+	auto data = FromHost(infantry);
+	const int requested = data.SubCell;
+	if (!PrepareInfantry(data)) return {};
+	const bool automatic = requested != data.SubCell;
+	const int center = CMapData::Instance->GetCellAt(data.X, data.Y)->Infantry[0];
+	const auto id = pool.Add(data, pool.Find(key) ? FString{} : key, suggestedSlot, original);
+	if (id && automatic && center >= 0 && !CMapDataExt::PlaceStructure_Preview)
 	{
-		int subpos = -1;
-		int i;
-
-		if (Map->GetInfantryCountAt(dwPos) == 0)
+		// Preserve FA2's initial single-man center -> front transition.
+		if (const auto* old = pool.At(center); old && old->SubCell == 0)
 		{
-			if (ExtConfigs::InfantrySubCell_GameDefault)
-				subpos = 4;
-			else
-				subpos = 0;
-		}
-
-		else
-		{
-			int oldInf = Map->GetInfantryAt_pos(dwPos, 0);
-			if (oldInf > -1)
-			{
-				CInfantryData inf;
-				Map->GetInfantryData(oldInf, inf);
-				if (inf.SubCell == "0")
-					for (i = 1; i < 3; i++)
-					{
-						if (Map->GetInfantryAt_pos(dwPos, i) == -1)
-						{
-							char c[50];
-							_itoa(i, c, 10);
-							inf.SubCell = c;
-							MapObjects::Edit(MapObjects::Kind::Infantry, oldInf, inf);
-							break;
-						}
-					}
-			}
-
-			for (i = 0; i < 3; i++)
-			{
-				if (Map->GetInfantryAt_pos(dwPos, i) == -1)
-				{
-					subpos = i + 1;
-					if (ExtConfigs::InfantrySubCell_GameDefault && i == 0)
-						subpos = 4;
-					break;
-				}
-			}
-		}
-
-		if (subpos < 0) return 0x4ACA49;
-		char c[50];
-		_itoa(subpos, c, 10);
-
-		infantry.SubCell = c;
-	}
-
-	infantry.Flag = 0;
-
-	if (ExtConfigs::InfantrySubCell_OccupationBits)
-	{
-		auto cell = Map->TryGetCellAt(atoi(infantry.X), atoi(infantry.Y));
-		if (const auto* terrain = cell ? MapObjects::Objects(MapObjects::Kind::Terrain).At(cell->Terrain) : nullptr)
-		{
-			std::vector<int> availableSubcells;
-			std::vector<int> availableAndEmptySubcells;
-			const auto& name = terrain->TypeID;
-			ppmfc::CString key = "TemperateOccupationBits";
-			auto theaterIg = CINIExt::CurrentDocument->GetString("Map", "Theater");
-			if (theaterIg == "SNOW")
-				key = "SnowOccupationBits";
-
-			int bits = (Variables::RulesMap.GetInteger(name, key, 7) % 8 + 8) % 8;
-			switch (bits)
-			{
-			case 0:
-				availableSubcells.push_back(2);
-				availableSubcells.push_back(3);
-				availableSubcells.push_back(4);
-				break;
-			case 1:
-				availableSubcells.push_back(3);
-				availableSubcells.push_back(4);
-				break;
-			case 2:
-				availableSubcells.push_back(2);
-				availableSubcells.push_back(4);
-				break;
-			case 3:
-				availableSubcells.push_back(4);
-				break;
-			case 4:
-				availableSubcells.push_back(2);
-				availableSubcells.push_back(3);
-				break;
-			case 5:
-				availableSubcells.push_back(3);
-				break;
-			case 6:
-				availableSubcells.push_back(2);
-				break;
-			case 7:
-				break;
-			default:
-				break;
-			}
-
-			if (availableSubcells.empty())
-				return 0x4ACA49;
-
-			for (int subcell : availableSubcells)
-			{
-				bool available = true;
-				for (int i = 0; i < 3; i++)
-				{
-					int pos = CMapData::Instance->CellDatas[dwPos].Infantry[i];
-					if (pos > -1 && pos != MapObjects::MovingInfantrySlot)
-					{
-						CInfantryData inf;
-						Map->GetInfantryData(pos, inf);
-						if (atoi(inf.SubCell) == subcell)
-							available = false;
-					}
-				}
-				if (available)
-					availableAndEmptySubcells.push_back(subcell);
-			}
-
-			if (availableAndEmptySubcells.empty())
-				return 0x4ACA49;
-
-			int decidedSC = availableAndEmptySubcells[0];
-			for (auto subcell : availableAndEmptySubcells)
-			{
-				if (atoi(infantry.SubCell) == subcell)
-				{
-					decidedSC = subcell;
-					break;
-				}
-			}
-
-			infantry.SubCell.Format("%d", decidedSC);
+			auto edit = pool.Editable(*old);
+			edit.SubCell = 1;
+			pool.Edit(old->Id, edit);
 		}
 	}
+	return id;
+}
 
-	if (MapObjects::InfantrySlot(atoi(infantry.SubCell)) >= 0)
-    {
-        if (MapObjects::MovingInfantrySlot >= 0)
-            MapObjects::Edit(MapObjects::Kind::Infantry, MapObjects::MovingInfantrySlot, infantry);
-        else
-            MapObjects::Objects(MapObjects::Kind::Infantry).Add(MapObjects::FromHost(infantry), {}, suggestedIndex);
-    }
-    return 0x4ACA49;
+bool MapObjects::CanPlaceBuilding(const FString& type, int x, int y, bool warnOnly, int movingSlot)
+{
+    if (!ExtConfigs::PlaceStructureOverlappingCheck || CopyPaste::OnLButtonDownPasted ||
+        CMapDataExt::SkipBuildingOverlappingCheck) return true;
+
+    auto* ignores = CINI::FAData->GetSection("StructureOverlappingCheckIgnores");
+    auto ignored = [&](const FString& id) {
+        if (ignores)
+            for (const auto& pair : ignores->GetEntities())
+                if (pair.second == id.c_str()) return true;
+        return false;
+    };
+    if (ignored(type)) return true;
+
+    const auto shape = CMapDataExt::BuildingDataExts.find(CMapDataExt::GetBuildingTypeIndex(type));
+    if (shape == CMapDataExt::BuildingDataExts.end()) return true;
+    bool overlap = false;
+    shape->second.VisitFoundation([&](int dx, int dy) {
+        if (overlap || !CMapDataExt::IsCoordInFullMap(x + dx, y + dy)) return;
+        overlap = CellLayers::At(x + dx, y + dy).HasBlockingBuilding(movingSlot, ignored);
+    });
+    if (!overlap) return true;
+    if (!warnOnly || CMapDataExt::PlaceStructure_Preview) return false;
+
+    FString message;
+    message.Format(Translations::TranslateOrDefault("PlaceStructureOverlapMessage",
+        "The current operating structure %s overlaps with other structures.\nDelete or undo is strongly recommended!"),
+        type.c_str());
+    MessageBox(CFinalSunDlg::Instance->m_hWnd, message,
+        Translations::TranslateOrDefault("PlaceStructureOverlapTitle", "Structure Overlap"), MB_OK | MB_ICONEXCLAMATION);
+    return true;
 }
 
 DEFINE_HOOK(4ACB60, CMapData_Update_AddBuilding, 7)
@@ -386,14 +310,14 @@ DEFINE_HOOK(4ACB60, CMapData_Update_AddBuilding, 7)
 	GET_STACK(LPCTSTR, lpHouse, 0xC);
 	GET_STACK(DWORD, dwPos, 0x10);
 	REF_STACK(ppmfc::CString, suggested, 0x14);
+    const bool script = R->Stack<DWORD>(0) == 0x516274;
+    if (script) R->EAX(0);
     FString suggestedID(suggested);
     std::destroy_at(&suggested);
     auto Map = &CMapData::Instance();
     if (Map->MapWidthPlusHeight <= 0) return 0x4AD921;
     auto& buildings = MapObjects::Objects(MapObjects::Kind::Building);
 
-    bool skipOverlapping = false;
-	bool overlappingWarning = false;
 	int X = dwPos % Map->MapWidthPlusHeight;
 	int Y = dwPos / Map->MapWidthPlusHeight;
 
@@ -401,7 +325,7 @@ DEFINE_HOOK(4ACB60, CMapData_Update_AddBuilding, 7)
 	if (lpStructure != NULL)
 	{
 		structure = *lpStructure;
-		skipOverlapping = true;	
+
 		X = atoi(structure.X);
 		Y = atoi(structure.Y);
 	}
@@ -508,7 +432,8 @@ DEFINE_HOOK(4ACB60, CMapData_Update_AddBuilding, 7)
                     const int level = std::clamp(edit.Upgrades, 0, std::clamp(max - 1, 0, 2));
                     edit.Upgrades = level + 1;
                     (level == 0 ? edit.Upgrade1 : level == 1 ? edit.Upgrade2 : edit.Upgrade3) = structure.TypeID;
-                    buildings.Edit(target->Id, edit);
+                    const auto upgraded = buildings.Edit(target->Id, edit);
+                    if (script) R->EAX(upgraded ? 1 : 0);
                     return 0x4AD921;
                 }
                 auto& renderData = CMapDataExt::BuildingRenderDatasFix[targetSlot];
@@ -534,121 +459,25 @@ DEFINE_HOOK(4ACB60, CMapData_Update_AddBuilding, 7)
 			}
 		}
 	}
-	if (!CopyPaste::OnLButtonDownPasted && !CMapDataExt::SkipBuildingOverlappingCheck)
-	{
-		// check overlap
-		auto& ignoreList = CINI::FAData->GetSection("StructureOverlappingCheckIgnores")->GetEntities();
-		bool skipCheck = false;
-		for (const auto& pair : ignoreList)
-		{
-			if (pair.second == structure.TypeID)
-			{
-				skipCheck = true;
-				break;
-			}
-		}
+	if (!MapObjects::CanPlaceBuilding(structure.TypeID, X, Y, lpStructure != nullptr))
+		return 0x4AD921;
 
-		if (!skipCheck && ExtConfigs::PlaceStructureOverlappingCheck)
-		{
-			bool overlapping = false;
-			const int Index = CMapDataExt::GetBuildingTypeIndex(structure.TypeID);
-			const auto& DataExt = CMapDataExt::BuildingDataExts[Index];
-
-			if (!DataExt.IsCustomFoundation())
-			{
-				for (int dx = 0; dx < DataExt.Height; ++dx)
-				{
-					for (int dy = 0; dy < DataExt.Width; ++dy)
-					{
-						if (CMapData::Instance->IsCoordInMap(X + dx, Y + dy))
-						{
-							auto cell = CMapData::Instance->GetCellAt(X + dx, Y + dy);
-							if (cell->Structure > -1)
-							{
-								bool skipCheck = false;
-								const auto occupied = cell->Structure;
-								if (buildings.At(occupied))
-								{
-									auto& objRender = CMapDataExt::BuildingRenderDatasFix[occupied];
-									for (const auto& pair : ignoreList)
-									{
-										if (pair.second == objRender.ID)
-										{
-											skipCheck = true;
-											break;
-										}
-									}
-									if (!skipCheck)
-										overlapping = true;
-								}
-							}
-						}
-					}
-				}
-			}
-			else
-			{
-				for (const auto& block : *DataExt.Foundations)
-				{
-					if (CMapData::Instance->IsCoordInMap(X + block.Y, Y + block.X))
-					{
-						auto cell = CMapData::Instance->GetCellAt(X + block.Y, Y + block.X);
-						if (cell->Structure > -1)
-						{
-							bool skipCheck = false;
-							const auto occupied = cell->Structure;
-							if (buildings.At(occupied))
-							{
-								auto& objRender = CMapDataExt::BuildingRenderDatasFix[occupied];
-								for (const auto& pair : ignoreList)
-								{
-									if (pair.second == objRender.ID)
-									{
-										skipCheck = true;
-										break;
-									}
-								}
-								if (!skipCheck)
-									overlapping = true;
-							}
-						}
-					}
-				}
-			}
-	
-			if (overlapping)
-			{
-				if (!skipOverlapping)
-					return 0x4AD921;
-				else
-				{
-					overlappingWarning = true;
-				}
-			}
-		}
-
-		if (overlappingWarning)
-		{
-			FString pMessage2;
-			FString pMessage = Translations::TranslateOrDefault("PlaceStructureOverlapMessage",
-				"The current operating structure %s overlaps with other structures.\nDelete or undo is strongly recommended!");
-			pMessage2.Format(pMessage, structure.TypeID);
-
-			MessageBox(CFinalSunDlg::Instance->m_hWnd, pMessage2, Translations::TranslateOrDefault("PlaceStructureOverlapTitle",
-				"Structure Overlap"), MB_OK | MB_ICONEXCLAMATION);
-		}
-	}
-		
 	if (suggestedID.empty() || !STDHelpers::IsNumber(suggestedID) || buildings.Find(suggestedID))
         suggestedID.clear();
-    buildings.Add(MapObjects::FromHost(structure), suggestedID);
+    std::optional<FString> original;
+    if (script) original = FString(*R->ESI<ppmfc::CString*>());
+    const auto id = buildings.Add(MapObjects::FromHost(structure), suggestedID, -1, std::move(original));
+    if (script) R->EAX(id ? 1 : 0);
     return 0x4AD921;
 }
 
 DEFINE_HOOK(4A8FB0, CMapData_DeleteStructure, 7)
 {
     auto& pool = MapObjects::Objects(MapObjects::Kind::Building);
-    pool.Remove(HostSlot(pool.Type(), R->Stack<int>(4), R->Stack<DWORD>(0)));
+    const auto caller = R->Stack<DWORD>(0);
+    const int index = R->Stack<int>(4);
+    if (caller == 0x5147DB) UserScriptExt::Edit(pool.Type()).Remove(pool, index);
+    else pool.Remove(HostSlot(pool.Type(), index, caller));
     return 0x4A98AC;
 }
 
@@ -741,7 +570,10 @@ DEFINE_HOOK(4A6040, CMapData_UpdateUnit, 6)
 DEFINE_HOOK(4A87A0, CMapData_DeleteUnit, 7)
 {
     auto& pool = MapObjects::Objects(MapObjects::Kind::Unit);
-    pool.Remove(HostSlot(pool.Type(), R->Stack<int>(4), R->Stack<DWORD>(0)));
+    const auto caller = R->Stack<DWORD>(0);
+    const int index = R->Stack<int>(4);
+    if (caller == 0x5148D5) UserScriptExt::Edit(pool.Type()).Remove(pool, index);
+    else pool.Remove(HostSlot(pool.Type(), index, caller));
     return 0x4A8F9F;
 }
 
@@ -754,7 +586,10 @@ DEFINE_HOOK(4A4270, CMapData_UpdateAircraft, 6)
 DEFINE_HOOK(4A98B0, CMapData_DeleteAircraft, 7)
 {
     auto& pool = MapObjects::Objects(MapObjects::Kind::Aircraft);
-    pool.Remove(HostSlot(pool.Type(), R->Stack<int>(4), R->Stack<DWORD>(0)));
+    const auto caller = R->Stack<DWORD>(0);
+    const int index = R->Stack<int>(4);
+    if (caller == 0x5149CF) UserScriptExt::Edit(pool.Type()).Remove(pool, index);
+    else pool.Remove(HostSlot(pool.Type(), index, caller));
     return 0x4AA0AF;
 }
 
@@ -830,7 +665,7 @@ DEFINE_HOOK(4CAE20, CMapData_GetInfantryString, 6)
         const auto& pool = MapObjects::Objects(MapObjects::Kind::Infantry);
         const int slot = HostSlot(pool.Type(), R->Stack<int>(4), R->Stack<DWORD>(0));
         if (auto* output = R->Stack<ppmfc::CString*>(8))
-            *output = pool.Value(slot).c_str();
+            *output = UserScriptExt::Edit(pool.Type()).Read(pool, slot).c_str();
         R->EAX(slot >= 0 ? 1 : 0);
         return 0x4CB281;
     }
@@ -898,27 +733,18 @@ namespace
 
 DEFINE_HOOK(4B22F0, CMapData_UnitCount, 7)
 {
-    // The native script immediately fetches the key/value from the INI tree.
-    const auto caller = R->Stack<DWORD>(0);
-    if (caller >= 0x514770 && caller <= 0x516615) MapObjects::Flush(MapObjects::Kind::Unit);
     R->EAX(MapObjects::Objects(MapObjects::Kind::Unit).Size());
     return 0x4B23E2;
 }
 
 DEFINE_HOOK(4B23F0, CMapData_BuildingCount, 7)
 {
-    // The native script immediately fetches the key/value from the INI tree.
-    const auto caller = R->Stack<DWORD>(0);
-    if (caller >= 0x514770 && caller <= 0x516615) MapObjects::Flush(MapObjects::Kind::Building);
     R->EAX(MapObjects::Objects(MapObjects::Kind::Building).Size());
     return 0x4B24E2;
 }
 
 DEFINE_HOOK(4B24F0, CMapData_AircraftCount, 7)
 {
-    // The native script immediately fetches the key/value from the INI tree.
-    const auto caller = R->Stack<DWORD>(0);
-    if (caller >= 0x514770 && caller <= 0x516615) MapObjects::Flush(MapObjects::Kind::Aircraft);
     R->EAX(MapObjects::Objects(MapObjects::Kind::Aircraft).Size());
     return 0x4B25E2;
 }

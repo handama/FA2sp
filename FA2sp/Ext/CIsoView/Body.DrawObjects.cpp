@@ -86,10 +86,10 @@ static std::deque<PasteBuilding> pasteBuildings;
 
 namespace
 {
-	const BuildingAnimation::State* AnimationFor(const Renderer::Building& building, int status,
+	const BuildingAnimation::State* AnimationFor(int status,
 		const Renderer::BuildingType* type, bool upgrade = false)
 	{
-		if (!ExtConfigs::InGameDisplay_BuildingAnimations || building.Slot < 0
+		if (!ExtConfigs::InGameDisplay_BuildingAnimations
 			|| status == CLoadingExt::GBIN_RUBBLE || !type->Animations) return nullptr;
 		const auto& state = type->Animations->States[upgrade ? CLoadingExt::GBIN_NORMAL : status];
 		return state.Layers.empty() ? nullptr : &state;
@@ -98,7 +98,8 @@ namespace
 	void VisitBuildingFrames(const BuildingAnimation::State& animation, const Renderer::Building& building,
 		int facing, int component, const auto& draw)
 	{
-		const auto phase = BuildingAnimation::ComponentPhase(building.CellAnimationPhase, component);
+		const auto instancePhase = static_cast<uint16_t>(BuildingAnimation::Sample(building.BuildingSeed));
+		const auto phase = BuildingAnimation::ComponentPhase(instancePhase, component);
 		// Upgrades use the first turret facing like GetBundledImageData(0).
 		animation.Visit(phase, component ? 7 * 256 / 8 : facing, draw);
 	}
@@ -1268,7 +1269,7 @@ static void DrawBuilding(Renderer::Building& building, const CellInfo& info,
 			y1, status, pData, pPal, &building});
 	}
 
-	const auto* animation = AnimationFor(building, status, pType);
+	const auto* animation = AnimationFor(status, pType);
 	const bool drawShadow = shadow && building.IsVisible() && !isCloakable(pType);
 
 	if (drawShadow)
@@ -1314,7 +1315,7 @@ static void DrawBuilding(Renderer::Building& building, const CellInfo& info,
 				continue;
 
 			auto pUpgType = Renderer::GetOrCreateBuilding(upg);
-			if (auto* anim = AnimationFor(building, status, pUpgType, true))
+			if (auto* anim = AnimationFor(status, pUpgType, true))
 			{
 				drawAnimatedShadow(*anim, x1 + upgXX, y1 + upgYY, upgrade + 1);
 				continue;
@@ -1755,7 +1756,7 @@ static void DrawMap()
 				else first = &building;
 			});
 			if (!hasMobilesOrPaste) continue;
-			for (const auto& [kind, obj, placement] : pCold->PasteObjects)
+			for (const auto& [kind, obj, placement, seed] : pCold->PasteObjects)
 			{
 				if (kind != Kind::Building) continue;
 				auto& preview = pasteBuildings.emplace_back();
@@ -1763,6 +1764,7 @@ static void DrawMap()
 				preview.Render.Load(obj, houseColors.Get(obj.House));
 				preview.Object.InitOnPaste(obj, preview.Render);
 				preview.Object.Placement = placement;
+				preview.Object.BuildingSeed = seed;
 			}
 			layers.Visit(Kind::Unit, Layers::All, [&](short slot) {
 				Renderer::Vehicles[slot].Reload(slot, &houseColors);
@@ -2180,7 +2182,7 @@ static void DrawMap()
 						DrawObjectIndex(hDC, kind, label, slot, info.screenX, info.screenY);
 				}, sub);
 			}
-			for (const auto& [type, obj, placement] : pasted)
+			for (const auto& [type, obj, placement, seed] : pasted)
 			{
 				if (type != kind || (sub >= 0 && InfantrySlot(obj.SubCell) != sub)) continue;
 				draw(getType(obj.TypeID), obj, info.cell, pThis, ddsd, boundary, info.screenX,
@@ -2745,7 +2747,7 @@ static void DrawMap()
 
 			if (CIsoViewExt::DrawStructures && pBuilding->IsVisible())
 			{
-				const auto* animation = AnimationFor(*pBuilding, part.Status, pType);
+				const auto* animation = AnimationFor(part.Status, pType);
 				auto drawAnimated = [&](const BuildingAnimation::State& state, int x, int y, int strip, int component) {
 					const bool cloak = isCloakable(pType);
 					auto* palette = component ? nullptr : part.pPal;
@@ -2846,7 +2848,7 @@ static void DrawMap()
 							continue;
 
 						auto pUpgType = Renderer::GetOrCreateBuilding(upg);
-						if (auto* anim = AnimationFor(*pBuilding, part.Status, pUpgType, true))
+						if (auto* anim = AnimationFor(part.Status, pUpgType, true))
 						{
 							drawAnimated(*anim, x1 + upgXX, y1 + upgYY, -1, upgrade + 1);
 							continue;
@@ -2877,13 +2879,12 @@ static void DrawMap()
 						}
 					}
 
-					if (CIsoViewExt::DrawFires && part.hasFire && DataExt.DamageFireOffsets.size() > 0)
+					if (CIsoViewExt::DrawFires && part.hasFire && !CLoadingExt::DamageFires.empty())
 					{
 						for (int i = 0; i < DataExt.DamageFireOffsets.size(); ++i)
 						{
-							if (cellExt->DamagedFires[i] < 0)
-								break;
-							auto &fire = CLoadingExt::DamageFires[cellExt->DamagedFires[i]];
+							const auto index = BuildingAnimation::FireIndex(pBuilding->BuildingSeed, i, CLoadingExt::DamageFires.size());
+							auto &fire = CLoadingExt::DamageFires[index];
 
 							if (ExtConfigs::DirectXRendering)
 							{

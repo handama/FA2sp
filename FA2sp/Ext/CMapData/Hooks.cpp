@@ -419,7 +419,13 @@ bool MapObjects::Place(CBuildingData& structure, std::optional<FString> original
     if (!CanPlaceBuilding(structure.TypeID, X, Y, warnOnly)) return false;
     if (suggestedID.empty() || !STDHelpers::IsNumber(suggestedID) || buildings.Find(suggestedID))
         suggestedID.clear();
-    return static_cast<bool>(buildings.Add(FromHost(structure), suggestedID, -1, std::move(original)));
+    // Mouse previews create temporary objects on every redraw. Only a
+    // successful placement consumes the pending appearance.
+    static uint32_t pendingSeed = 0;
+    if (!pendingSeed) pendingSeed = NewBuildingSeed();
+    const auto id = buildings.Add(FromHost(structure), suggestedID, -1, std::move(original), pendingSeed);
+    if (id && !CMapDataExt::PlaceStructure_Preview) pendingSeed = 0;
+    return static_cast<bool>(id);
 }
 
 DEFINE_HOOK(4A8FB0, CMapData_DeleteStructure, 7)

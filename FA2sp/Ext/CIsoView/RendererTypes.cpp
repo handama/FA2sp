@@ -951,9 +951,7 @@ void Renderer::Building::Reload(short index)
     if (static_cast<size_t>(index) >= CMapDataExt::BuildingRenderDatasFix.size()) return;
     pRenderData = &CMapDataExt::BuildingRenderDatasFix[index];
     pCellData = CMapData::Instance->TryGetCellAt(pRenderData->X, pRenderData->Y);
-    if (ExtConfigs::InGameDisplay_BuildingAnimations)
-        CellAnimationPhase = BuildingAnimation::PhaseAt(CMapDataExt::CellDataExts,
-            CMapData::Instance->MapWidthPlusHeight, pRenderData->X, pRenderData->Y);
+    BuildingSeed = object->BuildingSeed;
     HouseColor = pRenderData->HouseColor;
 
     if (CLoadingExt::ObjectsNeedReloaded)

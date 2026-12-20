@@ -12,6 +12,8 @@
 #include <CIsoView.h>
 #include "../../Ext/CFinalSunDlg/Body.h"
 #include "../../Ext/CMapData/Body.h"
+#include "../../Ext/CLoading/Body.h"
+#include "../../Ext/CLoading/BuildingAnimation.h"
 #include "../../Ext/CIsoView/Body.h"
 #include "../../Ext/CTileSetBrowserView/Body.h"
 #include "../../Ext/CFinalSunApp/Body.h"
@@ -5445,8 +5447,11 @@ namespace LuaFunctions
 				state << x << ',' << y << ',' << tile
 					<< ',' << static_cast<int>(cell->TileSubIndex) << ',' << static_cast<int>(cell->Height)
 					<< ',' << static_cast<int>(cell->Flag.AltIndex);
-				for (const auto fire : CMapDataExt::CellDataExts[index].DamagedFires)
-					state << ',' << static_cast<int>(fire);
+				// Render-state v2 can represent only the top building per cell.
+				const auto* building = MapObjects::Objects(MapObjects::Kind::Building).At(cell->Structure);
+				for (unsigned i = 0; i < 8; ++i)
+					state << ',' << (building ? BuildingAnimation::FireIndex(building->BuildingSeed, i,
+						CLoadingExt::DamageFires.size()) : -1);
 				state << '\n';
 			}
 		}

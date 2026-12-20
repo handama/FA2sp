@@ -59,8 +59,12 @@ namespace MapObjects
         }
     };
 
+    // Editor-only appearance. Never encoded in a map or copied into clipboard rows.
+    uint32_t NewBuildingSeed();
+
     struct Object : Data
     {
+        uint32_t BuildingSeed = 0;
         Handle Id;
         Handle Follows;
         uint64_t Revision = 0;
@@ -159,7 +163,7 @@ namespace MapObjects
 
         Data Editable(const Object& obj) const;
         Handle Add(const Data& data, FString key = {}, int suggestedSlot = -1,
-            std::optional<FString> original = {});
+            std::optional<FString> original = {}, uint32_t buildingSeed = 0);
         bool Edit(Handle id, const Data& data);
         bool Remove(Handle id);
         bool Remove(int slot);

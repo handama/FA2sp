@@ -353,6 +353,7 @@ struct CellDataExtColdData
         MapObjects::Kind Kind;
         MapObjects::Data Data;
         uint64_t Placement;
+        uint32_t BuildingSeed;
     };
     std::vector<PasteObject> PasteObjects;
     const char* PasteSmudge = nullptr;
@@ -538,16 +539,12 @@ struct CellDataExt
     bool HasAnim : 1 = false;
     bool HasAnnotation : 1 = false;
 
-    char DamagedFires[8] = { -1 };
-
     // remapable overlay
     RemapColor RemapableColor = RGB(255, 0, 0);
-    // Fraction of the animation loop, stored in the padding before the indices.
-    uint16_t BuildingAnimationPhase = 0;
     int CenterBuildingIndex = -1; 
     int NearestCenterCellIndex = -1;
 
-    CellDataExt();
+    CellDataExt() = default;
 };
 
 enum class EIndexType : int {

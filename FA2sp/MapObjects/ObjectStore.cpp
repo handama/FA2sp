@@ -4,10 +4,18 @@
 #include <algorithm>
 #include <charconv>
 #include <limits>
+#include <random>
 #include <type_traits>
 
 namespace MapObjects
 {
+    uint32_t NewBuildingSeed()
+    {
+        static thread_local uint32_t next = std::random_device{}();
+        if (!++next) ++next; // zero requests a fresh seed
+        return next;
+    }
+
     namespace
     {
         // Map rows use Y,X. Packed cell keys use X * 1000 + Y.
@@ -446,6 +454,8 @@ namespace MapObjects
         static_cast<Data&>(*object) = Parse(kind_, key, value);
         object->Key.assign(key);
         object->Original.emplace(value);
+        if (kind_ == Kind::Building)
+            object->BuildingSeed = existing ? existing->BuildingSeed : NewBuildingSeed();
         object->Id = existing ? existing->Id : Handle{slot, ++generation_};
         if (existing && existing->X == object->X && existing->Y == object->Y &&
             InfantrySlot(existing->SubCell) == InfantrySlot(object->SubCell))
@@ -595,7 +605,7 @@ namespace MapObjects
         return result;
     }
 
-    Handle Pool::Add(const Data& data, FString key, int suggestedSlot, std::optional<FString> original)
+    Handle Pool::Add(const Data& data, FString key, int suggestedSlot, std::optional<FString> original, uint32_t buildingSeed)
     {
         if (key.empty())
             key = (kind_ == Kind::Terrain || kind_ == Kind::CellTag) ? CellKey(data.X, data.Y) : AvailableKey();
@@ -604,6 +614,8 @@ namespace MapObjects
         loaded_ = true;
         auto obj = std::make_unique<Object>();
         static_cast<Data&>(*obj) = data;
+        if (kind_ == Kind::Building)
+            obj->BuildingSeed = buildingSeed ? buildingSeed : NewBuildingSeed();
         obj->Key = std::move(key);
         obj->Original = std::move(original);
         Link(*obj, data.FollowsIndex);

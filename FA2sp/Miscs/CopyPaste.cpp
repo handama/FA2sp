@@ -288,7 +288,7 @@ void CopyPaste::Copy(const std::set<MapCoord>& selection)
 }
 
 void CopyPaste::Paste(int X, int Y, int nBaseHeight, MyClipboardData* data, size_t length,
-     int recordType, const std::set<MapCoord>* validCoords, ClipboardUnits::Links* areaLinks)
+     int recordType, const std::set<MapCoord>* validCoords, ClipboardUnits::Links* areaLinks, bool usePreview)
 {
     if (!areaLinks)
         CopyPaste::PastedCoords.clear();
@@ -421,14 +421,18 @@ void CopyPaste::Paste(int X, int Y, int nBaseHeight, MyClipboardData* data, size
     std::vector<BuildingRow> buildings;
     const auto* buffer = reinterpret_cast<const char*>(data);
     std::optional<ClipboardUnits::Batch> vehicles;
+    static ClipboardBuildingPreview buildingPreview;
+    const auto clipboardSequence = GetClipboardSequenceNumber();
     auto place = [&](MapObjects::Kind kind, MapObjects::Data&& obj, std::string_view row,
                      int x, int y, uint64_t metadata) {
         obj.X = x;
         obj.Y = y;
+        const auto seed = kind == MapObjects::Kind::Building && usePreview
+            ? buildingPreview.Seed(clipboardSequence, row.data() - buffer) : 0u;
         if (!OnLButtonDownPasted)
         {
             auto& preview = CMapDataExt::GetCold(CMapData::Instance->GetCoordIndex(x, y)).PasteObjects;
-            preview.push_back({kind, std::move(obj), kind == MapObjects::Kind::Building ? metadata : 0});
+            preview.push_back({kind, std::move(obj), kind == MapObjects::Kind::Building ? metadata : 0, seed});
         }
         else if (kind == MapObjects::Kind::Unit)
         {
@@ -436,7 +440,7 @@ void CopyPaste::Paste(int X, int Y, int nBaseHeight, MyClipboardData* data, size
             vehicles->Add(MapObjects::Objects(kind), obj, row, metadata);
         }
         else
-            MapObjects::Objects(kind).Add(obj, {}, -1, FString(row));
+            MapObjects::Objects(kind).Add(obj, {}, -1, FString(row), seed);
     };
 
     nBaseHeight += lowest_height;
@@ -599,6 +603,7 @@ void CopyPaste::Paste(int X, int Y, int nBaseHeight, MyClipboardData* data, size
             place(MapObjects::Kind::Building, MapObjects::Parse(MapObjects::Kind::Building, {}, item.Text),
                 item.Text, item.X, item.Y, ++order);
     }
+    if (OnLButtonDownPasted && usePreview) buildingPreview.Finish();
 }
 
 void CopyPaste::PasteArea(int X, int Y, int nBaseHeight, MyClipboardData* data, size_t length, int recordType)
@@ -688,7 +693,7 @@ void CopyPaste::PasteArea(int X, int Y, int nBaseHeight, MyClipboardData* data, 
 
     ClipboardUnits::Links links;
     for (auto& coord : placementsExpanded)
-        Paste(coord.X, coord.Y, nBaseHeight, data, length, recordType, recordCoords.get(), &links);
+        Paste(coord.X, coord.Y, nBaseHeight, data, length, recordType, recordCoords.get(), &links, coord.X == X && coord.Y == Y);
     links.Apply(MapObjects::Objects(MapObjects::Kind::Unit));
 }
 

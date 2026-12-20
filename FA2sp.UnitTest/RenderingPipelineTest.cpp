@@ -6,6 +6,7 @@
 #include "Ext/CMapData/IndexedCellStore.h"
 #include "Ext/CIsoView/SoftwareShadow.h"
 #include "Miscs/SHPFrame.h"
+#include "Miscs/CopyPaste.h"
 #include "Ext/CLoading/BuildingAnimationData.h"
 #include "Ext/CMapData/Body.h"
 
@@ -55,7 +56,7 @@ TEST(BuildingAnimationTest, HandlesMissingReversedAndInvalidArtRanges)
     EXPECT_EQ(FrameIndex(123, 1), 0);
 }
 
-TEST(BuildingAnimationTest, EveryUsableFrameGetsAnEvenShareOfCellPhases)
+TEST(BuildingAnimationTest, EveryUsableFrameGetsAnEvenShareOfInstancePhases)
 {
     using namespace BuildingAnimation;
     for (const int count : { 1, 2, 3, 7, 8, 12, 255, 1024, 32767 })
@@ -76,7 +77,7 @@ TEST(BuildingAnimationTest, EveryUsableFrameGetsAnEvenShareOfCellPhases)
     }
 }
 
-TEST(BuildingAnimationTest, OriginPhaseScalesEachLayerAndKeepsSpritesAndShadowsTogether)
+TEST(BuildingAnimationTest, InstancePhaseScalesEachLayerAndKeepsSpritesAndShadowsTogether)
 {
     using namespace BuildingAnimation;
     State state;
@@ -104,7 +105,7 @@ TEST(BuildingAnimationTest, OriginPhaseScalesEachLayerAndKeepsSpritesAndShadowsT
     }
 }
 
-TEST(BuildingAnimationTest, StillFrameFollowsTheOriginCellAcrossEditsAndUndo)
+TEST(BuildingAnimationTest, AppearanceFollowsTheInstanceAcrossEditsAndUndo)
 {
     using namespace MapObjects;
     Pool buildings(Kind::Building);
@@ -113,55 +114,80 @@ TEST(BuildingAnimationTest, StillFrameFollowsTheOriginCellAcrossEditsAndUndo)
     const char* second = "Russia,GAPOWR,256,22,12,0";
     buildings.Import({ { "0", first }, { "1", second } });
     const auto id = buildings.Find("1")->Id;
-    constexpr int stride = 32;
-    std::vector<CellDataExt> cells(stride * stride);
-    cells[12 + 22 * stride].BuildingAnimationPhase = 0x4000;
-    cells[16 + 22 * stride].BuildingAnimationPhase = 0xc000;
-    const auto phase = [&](const Object& building) {
-        return BuildingAnimation::PhaseAt(cells, stride, building.X, building.Y);
-    };
     ASSERT_TRUE(buildings.Resolve(id));
-    const auto expected = phase(*buildings.Resolve(id));
-    EXPECT_EQ(expected, 0x4000);
+    const auto expected = buildings.Resolve(id)->BuildingSeed;
+    EXPECT_NE(expected, 0u);
     const auto placement = buildings.Resolve(id)->Placement;
     buildings.Import({ { "1", second }, { "0", first } });
     ASSERT_TRUE(buildings.Resolve(id));
-    EXPECT_EQ(phase(*buildings.Resolve(id)), expected);
+    EXPECT_EQ(buildings.Resolve(id)->BuildingSeed, expected);
 
     const auto history = buildings.Record();
     auto moved = buildings.Editable(*buildings.Resolve(id));
     moved.X += 4;
     ASSERT_TRUE(buildings.Edit(id, moved));
     EXPECT_NE(buildings.Resolve(id)->Placement, placement);
-    EXPECT_EQ(phase(*buildings.Resolve(id)), 0xc000);
+    EXPECT_EQ(buildings.Resolve(id)->BuildingSeed, expected);
 
     const auto stacked = buildings.Add(moved, "2");
     ASSERT_TRUE(buildings.Resolve(stacked));
-    EXPECT_EQ(phase(*buildings.Resolve(stacked)), phase(*buildings.Resolve(id)));
+    EXPECT_NE(buildings.Resolve(stacked)->BuildingSeed, buildings.Resolve(id)->BuildingSeed);
     ASSERT_TRUE(buildings.Remove(id));
     const auto replacement = buildings.Add(moved, "1", id.Slot);
     ASSERT_TRUE(buildings.Resolve(replacement));
     EXPECT_EQ(replacement.Slot, id.Slot);
     EXPECT_NE(replacement.Generation, id.Generation);
-    EXPECT_EQ(phase(*buildings.Resolve(replacement)), 0xc000);
+    EXPECT_NE(buildings.Resolve(replacement)->BuildingSeed, expected);
 
     buildings.Restore(history);
     ASSERT_TRUE(buildings.Resolve(id));
-    EXPECT_EQ(phase(*buildings.Resolve(id)), expected);
+    EXPECT_EQ(buildings.Resolve(id)->BuildingSeed, expected);
 }
 
-TEST(BuildingAnimationTest, MissingOriginCannotUseAnotherRowsCell)
+TEST(BuildingAnimationTest, PreviewAndCommitShareFramesAndFiresWhileCopiesRollIndependently)
 {
-    using BuildingAnimation::PhaseAt;
-    std::vector<CellDataExt> cells(9);
-    for (auto& cell : cells) cell.BuildingAnimationPhase = 123;
-    EXPECT_EQ(PhaseAt(cells, 3, 2, 2), 123);
-    EXPECT_EQ(PhaseAt(cells, 3, 3, 0), 0);
-    EXPECT_EQ(PhaseAt(cells, 3, -1, 1), 0);
-    EXPECT_EQ(PhaseAt(cells, 3, 0, -1), 0);
-    EXPECT_EQ(PhaseAt(cells, 3, 0, 3), 0);
-    cells.clear();
-    EXPECT_EQ(PhaseAt(cells, 3, 0, 0), 0);
+    using namespace MapObjects;
+    Pool buildings(Kind::Building);
+    Data data;
+    data.TypeID = "GAPOWR";
+    const auto source = buildings.Add(data);
+    const auto pending = NewBuildingSeed();
+    ASSERT_NE(pending, buildings.Resolve(source)->BuildingSeed);
+    for (int x : { 10, 12, 14 })
+    {
+        data.X = x;
+        const auto preview = buildings.Add(data, {}, -1, {}, pending);
+        ASSERT_EQ(buildings.Resolve(preview)->BuildingSeed, pending);
+        ASSERT_TRUE(buildings.Remove(preview));
+    }
+    const auto placed = buildings.Add(data, {}, -1, {}, pending);
+    const auto seed = buildings.Resolve(placed)->BuildingSeed;
+    EXPECT_EQ(BuildingAnimation::Sample(seed), BuildingAnimation::Sample(pending));
+    EXPECT_EQ(BuildingAnimation::FireIndex(seed, 0, 0), -1);
+    for (unsigned i = 0; i < 8; ++i)
+    {
+        const auto fire = BuildingAnimation::FireIndex(seed, i, 5);
+        EXPECT_GE(fire, 0);
+        EXPECT_LT(fire, 5);
+        EXPECT_EQ(fire, BuildingAnimation::FireIndex(pending, i, 5));
+    }
+    EXPECT_NE(buildings.Resolve(buildings.Add(data))->BuildingSeed, seed);
+}
+
+TEST(BuildingAnimationTest, PasteKeepsEachRowStableAcrossClippingUntilCommit)
+{
+    ClipboardBuildingPreview preview;
+    const auto first = preview.Seed(7, 100);
+    const auto second = preview.Seed(7, 200);
+    EXPECT_NE(first, second);
+    // Only the second row is in bounds, then both return in reverse draw order.
+    EXPECT_EQ(preview.Seed(7, 200), second);
+    EXPECT_EQ(preview.Seed(7, 200), second);
+    EXPECT_EQ(preview.Seed(7, 100), first);
+    preview.Finish();
+    const auto next = preview.Seed(7, 100);
+    EXPECT_NE(next, first);
+    EXPECT_NE(preview.Seed(8, 100), next);
 }
 
 TEST(BuildingAnimationTest, SplitsOffsetFramesAlongTheExistingFoundation)

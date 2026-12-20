@@ -29,17 +29,21 @@ namespace BuildingAnimation
         return { first, last - first };
     }
 
-    // Use the building origin for every foundation strip, regardless of
-    // which occupied cell happens to enter the viewport first.
-    template<class Cells>
-    uint16_t PhaseAt(const Cells& cells, int stride, int x, int y)
+    // MurmurHash3 finalizer decorrelates consecutive instance seeds and fire slots.
+    constexpr uint32_t Sample(uint32_t seed, uint32_t stream = 0)
     {
-        if (x < 0 || y < 0 || x >= stride || y >= stride) return 0;
-        const auto index = static_cast<std::size_t>(y) * stride + x;
-        return index < cells.size() ? cells[index].BuildingAnimationPhase : 0;
+        uint32_t x = seed + stream * 0x9e3779b9u;
+        x = (x ^ (x >> 16)) * 0x85ebca6bu;
+        x = (x ^ (x >> 13)) * 0xc2b2ae35u;
+        return x ^ (x >> 16);
     }
 
-    // The base uses the cell's phase unchanged. Offset repeated power-ups
+    constexpr int FireIndex(uint32_t seed, unsigned int offset, size_t count)
+    {
+        return count ? static_cast<int>(Sample(seed, offset + 1) % count) : -1;
+    }
+
+    // The base uses the instance phase unchanged. Offset repeated power-ups
     // by a fixed fraction of a turn, keeping sprites and shadows in sync.
     constexpr uint16_t ComponentPhase(uint16_t phase, unsigned int component)
     {

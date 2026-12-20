@@ -4763,14 +4763,19 @@ void CMapDataExt::RefreshAllWindows()
 
 CellDataExt::CellDataExt()
 {
-	if (CLoadingExt::DamageFires.empty()) return;
-	// Fire variants are picked once per cell. Seed the generator once per thread.
+	const bool randomFrames = ExtConfigs::InGameDisplay_BuildingAnimations;
+	const auto fireCount = CLoadingExt::DamageFires.size();
+	if (!randomFrames && !fireCount) return;
+
+	// Pick once per cell, even when the theater has no damage fire images.
 	static thread_local std::mt19937 gen(std::random_device{}());
-	std::uniform_int_distribution<int> dis(0, CLoadingExt::DamageFires.size() - 1); 
-	for (int i = 0; i < 8; ++i)
-	{
-		DamagedFires[i] = dis(gen); 
-	}
+	if (randomFrames)
+		BuildingAnimationPhase = static_cast<uint16_t>(gen() >> 16);
+
+	if (!fireCount) return;
+	std::uniform_int_distribution<int> dis(0, static_cast<int>(fireCount) - 1);
+	for (auto& fire : DamagedFires)
+		fire = dis(gen);
 }
 
 RemapColor CMapDataExt::GetHouseRemapColor(const char* house, const char* colorName)

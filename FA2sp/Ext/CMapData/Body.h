@@ -542,6 +542,8 @@ struct CellDataExt
 
     // remapable overlay
     RemapColor RemapableColor = RGB(255, 0, 0);
+    // Fraction of the animation loop, stored in the padding before the indices.
+    uint16_t BuildingAnimationPhase = 0;
     int CenterBuildingIndex = -1; 
     int NearestCenterCellIndex = -1;
 

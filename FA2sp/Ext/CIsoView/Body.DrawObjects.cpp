@@ -98,7 +98,7 @@ namespace
 	void VisitBuildingFrames(const BuildingAnimation::State& animation, const Renderer::Building& building,
 		int facing, int component, const auto& draw)
 	{
-		const auto phase = building.AnimationPhase + component * 0x9e3779b9u;
+		const auto phase = BuildingAnimation::ComponentPhase(building.CellAnimationPhase, component);
 		// Upgrades use the first turret facing like GetBundledImageData(0).
 		animation.Visit(phase, component ? 7 * 256 / 8 : facing, draw);
 	}

@@ -33,7 +33,7 @@ namespace BuildingAnimation
         std::vector<Frame> Turrets;
 
         template<class Draw>
-        void Visit(uint32_t phase, int rawFacing, Draw&& draw) const
+        void Visit(uint16_t phase, int rawFacing, Draw&& draw) const
         {
             for (const auto& layer : Layers)
                 draw(layer.Frames[FrameIndex(phase, static_cast<int>(layer.Frames.size()))], layer.Opacity);

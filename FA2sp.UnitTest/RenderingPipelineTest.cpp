@@ -6,7 +6,8 @@
 #include "Ext/CMapData/IndexedCellStore.h"
 #include "Ext/CIsoView/SoftwareShadow.h"
 #include "Miscs/SHPFrame.h"
-#include "Ext/CLoading/BuildingAnimation.h"
+#include "Ext/CLoading/BuildingAnimationData.h"
+#include "Ext/CMapData/Body.h"
 
 #include <array>
 #include <limits>
@@ -25,11 +26,11 @@ TEST(BuildingAnimationTest, KeepsNormalDamageAndShadowFramesSeparate)
     ASSERT_EQ(normal.Count, 8);
     ASSERT_EQ(damaged.Count, 8);
     ASSERT_EQ(shadowed.Count, 8);
-    for (uint32_t phase = 0; phase < 32; ++phase)
+    for (int step = 0; step < 8; ++step)
     {
+        const auto phase = static_cast<uint16_t>(step * 8192);
         const auto i = FrameIndex(phase, normal.Count);
-        EXPECT_GE(i, 0);
-        EXPECT_LT(i, 8);
+        EXPECT_EQ(i, step);
         EXPECT_EQ(i, FrameIndex(phase, damaged.Count));
         EXPECT_EQ(i, FrameIndex(phase, shadowed.Count));
         EXPECT_LT(16 + shadowed.First + i, 32);
@@ -54,18 +55,113 @@ TEST(BuildingAnimationTest, HandlesMissingReversedAndInvalidArtRanges)
     EXPECT_EQ(FrameIndex(123, 1), 0);
 }
 
-TEST(BuildingAnimationTest, OneStillFramePerObjectAcrossAllRepaints)
+TEST(BuildingAnimationTest, EveryUsableFrameGetsAnEvenShareOfCellPhases)
 {
     using namespace BuildingAnimation;
-    int seen = 0;
-    for (uint64_t id = 1; id <= 128; ++id)
+    for (const int count : { 1, 2, 3, 7, 8, 12, 255, 1024, 32767 })
     {
-        const int first = FrameIndex(Phase(id, 501), 8);
-        seen |= 1 << first;
-        for (int repaint = 0; repaint < 20; ++repaint)
-            EXPECT_EQ(FrameIndex(Phase(id, 501), 8), first);
+        std::vector<int> hits(count);
+        for (unsigned phase = 0; phase <= UINT16_MAX; ++phase)
+        {
+            const int index = FrameIndex(static_cast<uint16_t>(phase), count);
+            ASSERT_GE(index, 0);
+            ASSERT_LT(index, count);
+            ++hits[index];
+        }
+        const auto [least, most] = std::minmax_element(hits.begin(), hits.end());
+        EXPECT_GT(*least, 0);
+        EXPECT_LE(*most - *least, 1);
+        EXPECT_EQ(FrameIndex(0, count), 0);
+        EXPECT_EQ(FrameIndex(UINT16_MAX, count), count - 1);
     }
-    EXPECT_EQ(seen, 255);
+}
+
+TEST(BuildingAnimationTest, OriginPhaseScalesEachLayerAndKeepsSpritesAndShadowsTogether)
+{
+    using namespace BuildingAnimation;
+    State state;
+    for (int count : { 1, 8, 12 })
+        state.Layers.emplace_back().Frames.resize(count);
+    constexpr uint16_t phase = 0xc000; // three quarters of the loop
+    auto visit = [&](int component) {
+        std::vector<const Frame*> frames;
+        state.Visit(ComponentPhase(phase, component), 0,
+            [&](const Frame& frame, int) { frames.push_back(&frame); });
+        return frames;
+    };
+
+    const auto base = visit(0);
+    ASSERT_EQ(base.size(), 3u);
+    EXPECT_EQ(base[0], &state.Layers[0].Frames[0]);
+    EXPECT_EQ(base[1], &state.Layers[1].Frames[6]);
+    EXPECT_EQ(base[2], &state.Layers[2].Frames[9]);
+    for (int component = 0; component <= 3; ++component)
+    {
+        const auto shadow = visit(component);
+        for (int strip = 0; strip < 6; ++strip)
+            EXPECT_EQ(visit(component), shadow);
+        if (component) EXPECT_NE(shadow, base);
+    }
+}
+
+TEST(BuildingAnimationTest, StillFrameFollowsTheOriginCellAcrossEditsAndUndo)
+{
+    using namespace MapObjects;
+    Pool buildings(Kind::Building);
+    // Structure rows store Y before X, unlike the cell array's X + Y * stride.
+    const char* first = "Russia,GAPOWR,256,20,10,0";
+    const char* second = "Russia,GAPOWR,256,22,12,0";
+    buildings.Import({ { "0", first }, { "1", second } });
+    const auto id = buildings.Find("1")->Id;
+    constexpr int stride = 32;
+    std::vector<CellDataExt> cells(stride * stride);
+    cells[12 + 22 * stride].BuildingAnimationPhase = 0x4000;
+    cells[16 + 22 * stride].BuildingAnimationPhase = 0xc000;
+    const auto phase = [&](const Object& building) {
+        return BuildingAnimation::PhaseAt(cells, stride, building.X, building.Y);
+    };
+    ASSERT_TRUE(buildings.Resolve(id));
+    const auto expected = phase(*buildings.Resolve(id));
+    EXPECT_EQ(expected, 0x4000);
+    const auto placement = buildings.Resolve(id)->Placement;
+    buildings.Import({ { "1", second }, { "0", first } });
+    ASSERT_TRUE(buildings.Resolve(id));
+    EXPECT_EQ(phase(*buildings.Resolve(id)), expected);
+
+    const auto history = buildings.Record();
+    auto moved = buildings.Editable(*buildings.Resolve(id));
+    moved.X += 4;
+    ASSERT_TRUE(buildings.Edit(id, moved));
+    EXPECT_NE(buildings.Resolve(id)->Placement, placement);
+    EXPECT_EQ(phase(*buildings.Resolve(id)), 0xc000);
+
+    const auto stacked = buildings.Add(moved, "2");
+    ASSERT_TRUE(buildings.Resolve(stacked));
+    EXPECT_EQ(phase(*buildings.Resolve(stacked)), phase(*buildings.Resolve(id)));
+    ASSERT_TRUE(buildings.Remove(id));
+    const auto replacement = buildings.Add(moved, "1", id.Slot);
+    ASSERT_TRUE(buildings.Resolve(replacement));
+    EXPECT_EQ(replacement.Slot, id.Slot);
+    EXPECT_NE(replacement.Generation, id.Generation);
+    EXPECT_EQ(phase(*buildings.Resolve(replacement)), 0xc000);
+
+    buildings.Restore(history);
+    ASSERT_TRUE(buildings.Resolve(id));
+    EXPECT_EQ(phase(*buildings.Resolve(id)), expected);
+}
+
+TEST(BuildingAnimationTest, MissingOriginCannotUseAnotherRowsCell)
+{
+    using BuildingAnimation::PhaseAt;
+    std::vector<CellDataExt> cells(9);
+    for (auto& cell : cells) cell.BuildingAnimationPhase = 123;
+    EXPECT_EQ(PhaseAt(cells, 3, 2, 2), 123);
+    EXPECT_EQ(PhaseAt(cells, 3, 3, 0), 0);
+    EXPECT_EQ(PhaseAt(cells, 3, -1, 1), 0);
+    EXPECT_EQ(PhaseAt(cells, 3, 0, -1), 0);
+    EXPECT_EQ(PhaseAt(cells, 3, 0, 3), 0);
+    cells.clear();
+    EXPECT_EQ(PhaseAt(cells, 3, 0, 0), 0);
 }
 
 TEST(BuildingAnimationTest, SplitsOffsetFramesAlongTheExistingFoundation)

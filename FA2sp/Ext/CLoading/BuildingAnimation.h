@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 
 namespace BuildingAnimation
@@ -28,21 +29,28 @@ namespace BuildingAnimation
         return { first, last - first };
     }
 
-    // The object's generation survives a move, an INI reorder and undo.
-    // Placement, slot numbers and cell coordinates can each change or be reused.
-    inline uint32_t Phase(uint64_t generation, uint32_t seed)
+    // Use the building origin for every foundation strip, regardless of
+    // which occupied cell happens to enter the viewport first.
+    template<class Cells>
+    uint16_t PhaseAt(const Cells& cells, int stride, int x, int y)
     {
-        uint32_t value = uint32_t(generation) ^ uint32_t(generation >> 32) ^ seed;
-        value ^= value >> 16;
-        value *= 0x7feb352dU;
-        value ^= value >> 15;
-        value *= 0x846ca68bU;
-        return value ^ (value >> 16);
+        if (x < 0 || y < 0 || x >= stride || y >= stride) return 0;
+        const auto index = static_cast<std::size_t>(y) * stride + x;
+        return index < cells.size() ? cells[index].BuildingAnimationPhase : 0;
     }
 
-    inline int FrameIndex(uint32_t phase, int count)
+    // The base uses the cell's phase unchanged. Offset repeated power-ups
+    // by a fixed fraction of a turn, keeping sprites and shadows in sync.
+    constexpr uint16_t ComponentPhase(uint16_t phase, unsigned int component)
     {
-        return count > 1 ? static_cast<int>(phase % count) : 0;
+        return static_cast<uint16_t>(phase + component * 0x9e37u);
+    }
+
+    // Scale [0, 65536) into the usable frames of this layer. SHP frame
+    // counts fit in a short, so the product fits in 32 bits.
+    constexpr int FrameIndex(uint16_t phase, int count)
+    {
+        return count > 1 ? static_cast<int>((uint32_t(phase) * count) >> 16) : 0;
     }
 
     // Keep the DirectX depth slices aligned to the original building origin

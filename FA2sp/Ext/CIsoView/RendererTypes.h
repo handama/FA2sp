@@ -220,7 +220,7 @@ namespace Renderer
         void Reload(short index);
         void InitOnPaste(const CBuildingDataFS& data, BuildingRenderData& render);
         short Slot = -1; // paste preview has no document slot
-        uint32_t AnimationPhase = 0;
+        uint16_t CellAnimationPhase = 0; // origin cell snapshot for this draw pass
         uint64_t Placement = UINT64_MAX;
         RenderPreparation::BuildingGroup<CellDataExtColdData> Group;
         const CBuildingDataFS* GetData();

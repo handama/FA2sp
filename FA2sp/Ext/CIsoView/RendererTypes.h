@@ -1,6 +1,7 @@
 #pragma once
 #include "Body.h"
 #include "../CLoading/Body.h"
+#include "../CLoading/BuildingAnimationData.h"
 #include "../CMapData/Body.h"
 #include "CTileTypeClass.h"
 #include "RenderPreparation.h"
@@ -100,6 +101,7 @@ namespace Renderer
         short PowerUp3LocXX = 0;
         short PowerUp3LocYY = 0;
         BuildingDataExt* pDataExt = nullptr;
+        std::unique_ptr<BuildingAnimation::Type> Animations;
 
         BuildingType() = default;
         void Init(FString_view id);
@@ -218,6 +220,7 @@ namespace Renderer
         void Reload(short index);
         void InitOnPaste(const CBuildingDataFS& data, BuildingRenderData& render);
         short Slot = -1; // paste preview has no document slot
+        uint32_t AnimationPhase = 0;
         uint64_t Placement = UINT64_MAX;
         RenderPreparation::BuildingGroup<CellDataExtColdData> Group;
         const CBuildingDataFS* GetData();

@@ -66,7 +66,7 @@ BOOL CNewComboUInputDlg::OnInitDialog()
 			for (auto& kvp : mmh.GetUnorderedUnionSection(m_Section))
 			{
 				FString text = ReadValue ? kvp.second : kvp.first;
-				FString output;
+				FString output = text;
 				FString uiname = CViewObjectsExt::QueryUIName(text, true);
 				if (!ReadValue && (m_Section == "Triggers" || m_Section == "Events" || m_Section == "Actions")) {
 					uiname = ExtraWindow::GetTriggerName(text);
@@ -111,6 +111,7 @@ void CNewComboUInputDlg::OnOK()
 {
 	UpdateData(TRUE);
 
+	SelectedIndex = ::SendDlgItemMessage(GetSafeHwnd(), 1460, CB_GETCURSEL, 0, 0);
 	m_ComboOri = m_Combo;
 	FString::TrimIndex(m_Combo);
 

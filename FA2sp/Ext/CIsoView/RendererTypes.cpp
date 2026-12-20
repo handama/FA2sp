@@ -945,6 +945,11 @@ void Renderer::Building::Reload(short index)
     if (!pType || typeEpoch != TypeEpoch || objectRevision != object->Revision)
     {
         pType = GetOrCreateBuilding(data.TypeID);
+        if (ExtConfigs::InGameDisplay_BuildingAnimations)
+        {
+            static const uint32_t seed = ::GetTickCount() ^ ::GetCurrentProcessId();
+            AnimationPhase = BuildingAnimation::Phase(object->Id.Generation, seed);
+        }
         typeEpoch = TypeEpoch;
         objectRevision = object->Revision;
     }

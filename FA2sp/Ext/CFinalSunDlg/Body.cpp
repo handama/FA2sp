@@ -30,6 +30,7 @@
 #include "../../ExtraWindow/CNewHouse/CNewHouse.h"
 #include "../../ExtraWindow/CObjectSearch/CObjectSearch.h"
 #include "../../ExtraWindow/CLuaConsole/CLuaConsole.h"
+#include "../../ExtraWindow/CFScriptConsole/CFScriptConsole.h"
 #include "../../ExtraWindow/CNewLocalVariables/CNewLocalVariables.h"
 #include "../../ExtraWindow/CFA2spOptions/CFA2spOptions.h"
 #include "../../ExtraWindow/CNewTag/CNewTag.h"
@@ -854,6 +855,11 @@ BOOL CFinalSunDlgExt::OnCommandExt(WPARAM wParam, LPARAM lParam)
 		{
 			CMeasurementToolbox::ShowMeasurementToolbox();
 		}
+		return TRUE;
+	}
+	else if (wmID == 40135)
+	{
+		CFScriptConsole::Show(GetSafeHwnd());
 		return TRUE;
 	}
 	else if (wmID == 40158)
@@ -1987,6 +1993,10 @@ BOOL CFinalSunDlgExt::OnCommandExt(WPARAM wParam, LPARAM lParam)
 		}
 		else if (hWnd == CCsfEditor::GetHandle()) {
 			::SendMessage(CCsfEditor::GetHandle(), 114514, 0, 0);
+			return TRUE;
+		}
+		else if (hWnd == CFScriptConsole::GetHandle()) {
+			CFScriptConsole::Show(GetSafeHwnd());
 			return TRUE;
 		}
 		else if (hWnd == CLuaConsole::GetHandle()) {

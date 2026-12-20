@@ -1,5 +1,6 @@
 #include "TestCommon.h"
 #include <MapObjects/Host.h>
+#include <Ext/CLoading/BuildingAnimation.h>
 #include <MapObjects/CellLayers.h>
 #include <Miscs/ClipboardRows.h>
 #include <Miscs/ClipboardUnits.h>
@@ -226,6 +227,39 @@ TEST(MapObjectStore, ScriptPlacementCannotResumeAnUnrelatedDeletion)
     ASSERT_TRUE(edit.Remove(infantry, 0));
     infantry.Reset();
     EXPECT_FALSE(edit.TryApply(infantry, row));
+}
+
+TEST(BuildingAnimationTest, IdentitySurvivesReorderMoveSlotReuseAndUndo)
+{
+    Pool buildings(Kind::Building);
+    const char* first = "Russia,GAPOWR,256,10,20,0";
+    const char* second = "Russia,GAPOWR,256,12,22,0";
+    buildings.Import({ { "0", first }, { "1", second } });
+    const auto id = buildings.Find("1")->Id;
+    const auto phase = [](const Object& building) {
+        return BuildingAnimation::Phase(building.Id.Generation, 12345);
+    };
+    const auto expected = phase(*buildings.Resolve(id));
+    const auto placement = buildings.Resolve(id)->Placement;
+    buildings.Import({ { "1", second }, { "0", first } });
+    ASSERT_TRUE(buildings.Resolve(id));
+    EXPECT_EQ(phase(*buildings.Resolve(id)), expected);
+
+    const auto history = buildings.Record();
+    auto moved = buildings.Editable(*buildings.Resolve(id));
+    moved.X += 4;
+    ASSERT_TRUE(buildings.Edit(id, moved));
+    EXPECT_NE(buildings.Resolve(id)->Placement, placement);
+    EXPECT_EQ(phase(*buildings.Resolve(id)), expected);
+
+    ASSERT_TRUE(buildings.Remove(id));
+    const auto replacement = buildings.Add(moved, "1", id.Slot);
+    ASSERT_TRUE(buildings.Resolve(replacement));
+    EXPECT_EQ(replacement.Slot, id.Slot);
+    EXPECT_NE(phase(*buildings.Resolve(replacement)), expected);
+    buildings.Restore(history);
+    ASSERT_TRUE(buildings.Resolve(id));
+    EXPECT_EQ(phase(*buildings.Resolve(id)), expected);
 }
 
 TEST(MapObjectStore, ExternalReorderAndMissingFields)

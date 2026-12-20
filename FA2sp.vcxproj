@@ -265,6 +265,7 @@
     <ClCompile Include="FA2sp\Ext\CFinalSunDlg\Body.ObjectBrowserControl.cpp" />
     <ClCompile Include="FA2sp\Ext\CFinalSunDlg\Body.PlaceConnectedTiles.cpp" />
     <ClCompile Include="FA2sp\Ext\CFinalSunDlg\Hooks.cpp" />
+    <ClCompile Include="FA2sp\Ext\CFinalSunDlg\Taskbar.cpp" />
     <ClCompile Include="FA2sp\Ext\CFinalSunDlg\Hooks.ObjectBrowserControl.cpp" />
     <ClCompile Include="FA2sp\Ext\CFinalSunDlg\Hooks.Toolbar.cpp" />
     <ClCompile Include="FA2sp\Ext\CHouses\Body.cpp" />
@@ -296,6 +297,7 @@
     <ClCompile Include="FA2sp\Ext\CLoading\Body.Encryption.cpp" />
     <ClCompile Include="FA2sp\Ext\CLoading\Body.LoadObjects.cpp" />
     <ClCompile Include="FA2sp\Ext\CLoading\AssetLookup.cpp" />
+    <ClCompile Include="FA2sp\Ext\CLoading\BuildingAnimation.cpp" />
     <ClCompile Include="FA2sp\Ext\CLoading\Body.MixManager.cpp" />
     <ClCompile Include="FA2sp\Ext\CLoading\Body.ResourcePack.cpp" />
     <ClCompile Include="FA2sp\Ext\CLoading\Hooks.cpp" />
@@ -367,7 +369,12 @@
     <ClCompile Include="FA2sp\Miscs\Hooks.DirectDraw.cpp" />
     <ClCompile Include="FA2sp\Miscs\Hooks.ShpLoad.cpp" />
     <ClCompile Include="FA2sp\Miscs\Hooks.Memory.cpp" />
-    <ClCompile Include="FA2sp\Miscs\Hooks.UserScripts.cpp" />
+    <ClCompile Include="FA2sp\FScript\Compiler.cpp" />
+    <ClCompile Include="FA2sp\FScript\Interpreter.cpp" />
+    <ClCompile Include="FA2sp\FScript\EditorHost.cpp" />
+    <ClCompile Include="FA2sp\ExtraWindow\CFScriptConsole\CFScriptConsole.cpp" />
+    <ClCompile Include="FA2sp\FScript\ObjectCommands.cpp" />
+    <ClCompile Include="FA2sp\FScript\TileCommands.cpp" />
     <ClCompile Include="FA2sp\Miscs\TheaterInfo.cpp" />
     <ClCompile Include="FA2sp\Miscs\VoxelDrawer.cpp" />
     <ClCompile Include="FA2sp\Miscs\Exception.cpp" />
@@ -480,6 +487,7 @@
     <ClInclude Include="FA2sp\Ext\CCredits\Body.h" />
     <ClInclude Include="FA2sp\Ext\CFinalSunApp\Body.h" />
     <ClInclude Include="FA2sp\Ext\CFinalSunDlg\Body.h" />
+    <ClInclude Include="FA2sp\Ext\CFinalSunDlg\Taskbar.h" />
     <ClInclude Include="FA2sp\Ext\CHouses\Body.h" />
     <ClInclude Include="FA2sp\Ext\CIsoView\Body.h" />
     <ClInclude Include="FA2sp\Ext\CIsoView\MapExport.h" />
@@ -498,6 +506,8 @@
     <ClInclude Include="FA2sp\Ext\CLoading\Body.Cipher.h" />
     <ClInclude Include="FA2sp\Ext\CLoading\Body.h" />
     <ClInclude Include="FA2sp\Ext\CLoading\AssetLookup.h" />
+    <ClInclude Include="FA2sp\Ext\CLoading\BuildingAnimation.h" />
+    <ClInclude Include="FA2sp\Ext\CLoading\BuildingAnimationData.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\Body.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\MapFormat.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\IndexedCellStore.h" />
@@ -557,7 +567,10 @@
     <ClInclude Include="FA2sp\Miscs\Hooks.PreviewFix.h" />
     <ClInclude Include="FA2sp\Miscs\StringtableLoader.h" />
     <ClInclude Include="FA2sp\Miscs\TheaterInfo.h" />
-    <ClInclude Include="FA2sp\Miscs\UserScripts.h" />
+    <ClInclude Include="FA2sp\FScript\Interpreter.h" />
+    <ClInclude Include="FA2sp\FScript\EditorHost.h" />
+    <ClInclude Include="FA2sp\ExtraWindow\CFScriptConsole\CFScriptConsole.h" />
+    <ClInclude Include="FA2sp\FScript\Commands.inc" />
     <ClInclude Include="FA2sp\Miscs\VoxelDrawer.h" />
     <ClInclude Include="FA2sp\Miscs\Exception.h" />
     <ClInclude Include="FA2sp\Miscs\MultiSelection.h" />

@@ -1,5 +1,6 @@
 #include "Body.h"
 #include "AssetLookup.h"
+#include "BuildingAnimationData.h"
 
 #include <CINI.h>
 #include <CMixFile.h>
@@ -621,7 +622,14 @@ static FString GetFinalLoopAnim(const FString& image)
 void CLoadingExt::LoadBuilding(const FString& ID)
 {
 	if (auto itr = Renderer::BuildingTypes.find(ID); itr != Renderer::BuildingTypes.end())
+	{
 		itr->second.InvalidateCachedBundles();
+		if (!IsLoadingObjectView && itr->second.Animations)
+		{
+			itr->second.Animations->ReleaseTextures();
+			itr->second.Animations.reset();
+		}
+	}
 
 	if (IsLoadingObjectView)
 	{
@@ -639,6 +647,7 @@ void CLoadingExt::LoadBuilding(const FString& ID)
 
 void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDamaged)
 {
+	BuildingAnimation::Loader animation(ID, loadAsGarrisonDamaged ? GBIN_GARRISONDAMAGED : GBIN_NORMAL);
 	FString ArtID = GetArtID(ID);
 	const bool useDepthBuffer = CINI::Art->GetBool(ArtID, "UseBuffer");
 	FString ImageID = GetBuildingFileID(ID);
@@ -700,7 +709,7 @@ void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDama
 
 	auto loadSingleFrameShape = [&](FString name, int nFrame = 0, int deltaX = 0, 
 		int deltaY = 0, FString customPal = "", bool shadow = false, int forceNewTheater = -1,
-		bool isBib = false) -> bool
+		bool isBib = false, const FString* animationID = nullptr) -> bool
 	{
 		bool applyNewTheater = CINI::Art->GetBool(name, "NewTheater");
 		int opacity = 255 - CINI::Art->GetInteger(name, "Translucency") * 256 / 100;
@@ -787,11 +796,15 @@ void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDama
 			isBib ? 1000000000 : CINI::Art->GetInteger(ArtID, CurrentLoadingAnim + "ZAdjust"),
 			isBib ? -1000000000 : CINI::Art->GetInteger(ArtID, CurrentLoadingAnim + "YSort"), false, opacity, thisPal == nullptr);
 
-		if (shadow && ExtConfigs::InGameDisplay_Shadow)
+		const bool hasBody = pBuffer != nullptr;
+		const bool drawShadow = shadow && bHasShadow && ExtConfigs::InGameDisplay_Shadow;
+		if (drawShadow)
 		{
 			CLoadingExt::LoadSHPFrameSafe(nFrame + header.FrameCount / 2, 1, &pBuffer, header);
 			UnionSHP_Add(pBuffer, header.Width, header.Height, deltaX, deltaY, false, true);
 		}
+		if (animationID && hasBody)
+			animation.Record(*animationID, header, thisPal ? thisPal : mainPalette, shadow, drawShadow && pBuffer);
 
 		return true;
 	};
@@ -821,7 +834,7 @@ void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDama
 					deltaY += CINI::Art->GetInteger(ArtID, animkey + "Y");
 				}
 
-				loadSingleFrameShape(anim, nStartFrame, deltaX, deltaY, customPal, CINI::Art->GetBool(anim, "Shadow"));
+				loadSingleFrameShape(anim, nStartFrame, deltaX, deltaY, customPal, CINI::Art->GetBool(anim, "Shadow"), -1, false, &anim);
 			}
 		}
 	};
@@ -888,7 +901,7 @@ void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDama
 			hasTranspaernt = true;
 
 	UnionSHP_GetAndClear(pBuffer, &width, &height, false, false, true,
-		hasTranspaernt ? &pOpacityBuffer : nullptr, palette);
+		hasTranspaernt ? &pOpacityBuffer : nullptr, palette, animation.HasLayers() ? &animation : nullptr);
 
 	FString DictNameShadow;
 	unsigned char* pBufferShadow{ 0 };
@@ -1010,6 +1023,7 @@ void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDama
 				pAlphaImage = GameCreateArray<unsigned char>(width * height);
 				memcpy(pAlphaImage, pOpacityBuffer, width * height);
 			}
+			animation.AddTurret(i, facings, palette);
 			UnionSHP_GetAndClear(pImage, &width1, &height1, false, false, false, 
 				hasTranspaernt ? &pAlphaImage : nullptr, palette);
 			DictName.Format(loadAsGarrisonDamaged ? "%s\233%d\233GARRISONDAMAGED" : "%s\233%d", ID, i);
@@ -1120,6 +1134,7 @@ void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDama
 				pAlphaImage = GameCreateArray<unsigned char>(width * height);
 				memcpy(pAlphaImage, pOpacityBuffer, width * height);
 			}
+			animation.AddTurret(i, facings, palette);
 			UnionSHP_GetAndClear(pImage, &width1, &height1, false, false, false,
 				hasTranspaernt ? &pAlphaImage : nullptr, palette);
 
@@ -1160,6 +1175,7 @@ void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDama
 
 void CLoadingExt::LoadBuilding_Damaged(const FString& ID, bool loadAsRubble)
 {
+	BuildingAnimation::Loader animation(ID, loadAsRubble ? GBIN_RUBBLE : GBIN_DAMAGED);
 	FString ArtID = GetArtID(ID);
 	const bool useDepthBuffer = CINI::Art->GetBool(ArtID, "UseBuffer");
 	FString ImageID = GetBuildingFileID(ID);
@@ -1219,7 +1235,7 @@ void CLoadingExt::LoadBuilding_Damaged(const FString& ID, bool loadAsRubble)
 
 	auto loadSingleFrameShape = [&](FString name, int nFrame = 0, int deltaX = 0,
 		int deltaY = 0, FString customPal = "", bool shadow = false, int forceNewTheater = -1,
-		bool isBib = false) -> bool
+		bool isBib = false, const FString* animationID = nullptr) -> bool
 	{
 			bool applyNewTheater = CINI::Art->GetBool(name, "NewTheater");
 			int opacity = 255 - CINI::Art->GetInteger(name, "Translucency") * 256 / 100;
@@ -1305,11 +1321,15 @@ void CLoadingExt::LoadBuilding_Damaged(const FString& ID, bool loadAsRubble)
 			isBib ? 1000000000 : CINI::Art->GetInteger(ArtID, CurrentLoadingAnim + "ZAdjust"),
 			isBib ? -1000000000 : CINI::Art->GetInteger(ArtID, CurrentLoadingAnim + "YSort"), false, opacity, thisPal == nullptr);
 
-		if (shadow && ExtConfigs::InGameDisplay_Shadow)
+		const bool hasBody = pBuffer != nullptr;
+		const bool drawShadow = shadow && bHasShadow && ExtConfigs::InGameDisplay_Shadow;
+		if (drawShadow)
 		{
 			CLoadingExt::LoadSHPFrameSafe(nFrame + header.FrameCount / 2, 1, &pBuffer, header);
 			UnionSHP_Add(pBuffer, header.Width, header.Height, deltaX, deltaY, false, true);
 		}
+		if (animationID && hasBody)
+			animation.Record(*animationID, header, thisPal ? thisPal : mainPalette, shadow, drawShadow && pBuffer);
 
 		return true;
 	};
@@ -1350,7 +1370,7 @@ void CLoadingExt::LoadBuilding_Damaged(const FString& ID, bool loadAsRubble)
 				deltaY += CINI::Art->GetInteger(ArtID, animkey + "Y");
 			}
 
-			loadSingleFrameShape(anim, nStartFrame, deltaX, deltaY, customPal, CINI::Art->GetBool(anim, "Shadow"));
+			loadSingleFrameShape(anim, nStartFrame, deltaX, deltaY, customPal, CINI::Art->GetBool(anim, "Shadow"), -1, false, &anim);
 		}
 	};
 
@@ -1409,7 +1429,7 @@ void CLoadingExt::LoadBuilding_Damaged(const FString& ID, bool loadAsRubble)
 			hasTranspaernt = true;
 
 	UnionSHP_GetAndClear(pBuffer, &width, &height, false, false, true,
-		hasTranspaernt ? &pOpacityBuffer : nullptr, palette);
+		hasTranspaernt ? &pOpacityBuffer : nullptr, palette, animation.HasLayers() ? &animation : nullptr);
 
 	FString DictNameShadow;
 	unsigned char* pBufferShadow{ 0 };
@@ -1529,6 +1549,7 @@ void CLoadingExt::LoadBuilding_Damaged(const FString& ID, bool loadAsRubble)
 				memcpy(pAlphaImage, pOpacityBuffer, width * height);
 			}
 
+			animation.AddTurret(i, facings, palette);
 			UnionSHP_GetAndClear(pImage, &width1, &height1, false, false, false,
 				hasTranspaernt ? &pAlphaImage : nullptr, palette);
 			if (loadAsRubble)
@@ -1646,6 +1667,7 @@ void CLoadingExt::LoadBuilding_Damaged(const FString& ID, bool loadAsRubble)
 				pAlphaImage = GameCreateArray<unsigned char>(width * height);
 				memcpy(pAlphaImage, pOpacityBuffer, width * height);
 			}
+			animation.AddTurret(i, facings, palette);
 			UnionSHP_GetAndClear(pImage, &width1, &height1, false, false, false,
 				hasTranspaernt ? &pAlphaImage : nullptr, palette);
 
@@ -2949,7 +2971,8 @@ void CLoadingExt::UnionSHP_Add(unsigned char* pBuffer, int Width, int Height,
 }
 
 void CLoadingExt::UnionSHP_GetAndClear(unsigned char*& pOutBuffer,
-	int* OutWidth, int* OutHeight, bool UseTemp, bool bShadow, bool bSort, unsigned char** pOutAlphaBuffer, Palette* pPal)
+	int* OutWidth, int* OutHeight, bool UseTemp, bool bShadow, bool bSort, unsigned char** pOutAlphaBuffer, Palette* pPal,
+	BuildingAnimation::Loader* animation)
 {
 	auto& data = bShadow ? UnionSHPShadow_Data : UnionSHP_Data;
 	if (data[UseTemp].size() == 0)
@@ -2961,6 +2984,7 @@ void CLoadingExt::UnionSHP_GetAndClear(unsigned char*& pOutBuffer,
 	}
 	if (data[UseTemp].size() == 1)
 	{
+		if (animation) animation->Build(pPal);
 		pOutBuffer = data[UseTemp][0].pBuffer;
 		*OutWidth = data[UseTemp][0].Width;
 		*OutHeight = data[UseTemp][0].Height;
@@ -3068,6 +3092,8 @@ void CLoadingExt::UnionSHP_GetAndClear(unsigned char*& pOutBuffer,
 			}
 		}
 	}
+
+	if (animation) animation->Build(pPal);
 
 	// Image[X][Y] <=> pOutBuffer[Y * W + X];
 	bool lastImgRemapable = true;
@@ -5353,73 +5379,25 @@ std::span<const ImageDataClassSafe::BuildingTextureSlice> ImageDataClassSafe::Ge
 		}
 	}
 
-	constexpr int SLICE_HEIGHT = 30;
-	const int halfH = FullHeight / 2;
-
-	std::vector<int> cutLines;
-
-	for (int cut = halfH; cut >= 0; cut -= SLICE_HEIGHT) {
-		cutLines.push_back(cut);
-	}
-	std::reverse(cutLines.begin(), cutLines.end());
-
-	for (int cut = halfH + SLICE_HEIGHT; cut < FullHeight; cut += SLICE_HEIGHT) {
-		cutLines.push_back(cut);
-	}
-
-	if (cutLines.back() < FullHeight) {
-		cutLines.push_back(FullHeight);
-	}
-
-	if (cutLines.front() > 0) {
-		cutLines.insert(cutLines.begin(), 0);
-	}
-
-	int baselineCutIndex = -1;
-	for (size_t i = 0; i < cutLines.size(); i++) {
-		if (cutLines[i] == halfH) {
-			baselineCutIndex = static_cast<int>(i);
-			break;
-		}
-	}
-
 	BuildingSliceCacheEntry entry;
+	BuildingAnimation::SplitRows(FullHeight, FullHeight / 2 + BuildingAnchorOffset,
+		[&](int startRow, int sliceH, int indexOffset) {
+			auto pKey = std::make_unique<int>(startRow);
+			auto* pKeyPtr = pKey.get();
+			entry.sliceKeys.push_back(std::move(pKey));
 
-	for (size_t i = 0; i + 1 < cutLines.size(); i++) {
-		int startRow = cutLines[i];
-		int endRow = cutLines[i + 1];
-		int sliceH = endRow - startRow;
+			ImageDataView view;
+			view.FullWidth = FullWidth;
+			view.FullHeight = sliceH;
+			view.pImageBuffer = pImageBuffer.get() + startRow * FullWidth;
+			view.pOpacity = pOpacity ? pOpacity.get() + startRow * FullWidth : nullptr;
+			view.pPalette = coloredPal;
+			view.Type = ImageDataView::ImageDataSafe;
+			view.pOriginData = pKeyPtr;
 
-		if (sliceH <= 0)
-			continue;
-
-		if (startRow < 0 || startRow >= FullHeight)
-			continue;
-
-		if (endRow > FullHeight)
-			endRow = FullHeight;
-
-		sliceH = endRow - startRow;
-		if (sliceH <= 0)
-			continue;
-
-		auto pKey = std::make_unique<int>(static_cast<int>(i));
-		auto* pKeyPtr = pKey.get();
-		entry.sliceKeys.push_back(std::move(pKey));
-
-		ImageDataView view;
-		view.FullWidth = FullWidth;
-		view.FullHeight = sliceH;
-		view.pImageBuffer = pImageBuffer.get() + startRow * FullWidth;
-		view.pOpacity = pOpacity ? pOpacity.get() + startRow * FullWidth : nullptr;
-		view.pPalette = coloredPal;
-		view.Type = ImageDataView::ImageDataSafe;
-		view.pOriginData = pKeyPtr;
-
-		auto* pTexture = CIsoViewExt::g_pDX->LoadTexture(view, color, true);
-		int indexOffset = static_cast<int>(i) - (baselineCutIndex - 1);
-		entry.slices.push_back({ pTexture, startRow, indexOffset });
-	}
+			auto* pTexture = CIsoViewExt::g_pDX->LoadTexture(view, color, true);
+			entry.slices.push_back({ pTexture, startRow, indexOffset });
+	});
 
 	if (m_opacityExtractBuffer)
 	{

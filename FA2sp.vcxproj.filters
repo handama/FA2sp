@@ -45,6 +45,9 @@
     <ClInclude Include="FA2sp\Ext\CFinalSunDlg\Body.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="FA2sp\Ext\CFinalSunDlg\Taskbar.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="FA2sp\Helpers\Translations.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -113,6 +116,12 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="FA2sp\Ext\CLoading\AssetLookup.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\Ext\CLoading\BuildingAnimation.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\Ext\CLoading\BuildingAnimationData.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="FA2sp\Miscs\MapLighting.h">
@@ -399,7 +408,16 @@
     <ClInclude Include="FA2sp\Ext\COptions\Body.h">
       <Filter>头文件</Filter>
     </ClInclude>
-    <ClInclude Include="FA2sp\Miscs\UserScripts.h">
+    <ClInclude Include="FA2sp\FScript\Interpreter.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\FScript\EditorHost.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\ExtraWindow\CFScriptConsole\CFScriptConsole.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\FScript\Commands.inc">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="FA2sp\ExtraWindow\CBatchTrigger\CBatchTrigger.h">
@@ -626,6 +644,9 @@
     <ClCompile Include="FA2sp\Ext\CLoading\AssetLookup.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="FA2sp\Ext\CLoading\BuildingAnimation.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="FA2sp\Miscs\AudioBagSound.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
@@ -639,6 +660,9 @@
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="FA2sp\Ext\CFinalSunDlg\Hooks.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="FA2sp\Ext\CFinalSunDlg\Taskbar.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="FA2sp\Ext\CHouses\Body.cpp">
@@ -895,7 +919,22 @@
     <ClCompile Include="FA2sp\Miscs\Hooks.Bitmap2MapConverter.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
-    <ClCompile Include="FA2sp\Miscs\Hooks.UserScripts.cpp">
+    <ClCompile Include="FA2sp\FScript\Compiler.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="FA2sp\FScript\Interpreter.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="FA2sp\FScript\EditorHost.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="FA2sp\ExtraWindow\CFScriptConsole\CFScriptConsole.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="FA2sp\FScript\ObjectCommands.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="FA2sp\FScript\TileCommands.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="FA2sp\ExtraWindow\CNewComboUInputDlg\CNewComboUInputDlg.cpp">

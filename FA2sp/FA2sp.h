@@ -210,6 +210,7 @@ public:
     static bool InGameDisplay_AlphaImage;
     static bool InGameDisplay_Bridge;
     static bool InGameDisplay_AnimAdjust;
+    static bool InGameDisplay_BuildingAnimations;
     static bool InGameDisplay_Cloakable;
     static bool InGameDisplay_RemapableOverlay;
     static bool DisplayBridgeOverlay;

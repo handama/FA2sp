@@ -20,7 +20,6 @@
 #include "CLoading/Body.h"
 #include "CLoadingGraphics/Body.h"
 #include "CMapD/Body.h"
-#include "CMapScripts/Body.h"
 #include "CMinimap/Body.h"
 #include "CMMX/Body.h"
 #include "CNewHouse/Body.h"

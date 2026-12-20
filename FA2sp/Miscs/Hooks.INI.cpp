@@ -1022,8 +1022,8 @@ DEFINE_HOOK(4536B0, CINI_WriteToFile, 8)
     return 0x453A10;
 }
 
-// GetAvailableKey is a static host function. Lua and the legacy script
-// VM can ask for a free list key while a new object is still only in memory.
+// Lua and FScript can request a free INI key while a new object is still
+// only in memory. GetAvailableKey is a static host function.
 DEFINE_HOOK(499E80, CINI_SyncBeforeAvailableKey, 7)
 {
     MapObjects::BeforeAccess(&CINIExt::CurrentDocument, R->Stack<const char*>(8));

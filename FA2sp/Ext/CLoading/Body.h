@@ -23,6 +23,7 @@
 #include <functional>
 #include <set>
 
+namespace BuildingAnimation { class Loader; }
 class ImageDataClass;
 class Palette;
 struct TextureResource;
@@ -59,6 +60,7 @@ public:
 	};
 	BuildingClipOffset ClipOffsets;
 	bool IsEmptyImage;
+	short BuildingAnchorOffset = 0; // vertical displacement of the origin after cropping
 	static inline bool IsVisibleImage(const ImageDataClassSafe* pData)
 	{
 		return pData && pData->pImageBuffer && !pData->IsEmptyImage;
@@ -297,9 +299,10 @@ private:
 	void UnionSHP_Add(unsigned char* pBuffer, int Width, int Height, int DeltaX = 0, int DeltaY = 0,
 		bool UseTemp = false, bool bShadow = false, int ZAdjust = 0, int YSort = 0, bool MainBody = false,
 		unsigned char Opacity = 255, bool Remapable = true);
+	friend class BuildingAnimation::Loader;
 	void UnionSHP_GetAndClear(unsigned char*& pOutBuffer, int* OutWidth, int* OutHeight,
 		bool UseTemp = false, bool bShadow = false, bool bSort = false, unsigned char** pOutAlphaBuffer = nullptr,
-		Palette* pPal = nullptr);
+		Palette* pPal = nullptr, BuildingAnimation::Loader* animation = nullptr);
 	void VXL_Add(unsigned char* pCache, int X, int Y, int Width, int Height, bool shadow = false);
 	void VXL_GetAndClear(unsigned char*& pBuffer, int* OutWidth, int* OutHeight, bool shadow = false);
 	

@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "Taskbar.h"
 #include <Helpers/Macro.h>
 #include "../../Helpers/Translations.h"
 #include "../../Helpers/TheaterHelpers.h"
@@ -21,7 +22,10 @@ DEFINE_HOOK(424654, CFinalSunDlg_OnInitDialog_SetMenuItemStateByDefault, 7)
     GET(CFinalSunDlgExt*, pThis, ESI);
 
     auto pMenu = pThis->GetMenu();
-    DarkTheme::InitializeMainMenu(pThis->GetSafeHwnd());
+    const HWND window = pThis->GetSafeHwnd();
+    DarkTheme::InitializeMainMenu(window);
+
+    EditorTaskbar::SetWindowIcons(window);
 
     auto check = [&pMenu, pThis](UINT id, UINT status)
     {

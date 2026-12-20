@@ -23,6 +23,7 @@ public:
 	FString m_Caption;
 	FString m_Combo;
 	FString m_ComboOri;
+	int SelectedIndex = -1;
 	FString m_Section;
 	std::vector<std::string> m_CustomStrings;
 	bool ReadValue = true;

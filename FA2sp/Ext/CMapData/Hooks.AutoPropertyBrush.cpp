@@ -70,13 +70,7 @@ DEFINE_HOOK(4B0B30, CMapData_SetUnitData, 7)
     GET_STACK(const char*, house, 0xC);
     GET_STACK(int, pos, 0x10);
     REF_STACK(ppmfc::CString, key, 0x14);
-    if (provided && R->Stack<DWORD>(0) == 0x515688)
-    {
-        const FString row = *R->ESI<ppmfc::CString*>();
-        R->EAX(MapObjects::Place(*provided, row, FString(key)) ? 1 : 0);
-    }
-    else
-        PlaceMobile(provided, ExtConfigs::DefaultUnitProperty, type, house, pos, key);
+    PlaceMobile(provided, ExtConfigs::DefaultUnitProperty, type, house, pos, key);
     std::destroy_at(&key); // by-value CString, normally destroyed by the skipped epilogue
     return 0x4B1732;
 }
@@ -88,13 +82,7 @@ DEFINE_HOOK(4B0060, CMapData_SetAircraftData, 7)
     GET_STACK(const char*, house, 0xC);
     GET_STACK(int, pos, 0x10);
     REF_STACK(ppmfc::CString, key, 0x14);
-    if (provided && R->Stack<DWORD>(0) == 0x515BC0)
-    {
-        const FString row = *R->ESI<ppmfc::CString*>();
-        R->EAX(MapObjects::Place(*provided, row, FString(key)) ? 1 : 0);
-    }
-    else
-        PlaceMobile(provided, ExtConfigs::DefaultAircraftProperty, type, house, pos, key);
+    PlaceMobile(provided, ExtConfigs::DefaultAircraftProperty, type, house, pos, key);
     std::destroy_at(&key); // by-value CString, normally destroyed by the skipped epilogue
     return 0x4B0B22;
 }

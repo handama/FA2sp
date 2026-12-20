@@ -84,6 +84,26 @@ struct PasteBuilding
 };
 static std::deque<PasteBuilding> pasteBuildings;
 
+namespace
+{
+	const BuildingAnimation::State* AnimationFor(const Renderer::Building& building, int status,
+		const Renderer::BuildingType* type, bool upgrade = false)
+	{
+		if (!ExtConfigs::InGameDisplay_BuildingAnimations || building.Slot < 0
+			|| status == CLoadingExt::GBIN_RUBBLE || !type->Animations) return nullptr;
+		const auto& state = type->Animations->States[upgrade ? CLoadingExt::GBIN_NORMAL : status];
+		return state.Layers.empty() ? nullptr : &state;
+	}
+
+	void VisitBuildingFrames(const BuildingAnimation::State& animation, const Renderer::Building& building,
+		int facing, int component, const auto& draw)
+	{
+		const auto phase = building.AnimationPhase + component * 0x9e3779b9u;
+		// Upgrades use the first turret facing like GetBundledImageData(0).
+		animation.Visit(phase, component ? 7 * 256 / 8 : facing, draw);
+	}
+}
+
 #define EXTRA_BORDER 15
 
 struct VisibleCellBounds
@@ -1248,28 +1268,37 @@ static void DrawBuilding(Renderer::Building& building, const CellInfo& info,
 			y1, status, pData, pPal, &building});
 	}
 
-	if (shadow && building.IsVisible() && !isCloakable(pType))
+	const auto* animation = AnimationFor(building, status, pType);
+	const bool drawShadow = shadow && building.IsVisible() && !isCloakable(pType);
+
+	if (drawShadow)
 	{
-		int nFacing = 0;
-		int FacingCount = pType->FacingCount;
-		if (pType->HasTurret && !pType->TurretAnimIsVoxel)
-		{
-			nFacing = (FacingCount + 7 * FacingCount / 8 - (objRender.Facing * FacingCount / 256) % FacingCount) % FacingCount;
-		}
-		auto pData = pType->GetShadowData(nFacing, status);
-		if (ImageDataClassSafe::IsValidImage(pData))
-		{
+		const int FacingCount = pType->FacingCount;
+		auto draw = [&](ImageDataClassSafe* image, int x, int y) {
 			if (ExtConfigs::DirectXRendering)
-			{
-				CIsoViewExt::DirectXShadow(x1 - pData->FullWidth / 2, y1 - pData->FullHeight / 2, pData, cell->Height + extraHeight);
-			}
+				CIsoViewExt::DirectXShadow(x, y, image, cell->Height + extraHeight);
 			else
-			{
-				CIsoViewExt::MaskShadowPixels(window,
-												x1 - pData->FullWidth / 2, y1 - pData->FullHeight / 2, pData,
-												SoftwareShadow::Layer::BuildingInfantry, shadowMask,
-												shadowHeightMask, cell->Height);
-			}
+				CIsoViewExt::MaskShadowPixels(window, x, y, image,
+					SoftwareShadow::Layer::BuildingInfantry, shadowMask, shadowHeightMask, cell->Height);
+		};
+		auto drawAnimatedShadow = [&](const BuildingAnimation::State& state, int x, int y, int component) {
+			auto drawFrame = [&](const BuildingAnimation::Frame& frame, int) {
+				for (const auto& sprite : frame.Shadows)
+					draw(sprite.Image.get(), x + sprite.X, y + sprite.Y);
+			};
+			drawFrame(state.StaticShadows, 255);
+			VisitBuildingFrames(state, building, objRender.Facing, component, drawFrame);
+		};
+		if (animation)
+			drawAnimatedShadow(*animation, x1, y1, 0);
+		else
+		{
+			int nFacing = 0;
+			if (pType->HasTurret && !pType->TurretAnimIsVoxel)
+				nFacing = (FacingCount + 7 * FacingCount / 8 - (objRender.Facing * FacingCount / 256) % FacingCount) % FacingCount;
+			auto pData = pType->GetShadowData(nFacing, status);
+			if (ImageDataClassSafe::IsValidImage(pData))
+				draw(pData, x1 - pData->FullWidth / 2, y1 - pData->FullHeight / 2);
 		}
 
 		DrawRootAttachments([] {}, pType, FacingCount == 1 ? 0 : objRender.Facing,
@@ -1285,6 +1314,11 @@ static void DrawBuilding(Renderer::Building& building, const CellInfo& info,
 				continue;
 
 			auto pUpgType = Renderer::GetOrCreateBuilding(upg);
+			if (auto* anim = AnimationFor(building, status, pUpgType, true))
+			{
+				drawAnimatedShadow(*anim, x1 + upgXX, y1 + upgYY, upgrade + 1);
+				continue;
+			}
 			auto pUpgData = pUpgType->GetShadowData(0, 0);
 			if (ImageDataClassSafe::IsValidImage(pUpgData))
 			{
@@ -2711,9 +2745,34 @@ static void DrawMap()
 
 			if (CIsoViewExt::DrawStructures && pBuilding->IsVisible())
 			{
-				if (ImageDataClassSafe::IsValidImage(part.pData))
+				const auto* animation = AnimationFor(*pBuilding, part.Status, pType);
+				auto drawAnimated = [&](const BuildingAnimation::State& state, int x, int y, int strip, int component) {
+					const bool cloak = isCloakable(pType);
+					auto* palette = component ? nullptr : part.pPal;
+					VisitBuildingFrames(state, *pBuilding, objRender.Facing, component,
+						[&](const BuildingAnimation::Frame& frame, int opacity) {
+							for (const auto& sprite : frame.Sprites)
+							{
+								if (strip >= 0 && strip != sprite.Part) continue;
+								const int px = x + sprite.X, py = y + sprite.Y;
+								if (ExtConfigs::DirectXRendering)
+									CIsoViewExt::DirectXBuilding(px, py, sprite.Image.get(), palette,
+										(cloak ? 0.5f : 1.0f) * opacity / 255.0f,
+										objRender.HouseColor, false, pType->IsTerrainPalette,
+										info.aroundRedrawCell ? (pBuilding->GetCellData()->Height + rampHeight) : 0xFF);
+								else
+									CIsoViewExt::BlitSHPTransparent_Building(pThis, ddsd.lpSurface, window,
+										boundary, px, py, sprite.Image.get(), palette,
+										static_cast<BYTE>(cloak ? (opacity + 1) / 2 : opacity),
+										objRender.HouseColor, false, pType->IsTerrainPalette);
+							}
+						});
+				};
+				if (animation || ImageDataClassSafe::IsValidImage(part.pData))
 				{
-					if (ExtConfigs::DirectXRendering)
+					if (animation)
+						drawAnimated(*animation, x1, y1, part.Part, 0);
+					else if (ExtConfigs::DirectXRendering)
 					{
 						auto isRubble = part.Status == CLoadingExt::GBIN_RUBBLE &&
 										!pType->IsDamagedAsRubble && (pType->LeaveRubble || ExtConfigs::HideNoRubbleBuilding);
@@ -2734,6 +2793,7 @@ static void DrawMap()
 					{
 						auto draw = [&]
 						{
+							if (animation) return drawAnimated(*animation, x1, y1, -1, 0);
 							auto &clips = *pType->GetImageData(objRender.Facing, part.Status);
 							for (auto &pData : clips)
 							{
@@ -2786,6 +2846,11 @@ static void DrawMap()
 							continue;
 
 						auto pUpgType = Renderer::GetOrCreateBuilding(upg);
+						if (auto* anim = AnimationFor(*pBuilding, part.Status, pUpgType, true))
+						{
+							drawAnimated(*anim, x1 + upgXX, y1 + upgYY, -1, upgrade + 1);
+							continue;
+						}
 						auto pUpgData = pUpgType->GetBundledImageData(0);
 						if (ImageDataClassSafe::IsValidImage(pUpgData))
 						{

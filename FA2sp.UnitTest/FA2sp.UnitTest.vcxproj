@@ -135,6 +135,11 @@
     <ClCompile Include="..\FA2sp\MapObjects\ObjectStore.cpp" />
     <ClCompile Include="..\FA2sp\MapObjects\ObjectIni.cpp" />
     <ClCompile Include="MapObjectStoreTest.cpp" />
+    <ClCompile Include="..\FA2sp\FScript\Compiler.cpp" />
+    <ClCompile Include="..\FA2sp\FScript\Interpreter.cpp" />
+    <ClCompile Include="FScriptTest.cpp" />
+    <ClCompile Include="TaskbarTest.cpp" />
+    <ClCompile Include="..\FA2sp\Ext\CFinalSunDlg\Taskbar.cpp" />
     <ClCompile Include="LogicObjectsTest.cpp" />
     <ClCompile Include="..\FA2sp\Helpers\CINIOrderTracker.cpp" />
     <ClCompile Include="..\FA2sp\Helpers\MultimapHelper.cpp" />

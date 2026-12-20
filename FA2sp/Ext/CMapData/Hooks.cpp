@@ -1,7 +1,6 @@
 #include "Body.h"
 #include "../../MapObjects/CellLayers.h"
 #include "../../Miscs/Hooks.INI.h"
-#include "../../Miscs/UserScripts.h"
 
 #include <Helpers/Macro.h>
 #include <CINI.h>
@@ -111,21 +110,19 @@ DEFINE_THEATER_NAME_FIX(49EAA4, DESERT, ESI);
 
 namespace
 {
-    // FA2 passes cell slots to interactive queries. The native script engine,
-    // map format detector, and waypoint enumerators pass dense INI ordinals
+    // FA2 passes cell slots to interactive queries. The map format
+    // detector and waypoint enumerators pass dense INI ordinals
     // through the same ABI. These are return addresses in FinalAlert2YR.dat.
     int HostSlot(MapObjects::Kind kind, int index, DWORD caller)
     {
         switch (caller)
         {
         case 0x4C8D35: case 0x4C91F1: case 0x4C9567: // IsYRMap
-        case 0x51463A: // DeleteTerrain. Techno deletes also track a possible script edit.
-        case 0x514A99: case 0x514B99: case 0x51636A: // script reads
         case 0x42D76E: case 0x42D77A:               // remove first waypoint twice
         case 0x42713A: case 0x42809B: case 0x45C072:
         case 0x4766BF: // MoveToWP gets the selected ordinal from the waypoint dialog
         case 0x4CF3EB: case 0x4D1907: case 0x4D8F88:
-        case 0x510268: case 0x514178: case 0x4D1664:
+        case 0x4D1664:
             return MapObjects::Objects(kind).SlotAt(index);
         default:
             return index;
@@ -177,15 +174,7 @@ DEFINE_HOOK(4A7B60, CMapData_DeleteInfantry, 5)
     auto& pool = MapObjects::Objects(MapObjects::Kind::Infantry);
     const auto caller = R->Stack<DWORD>(0);
     const int index = R->Stack<int>(4);
-    if (caller == 0x5146E1)
-    {
-        const int slot = pool.SlotAt(index);
-        const auto* item = pool.At(slot);
-        UserScriptExt::InfantrySlot = slot;
-        UserScriptExt::InfantryKey = item ? item->Key : FString{};
-        UserScriptExt::Edit(pool.Type()).Remove(pool, index);
-    }
-    else pool.Remove(HostSlot(pool.Type(), index, caller));
+    pool.Remove(HostSlot(pool.Type(), index, caller));
     return 0x4A7CAA;
 }
 
@@ -222,19 +211,7 @@ DEFINE_HOOK(4AC210, CMapData_AddInfantry, 7)
 		infantry.AutoYESRecruitType = ExtConfigs::DefaultInfantryProperty.AutoYESRecruitType;
 		infantry.Health = ExtConfigs::DefaultInfantryProperty.Health;
 	}
-    if (R->Stack<DWORD>(0) == 0x5150B8)
-    {
-        // A matched property edit retains the actual subcell. A new
-        // AddInfantry keeps FA2's automatic placement (SubCell = -1).
-        const FString row = *R->ESI<ppmfc::CString*>();
-        auto& pool = MapObjects::Objects(MapObjects::Kind::Infantry);
-        const int slot = std::exchange(UserScriptExt::InfantrySlot, -1);
-        const FString key = std::exchange(UserScriptExt::InfantryKey, {});
-        const bool edited = UserScriptExt::Edit(pool.Type()).TryApply(pool, row);
-        R->EAX((edited || MapObjects::Place(infantry, row, slot, key)) ? 1 : 0);
-    }
-    else
-        MapObjects::Place(infantry, {}, suggestedIndex);
+    MapObjects::Place(infantry, {}, suggestedIndex);
 	return 0x4ACA49;
 }
 
@@ -310,14 +287,10 @@ DEFINE_HOOK(4ACB60, CMapData_Update_AddBuilding, 7)
 	GET_STACK(LPCTSTR, lpHouse, 0xC);
 	GET_STACK(DWORD, dwPos, 0x10);
 	REF_STACK(ppmfc::CString, suggested, 0x14);
-    const bool script = R->Stack<DWORD>(0) == 0x516274;
-    if (script) R->EAX(0);
     FString suggestedID(suggested);
     std::destroy_at(&suggested);
     auto Map = &CMapData::Instance();
     if (Map->MapWidthPlusHeight <= 0) return 0x4AD921;
-    auto& buildings = MapObjects::Objects(MapObjects::Kind::Building);
-
 	int X = dwPos % Map->MapWidthPlusHeight;
 	int Y = dwPos / Map->MapWidthPlusHeight;
 
@@ -325,9 +298,6 @@ DEFINE_HOOK(4ACB60, CMapData_Update_AddBuilding, 7)
 	if (lpStructure != NULL)
 	{
 		structure = *lpStructure;
-
-		X = atoi(structure.X);
-		Y = atoi(structure.Y);
 	}
 	else
 	{
@@ -355,31 +325,20 @@ DEFINE_HOOK(4ACB60, CMapData_Update_AddBuilding, 7)
 		structure.Y = cy;
 	}
 
-	if (ExtConfigs::PlaceStructureUpgrades) 
-	{
-		int upgradeCount = 0;
-		if (structure.Upgrade1 != "None")
-			upgradeCount++;
-		if (structure.Upgrade2 != "None")
-			upgradeCount++;
-		if (structure.Upgrade3 != "None")
-			upgradeCount++;
-		structure.Upgrades = STDHelpers::IntToString(upgradeCount);
-	}
-	if (ExtConfigs::PlaceStructureUpgradeStrength)
-	{
-		int upgradeCount = 0;
-		if (structure.Upgrade1 != "None")
-			upgradeCount++;
-		if (structure.Upgrade2 != "None")
-			upgradeCount++;
-		if (structure.Upgrade3 != "None")
-			upgradeCount++;
-		if (upgradeCount > 0)
-		{
-			structure.Health = "256";
-		}
-	}
+    MapObjects::Place(structure, {}, suggestedID, lpStructure != nullptr);
+    return 0x4AD921;
+}
+
+bool MapObjects::Place(CBuildingData& structure, std::optional<FString> original, FString suggestedID, bool warnOnly)
+{
+    const int X = atoi(structure.X), Y = atoi(structure.Y);
+    auto& buildings = Objects(Kind::Building);
+    if (ExtConfigs::PlaceStructureUpgrades || ExtConfigs::PlaceStructureUpgradeStrength)
+    {
+        const int count = (structure.Upgrade1 != "None") + (structure.Upgrade2 != "None") + (structure.Upgrade3 != "None");
+        if (ExtConfigs::PlaceStructureUpgrades) structure.Upgrades = STDHelpers::IntToString(count);
+        if (ExtConfigs::PlaceStructureUpgradeStrength && count > 0) structure.Health = "256";
+    }
 
 	if (!(CIsoView::CurrentCommand->Command == 1 && CIsoView::CurrentCommand->Type == 7)
 		&& !CIsoView::GetInstance()->Drag
@@ -427,14 +386,12 @@ DEFINE_HOOK(4ACB60, CMapData_Update_AddBuilding, 7)
 				if (!CMapDataExt::PlaceStructure_Preview)
 				{
 					const auto* target = buildings.At(targetSlot);
-                    if (!target) return 0x4AD921;
+                    if (!target) return false;
                     MapObjects::Data edit = *target;
                     const int level = std::clamp(edit.Upgrades, 0, std::clamp(max - 1, 0, 2));
                     edit.Upgrades = level + 1;
                     (level == 0 ? edit.Upgrade1 : level == 1 ? edit.Upgrade2 : edit.Upgrade3) = structure.TypeID;
-                    const auto upgraded = buildings.Edit(target->Id, edit);
-                    if (script) R->EAX(upgraded ? 1 : 0);
-                    return 0x4AD921;
+                    return buildings.Edit(target->Id, edit);
                 }
                 auto& renderData = CMapDataExt::BuildingRenderDatasFix[targetSlot];
 				CMapDataExt::PlaceStructure_OldData[targetSlot] = renderData;
@@ -455,20 +412,14 @@ DEFINE_HOOK(4ACB60, CMapData_Update_AddBuilding, 7)
 					renderData.PowerUpCount++;
 					renderData.PowerUp3 = structure.TypeID;
 				}
-				return 0x4AD921;
-			}
-		}
-	}
-	if (!MapObjects::CanPlaceBuilding(structure.TypeID, X, Y, lpStructure != nullptr))
-		return 0x4AD921;
-
-	if (suggestedID.empty() || !STDHelpers::IsNumber(suggestedID) || buildings.Find(suggestedID))
+                return true;
+            }
+        }
+    }
+    if (!CanPlaceBuilding(structure.TypeID, X, Y, warnOnly)) return false;
+    if (suggestedID.empty() || !STDHelpers::IsNumber(suggestedID) || buildings.Find(suggestedID))
         suggestedID.clear();
-    std::optional<FString> original;
-    if (script) original = FString(*R->ESI<ppmfc::CString*>());
-    const auto id = buildings.Add(MapObjects::FromHost(structure), suggestedID, -1, std::move(original));
-    if (script) R->EAX(id ? 1 : 0);
-    return 0x4AD921;
+    return static_cast<bool>(buildings.Add(FromHost(structure), suggestedID, -1, std::move(original)));
 }
 
 DEFINE_HOOK(4A8FB0, CMapData_DeleteStructure, 7)
@@ -476,8 +427,7 @@ DEFINE_HOOK(4A8FB0, CMapData_DeleteStructure, 7)
     auto& pool = MapObjects::Objects(MapObjects::Kind::Building);
     const auto caller = R->Stack<DWORD>(0);
     const int index = R->Stack<int>(4);
-    if (caller == 0x5147DB) UserScriptExt::Edit(pool.Type()).Remove(pool, index);
-    else pool.Remove(HostSlot(pool.Type(), index, caller));
+    pool.Remove(HostSlot(pool.Type(), index, caller));
     return 0x4A98AC;
 }
 
@@ -572,8 +522,7 @@ DEFINE_HOOK(4A87A0, CMapData_DeleteUnit, 7)
     auto& pool = MapObjects::Objects(MapObjects::Kind::Unit);
     const auto caller = R->Stack<DWORD>(0);
     const int index = R->Stack<int>(4);
-    if (caller == 0x5148D5) UserScriptExt::Edit(pool.Type()).Remove(pool, index);
-    else pool.Remove(HostSlot(pool.Type(), index, caller));
+    pool.Remove(HostSlot(pool.Type(), index, caller));
     return 0x4A8F9F;
 }
 
@@ -588,8 +537,7 @@ DEFINE_HOOK(4A98B0, CMapData_DeleteAircraft, 7)
     auto& pool = MapObjects::Objects(MapObjects::Kind::Aircraft);
     const auto caller = R->Stack<DWORD>(0);
     const int index = R->Stack<int>(4);
-    if (caller == 0x5149CF) UserScriptExt::Edit(pool.Type()).Remove(pool, index);
-    else pool.Remove(HostSlot(pool.Type(), index, caller));
+    pool.Remove(HostSlot(pool.Type(), index, caller));
     return 0x4AA0AF;
 }
 
@@ -656,20 +604,6 @@ DEFINE_HOOK(4B1760, CMapData_GetTerrainRecord, 5)
         }
     }
     return 0x4B179B;
-}
-
-DEFINE_HOOK(4CAE20, CMapData_GetInfantryString, 6)
-{
-    if (R->Stack<DWORD>(0) == 0x51636A)
-    {
-        const auto& pool = MapObjects::Objects(MapObjects::Kind::Infantry);
-        const int slot = HostSlot(pool.Type(), R->Stack<int>(4), R->Stack<DWORD>(0));
-        if (auto* output = R->Stack<ppmfc::CString*>(8))
-            *output = UserScriptExt::Edit(pool.Type()).Read(pool, slot).c_str();
-        R->EAX(slot >= 0 ? 1 : 0);
-        return 0x4CB281;
-    }
-    return 0;
 }
 
 DEFINE_HOOK(4AED40, CMapData_GetUnit, 7)

@@ -181,8 +181,7 @@ namespace Logic
     }
 }
 
-// The original parameter loaders also serve UInputGetTrigger/Tag and
-// classic property dialogs. They traverse CINI::Dict directly. Keep the
+// The original parameter loaders serve classic property dialogs. They traverse CINI::Dict directly. Keep the
 // original order, separators, optional first row and selection behavior.
 DEFINE_HOOK_AGAIN(441A40, Logic_HostChoices, 6)
 DEFINE_HOOK_AGAIN(443F70, Logic_HostChoices, 7)

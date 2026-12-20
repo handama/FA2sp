@@ -12,6 +12,14 @@ namespace MapObjects
     {
         using Map = CMapDataExt;
         bool rebuilding = false;
+        struct DisplayChanges
+        {
+            unsigned Depth = 0;
+            bool Overlay = false;
+            bool Lamps = false;
+            std::vector<int> Cells;
+        };
+        DisplayChanges pending;
         struct FacingPreview
         {
             Kind Type;
@@ -31,8 +39,9 @@ namespace MapObjects
         void RedrawCell(int x, int y)
         {
             auto& map = CMapData::Instance();
-            if (!Map::SkipUpdateMinimap && map.IsCoordInMap(x, y))
-                map.UpdateMapPreviewAt(x, y);
+            if (Map::SkipUpdateMinimap || !map.IsCoordInMap(x, y)) return;
+            if (pending.Depth) pending.Cells.push_back(map.GetCoordIndex(x, y));
+            else map.UpdateMapPreviewAt(x, y);
         }
 
         void AddToStack(std::vector<std::pair<short, short>>& stack, Kind kind, const Object& obj, short type)
@@ -219,12 +228,18 @@ namespace MapObjects
                 if (kind == Kind::Building && !rebuilding)
                 {
                     if (ExtConfigs::InGameDisplay_RemapableOverlay && (!samePlacement || before->House != after->House))
-                        Map::RemapableOverlay_RefreshBuildingIndices();
+                    {
+                        if (pending.Depth) pending.Overlay = true;
+                        else Map::RemapableOverlay_RefreshBuildingIndices();
+                    }
                     if (CFinalSunDlgExt::CurrentLighting != 31000 &&
                         (!samePlacement || before->PoweredOn != after->PoweredOn) &&
                         ((before && LightingSourceTint::IsLamp(before->TypeID)) ||
                          (after && LightingSourceTint::IsLamp(after->TypeID))))
-                        LightingSourceTint::CalculateMapLamps();
+                    {
+                        if (pending.Depth) pending.Lamps = true;
+                        else LightingSourceTint::CalculateMapLamps();
+                    }
                 }
             }
             // The placement preview adds and removes temporary objects of all
@@ -306,6 +321,32 @@ namespace MapObjects
         const int pos = map.GetCoordIndex(x, y);
         const auto* cold = Map::GetColdOrNull(pos);
         return {map.CellDatas[pos], cold ? &cold->Structures : nullptr};
+    }
+
+    DisplayBatch::DisplayBatch()
+    {
+        ++pending.Depth;
+    }
+
+    DisplayBatch::~DisplayBatch()
+    {
+        if (!--pending.Depth) Flush();
+    }
+
+    void DisplayBatch::Flush()
+    {
+        // Rebuild expensive full-map effects once, after all centers and
+        // light sources are in their final positions.
+        if (std::exchange(pending.Overlay, false)) Map::RemapableOverlay_RefreshBuildingIndices();
+        if (std::exchange(pending.Lamps, false)) LightingSourceTint::CalculateMapLamps();
+        if (pending.Cells.empty()) return;
+        auto cells = std::exchange(pending.Cells, {});
+        std::sort(cells.begin(), cells.end());
+        auto& map = CMapData::Instance();
+        const auto end = std::unique(cells.begin(), cells.end());
+        for (auto it = cells.begin(); it != end; ++it)
+            if (*it >= 0 && *it < map.CellDataCount)
+                map.UpdateMapPreviewAt(map.GetXFromCoordIndex(*it), map.GetYFromCoordIndex(*it));
     }
 
     void ResetDocument()

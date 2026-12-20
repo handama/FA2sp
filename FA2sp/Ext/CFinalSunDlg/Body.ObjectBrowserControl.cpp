@@ -28,7 +28,6 @@
 #include "../CFinalSunApp/Body.h"
 #include "../../Helpers/Helper.h"
 #include "../../Miscs/DialogStyle.h"
-#include "../../Miscs/UserScripts.h"
 #include "../../ExtraWindow/CTechnoDialog/CTechnoDialog.h"
 #include <CRandomTree.h>
 #include "../../ExtraWindow/CMeasurementToolbox/CMeasurementToolbox.h"
@@ -4266,8 +4265,6 @@ void CViewObjectsExt::OnExeTerminate()
     Owners.clear();
     DarkTheme::CleanupDarkThemeBrushes();
     CIsoViewExt::MapRendererIgnoreObjects.clear();
-    UserScriptExt::VariablePool.clear();
-    UserScriptExt::Temps.clear();
 }
 
 void CViewObjectsExt::InitializeOnUpdateEngine()

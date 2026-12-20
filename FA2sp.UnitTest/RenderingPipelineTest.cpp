@@ -6,10 +6,126 @@
 #include "Ext/CMapData/IndexedCellStore.h"
 #include "Ext/CIsoView/SoftwareShadow.h"
 #include "Miscs/SHPFrame.h"
+#include "Ext/CLoading/BuildingAnimation.h"
 
 #include <array>
 #include <limits>
 #include <vector>
+
+TEST(BuildingAnimationTest, KeepsNormalDamageAndShadowFramesSeparate)
+{
+    using namespace BuildingAnimation;
+    // Two loops in one SHP, e.g. GAPOWR_A and GAPOWR_AD.
+    const auto normal = Resolve(16, false, 0, 0, 0, 8);
+    const auto damaged = Resolve(16, false, 8, 0, 8, 16);
+    const auto shadowed = Resolve(32, true, 8, 0, 8, 90);
+    EXPECT_EQ(normal.First, 0);
+    EXPECT_EQ(damaged.First, 8);
+    EXPECT_EQ(shadowed.First, 8);
+    ASSERT_EQ(normal.Count, 8);
+    ASSERT_EQ(damaged.Count, 8);
+    ASSERT_EQ(shadowed.Count, 8);
+    for (uint32_t phase = 0; phase < 32; ++phase)
+    {
+        const auto i = FrameIndex(phase, normal.Count);
+        EXPECT_GE(i, 0);
+        EXPECT_LT(i, 8);
+        EXPECT_EQ(i, FrameIndex(phase, damaged.Count));
+        EXPECT_EQ(i, FrameIndex(phase, shadowed.Count));
+        EXPECT_LT(16 + shadowed.First + i, 32);
+    }
+}
+
+TEST(BuildingAnimationTest, HandlesMissingReversedAndInvalidArtRanges)
+{
+    using namespace BuildingAnimation;
+    const auto defaults = Resolve(28, true, 3, 0, -1, 0);
+    EXPECT_EQ(defaults.First, 3);
+    EXPECT_EQ(defaults.Count, 11);
+    EXPECT_EQ(Resolve(28, false, 3, 9, -1, 0).Count, 6);
+    const auto reversed = Resolve(18, false, 0, 0, 16, 7);
+    EXPECT_EQ(reversed.First, 7);
+    EXPECT_EQ(reversed.Count, 9);
+    for (int frames : {-1, 0, 1, 2, 3})
+        EXPECT_LE(Resolve(frames, true, 0, 0, 0, 4).Count, 1);
+    EXPECT_EQ(Resolve(16, true, 0, 0, 9, 18).Count, 0);
+    EXPECT_EQ(Resolve(16, true, 0, 0, 3, 3).Count, 0);
+    EXPECT_EQ(FrameIndex(123, 0), 0);
+    EXPECT_EQ(FrameIndex(123, 1), 0);
+}
+
+TEST(BuildingAnimationTest, OneStillFramePerObjectAcrossAllRepaints)
+{
+    using namespace BuildingAnimation;
+    int seen = 0;
+    for (uint64_t id = 1; id <= 128; ++id)
+    {
+        const int first = FrameIndex(Phase(id, 501), 8);
+        seen |= 1 << first;
+        for (int repaint = 0; repaint < 20; ++repaint)
+            EXPECT_EQ(FrameIndex(Phase(id, 501), 8), first);
+    }
+    EXPECT_EQ(seen, 255);
+}
+
+TEST(BuildingAnimationTest, SplitsOffsetFramesAlongTheExistingFoundation)
+{
+    using namespace BuildingAnimation;
+    struct Coord { int X, Y; };
+    const std::array<Coord, 3> bottom = {{{1, 0}, {1, 1}, {0, 1}}};
+    for (int deltaX : {-170, -17, 0, 49, 200})
+    {
+        std::array<int, 121> strips{};
+        Split(static_cast<int>(strips.size()), deltaX, 2, bottom, [&](int part, int left, int right) {
+            ASSERT_GE(left, 0);
+            ASSERT_LE(right, static_cast<int>(strips.size()));
+            for (int x = left; x < right; ++x)
+            {
+                ASSERT_EQ(strips[x], 0);
+                strips[x] = part + 1;
+            }
+        });
+        for (int x = 0; x < static_cast<int>(strips.size()); ++x)
+        {
+            const int local = x + deltaX - 60;
+            EXPECT_EQ(strips[x], local < -30 ? 1 : (local < 30 ? 2 : 3));
+        }
+    }
+}
+
+TEST(BuildingAnimationTest, CroppedLayersKeepOriginalDepthSliceIndices)
+{
+    using BuildingAnimation::SplitRows;
+    for (int fullHeight : {1, 2, 59, 60, 61, 127, 260})
+    {
+        std::vector<int> full(fullHeight);
+        const int center = fullHeight / 2;
+        SplitRows(fullHeight, center, [&](int y, int height, int index) {
+            ASSERT_GT(height, 0);
+            ASSERT_LE(height, 30);
+            for (int row = y; row < y + height; ++row)
+            {
+                const int distance = row - center;
+                const int expected = distance >= 0 ? 1 + distance / 30 : (distance + 1) / 30;
+                EXPECT_EQ(index, expected);
+                full[row] = index;
+            }
+        });
+
+        for (int top = 0; top < fullHeight; top += 3)
+        {
+            const int cropHeight = (std::min)(47, fullHeight - top);
+            int copied = 0;
+            SplitRows(cropHeight, center - top, [&](int y, int height, int index) {
+                EXPECT_EQ(y, copied);
+                for (int row = y; row < y + height; ++row)
+                    EXPECT_EQ(index, full[top + row]);
+                copied += height;
+            });
+            EXPECT_EQ(copied, cropHeight);
+        }
+    }
+}
 
 TEST(OrderedQuadPassTest, PreservesInterleavedTexturesEqualDepthAndFinalState)
 {

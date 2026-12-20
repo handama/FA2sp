@@ -201,6 +201,7 @@ bool ExtConfigs::InGameDisplay_Hover;
 bool ExtConfigs::InGameDisplay_AlphaImage;
 bool ExtConfigs::InGameDisplay_Bridge;
 bool ExtConfigs::InGameDisplay_AnimAdjust;
+bool ExtConfigs::InGameDisplay_BuildingAnimations;
 bool ExtConfigs::InGameDisplay_Cloakable;
 bool ExtConfigs::InGameDisplay_RemapableOverlay;
 bool ExtConfigs::DisplayBridgeOverlay;
@@ -399,6 +400,7 @@ void FA2sp::ExtConfigsInitialize()
 	ExtConfigs::InGameDisplay_AlphaImage = CINI::FAData->GetBool("ExtConfigs", "InGameDisplay.AlphaImage", true);
 	ExtConfigs::InGameDisplay_Bridge = CINI::FAData->GetBool("ExtConfigs", "InGameDisplay.Bridge", true);
 	ExtConfigs::InGameDisplay_AnimAdjust = CINI::FAData->GetBool("ExtConfigs", "InGameDisplay.AnimAdjust", true);
+	ExtConfigs::InGameDisplay_BuildingAnimations = CINI::FAData->GetBool("ExtConfigs", "InGameDisplay.BuildingAnimations", false);
 	ExtConfigs::InGameDisplay_Cloakable = CINI::FAData->GetBool("ExtConfigs", "InGameDisplay.Cloakable");
 	ExtConfigs::InGameDisplay_RemapableOverlay = CINI::FAData->GetBool("ExtConfigs", "InGameDisplay.RemapableOverlay");
 	ExtConfigs::DisplayBridgeOverlay = CINI::FAData->GetBool("ExtConfigs", "DisplayBridgeOverlay");
@@ -900,6 +902,12 @@ void ExtConfigs::UpdateOptionTranslations()
 		.DisplayName = Translations::TranslateOrDefault("Options.InGameDisplay.AnimAdjust", "Adjust building animation layer, may not be consistent with in-game"),
 		.IniKey = "InGameDisplay.AnimAdjust",
 		.Value = &ExtConfigs::InGameDisplay_AnimAdjust,
+		.Type = ExtConfigs::SpecialOptionType::ReloadMap});
+
+	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
+		.DisplayName = Translations::TranslateOrDefault("Options.InGameDisplay.BuildingAnimations", "Show a random still frame for each building animation"),
+		.IniKey = "InGameDisplay.BuildingAnimations",
+		.Value = &ExtConfigs::InGameDisplay_BuildingAnimations,
 		.Type = ExtConfigs::SpecialOptionType::ReloadMap});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{

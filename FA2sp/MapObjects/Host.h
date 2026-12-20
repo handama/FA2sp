@@ -114,7 +114,20 @@ namespace MapObjects
     Handle Place(CUnitData& unit, const std::optional<FString>& original, const FString& key = {});
     Handle Place(CAircraftData& aircraft, const std::optional<FString>& original, const FString& key = {});
     Handle Place(CInfantryData& infantry, const std::optional<FString>& original, int suggestedSlot = -1, const FString& key = {});
+    bool Place(CBuildingData& building, std::optional<FString> original, FString key, bool warnOnly);
     bool PrepareInfantry(Data& data, int movingSlot = -1);
+    // Scripts still need to observe every object change, including a deletion
+    // immediately followed by another query. Only visual work can wait.
+    class DisplayBatch
+    {
+    public:
+        DisplayBatch();
+        ~DisplayBatch();
+        DisplayBatch(const DisplayBatch&) = delete;
+        DisplayBatch& operator=(const DisplayBatch&) = delete;
+        static void Flush();
+    };
+
     void ResetDocument();
     void UpdateFields(Kind kind, bool save);
     void Translate(int dx, int dy);

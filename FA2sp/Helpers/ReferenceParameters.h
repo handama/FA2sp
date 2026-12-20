@@ -5,11 +5,11 @@
 #include <array>
 #include <string_view>
 
-// Descriptor pointers are borrowed for one index build or validation pass.
+// The descriptor cache belongs to one FAData configuration.
 class ReferenceParameters
 {
 public:
-    enum class Kind { Other, Waypoint, Team };
+    enum class Kind { Other, Waypoint, Team, Trigger, Tag, TaskForce, Script, AITrigger };
 
     ReferenceParameters(CINI& data, FString (*translate)(const char*))
         : events(data.GetSection(translate("EventsRA2"))),
@@ -45,8 +45,7 @@ public:
         return static_cast<int>(value - 1u);
     }
 
-    template<typename Predicate>
-    bool MatchEvent(const FString& number, const FString (&values)[3], Kind kind, Predicate matches)
+    const std::array<Kind, 2>& GetEvent(const FString& number)
     {
         auto [it, inserted] = eventTypes.try_emplace(number);
         auto& params = it->second;
@@ -55,6 +54,13 @@ public:
             const auto fields = FString::SplitString(Read(events, number, "MISSING,0,0"), 2);
             params = { Resolve(fields[1]), Resolve(fields[2]) };
         }
+        return params;
+    }
+
+    template<typename Predicate>
+    bool MatchEvent(const FString& number, const FString (&values)[3], Kind kind, Predicate matches)
+    {
+        const auto& params = GetEvent(number);
         if (values[0] == "2")
             return (params[0] == kind && matches(values[1])) ||
                    (params[1] == kind && matches(values[2]));
@@ -90,6 +96,26 @@ public:
         return action;
     }
 
+    struct ScriptAction
+    {
+        bool packed, first, second;
+    };
+
+    const ScriptAction& GetScript(const FString& opcode)
+    {
+        auto [it, inserted] = scriptActions.try_emplace(opcode);
+        auto& info = it->second;
+        if (inserted)
+        {
+            const auto param = Read(scripts, opcode).GetParam(1);
+            const auto fields = FString::SplitString(Read(scriptTypes, param), 1);
+            info.packed = fields.size() >= 4;
+            info.first = fields[1] == "1";
+            info.second = info.packed && fields[3] == "1";
+        }
+        return info;
+    }
+
     bool ScriptUsesWaypoint(INISection& script, int waypoint)
     {
         return VisitScriptWaypoints(script, [waypoint](int value) { return value == waypoint; });
@@ -109,16 +135,7 @@ public:
             if (comma == line.npos || line.find(',', comma + 1) != line.npos)
                 continue;
             const FString opcode(line.substr(0, comma));
-            auto [it, inserted] = scriptActions.try_emplace(opcode);
-            auto& info = it->second;
-            if (inserted)
-            {
-                const auto param = Read(scripts, opcode).GetParam(1);
-                const auto fields = FString::SplitString(Read(scriptTypes, param), 1);
-                info.packed = fields.size() >= 4;
-                info.first = fields[1] == "1";
-                info.second = info.packed && fields[3] == "1";
-            }
+            const auto& info = GetScript(opcode);
             if (!info.first && !info.second)
                 continue;
             const int arg = atoi(value.GetString() + comma + 1);
@@ -135,11 +152,6 @@ private:
         return (key.size() == 1 && key[0] >= '0' && key[0] <= '9') ||
             (key.size() == 2 && key[0] >= '1' && key[0] <= '4' && key[1] >= '0' && key[1] <= '9');
     }
-
-    struct ScriptAction
-    {
-        bool packed, first, second;
-    };
 
     static FString Read(INISection* section, const FString& key, const char* fallback = "")
     {
@@ -163,6 +175,11 @@ private:
                     type = Read(customTypes, type).GetParam(0);
                 if (type == "15" || type == "TeamTypes")
                     it->second = Kind::Team;
+                else if (type == "9" || type == "Triggers") it->second = Kind::Trigger;
+                else if (type == "11" || type == "Tags") it->second = Kind::Tag;
+                else if (type == "ScriptTypes") it->second = Kind::Script;
+                else if (type == "TaskForces") it->second = Kind::TaskForce;
+                else if (type == "AITriggerTypes") it->second = Kind::AITrigger;
             }
         }
         return it->second;

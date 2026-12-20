@@ -2,6 +2,7 @@
 #include "FA2PP.h"
 #include "../Helpers/MultimapHelper.h"
 #include "../Miscs/Hooks.INI.h"
+#include "../LogicObjects/Store.h"
 #include <functional>
 #include <optional>
 #include <memory>
@@ -96,12 +97,26 @@ struct LabelSortOrder
 
 struct VCBItemEntry
 {
-    FString text;
+    VCBItemEntry() = default;
+    explicit VCBItemEntry(FString text) : localText_(std::move(text)) {}
+
+    void Bind(const Logic::Ptr& source, bool dash)
+    {
+        object = source;
+        localText_ = dash ? source->ID + " - " + source->Name : FString{};
+    }
+    const FString& Text() const { return object && localText_.empty() ? object->DisplayName : localText_; }
+
+    std::shared_ptr<const Logic::Object> object;
     std::vector<SubtextSegment> subtextSegments;
     SortLabelKey key;
     COLORREF textColor = CLR_INVALID;
     COLORREF backgroundColor = CLR_INVALID;
     bool leftSideBackground = false;
+
+private:
+    // Standard object rows deliberately have no local copy of their label.
+    FString localText_;
 };
 
 enum class ParamType : int
@@ -178,7 +193,8 @@ public:
     static void LoadParam_Stringtables(VirtualComboBoxEx& vcb);
 
     // House and Tag loading for property dialogs (to be implemented by user)
-    static void LoadParams_Houses(VirtualComboBoxEx& vcb, bool multiOnly, bool countries, bool players);
+    static void LoadParams_Houses(VirtualComboBoxEx& vcb, bool multiOnly, bool countries, bool players,
+        const char* current = nullptr);
     static void LoadParams_Tags(VirtualComboBoxEx& vcb, bool addNone);
 
     static std::optional<LabelSortOrder> ReadLabelSort(const char* key, const char* legacyKey);
@@ -187,7 +203,7 @@ public:
     static void SortRawStrings(std::vector<FString>& labels);
     static void SortRawStrings(std::vector<std::pair<FString, FString>>& labels, bool first = true, bool descending = false);
     static void SortRawStrings(std::vector<std::pair<std::string, std::string>>& labels, bool first = true);
-    static void LoadMapLabelChoices(VirtualComboBoxEx& vcb, const char* section, bool includeNone = false);
+    static void LoadMapLabelChoices(VirtualComboBoxEx& vcb, const char* section, bool includeNone = false, bool dash = false);
     static void SortTeams(VirtualComboBoxEx& vcb, FString section, int& selectedIndex, FString id = "");
     static bool IsLabelMatch(const char* target, const char* source, bool exactMatch = false);
     static FString GetCloneName(FString oriName);
@@ -476,6 +492,18 @@ public:
     void Detach();
     void CopyFrom(const VirtualComboBoxEx& other, std::optional<bool> includeSharedNone = std::nullopt);
     void ShareItemsWithNone();
+    Logic::Handle ObjectAt(int index) const;
+    int FindObject(const FString& id) const;
+    void SelectReference(Logic::Handle source, Logic::Field field, const FString& fallback);
+    static void LogicChanged(const Logic::Changes& changes);
+    // Only primary selectors have an editor. Parameter controls just follow
+    // the shared model. Never re-enter the dialog originating an edit.
+    inline static HWND EditingWindow = nullptr;
+    void BindEditor(int& selected, std::function<void()> refresh)
+    {
+        m_editorIndex = &selected;
+        m_refreshEditor = std::move(refresh);
+    }
     void SetShowSubtext(bool show) { m_showSubtext = show; }
 
     void AddString(const char* str, COLORREF textColor = CLR_INVALID, COLORREF backgroundColor = CLR_INVALID, bool leftSideBackground = false);
@@ -532,6 +560,8 @@ private:
     WNDPROC oldEditProc = nullptr;
     WNDPROC oldListProc = nullptr;
 
+    int* m_editorIndex = nullptr;
+    std::function<void()> m_refreshEditor;
     struct SharedItems;
     enum class DashIdSort : uint8_t { Unchecked, NoDashLabels, NumericIds, Unsortable };
     friend class ExtraWindow;

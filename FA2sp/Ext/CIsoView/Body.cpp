@@ -1948,22 +1948,6 @@ int CIsoViewExt::GetSelectedSubcellInfantryIdx(int X, int Y, bool getSubcel)
         int CellCenterY = cY - 12 / CIsoViewExt::ScaledFactor;
         FString tmp;
 
-        auto getSubcellInf = [&](int subpos)
-        {
-            for (int i = 0; i < 3; i++)
-            {
-                int idx = CMapData::Instance->CellDatas[pos].Infantry[i];
-                if (idx != -1)
-                {
-                    CInfantryData infData;
-                    CMapData::Instance->GetInfantryData(idx, infData);
-                    if (atoi(infData.SubCell) == subpos)
-                        return idx;
-                }
-            }
-            return -1;
-        };
-
         int count = 0;
         for (int i = 0; i < 3; i++)
         {
@@ -1996,29 +1980,19 @@ int CIsoViewExt::GetSelectedSubcellInfantryIdx(int X, int Y, bool getSubcel)
                     }
                 }
 
-                int idx = getSubcellInf(4);
-                if (idx == -1)
-                    idx = getSubcellInf(0);
-                if (idx == -1)
-                    idx = getSubcellInf(1);
-                if (idx != -1)
-                    return idx;
+                return CMapDataExt::GetInfantryAt(pos, 4);
             }
             else if (xDistance < -10)
             {
                 if (getSubcel)
                     return 3;
-                int idx = getSubcellInf(3);
-                if (idx != -1)
-                    return idx;
+                return CMapDataExt::GetInfantryAt(pos, 3);
             }
             else if (xDistance > 6)
             {
                 if (getSubcel)
                     return 2;
-                int idx = getSubcellInf(2);
-                if (idx != -1)
-                    return idx;
+                return CMapDataExt::GetInfantryAt(pos, 2);
             }
         }
     }

@@ -20,6 +20,8 @@ public:
     bool IsValid() const;
     bool IsVisible() const;
     void Refresh();
+    void BeginPlacement();
+    void EndPlacement();
     void ObjectChanged(MapObjects::Kind kind, int slot);
     void InvalidateRows();
     HWND GetHwnd() const;
@@ -99,5 +101,7 @@ private:
     bool m_sortAscending = true;
     bool m_dataDirty = true;
     bool m_refreshPosted = false;
+    bool m_placing = false;
+    UINT_PTR m_releaseTimer = 0;
     WNDPROC m_pOriginalListViewProc = nullptr;
 };

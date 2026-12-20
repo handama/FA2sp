@@ -112,7 +112,7 @@ namespace MapObjects
         uint64_t Version() const { return version_; }
         const Object* At(int slot) const
         {
-            return static_cast<size_t>(slot) < slots_.size() ? slots_[slot].get() : nullptr;
+            return static_cast<size_t>(slot) < slots_.size() ? slots_[slot].Value.get() : nullptr;
         }
         const Object* Resolve(Handle id) const
         {
@@ -121,9 +121,17 @@ namespace MapObjects
         }
         const Object* Find(const std::string& key) const;
         const std::vector<int>& AtCell(int x, int y) const;
+        // A host cell already supplies one of the slots. A null pointer means
+        // the slot is empty or alone. Do not retain the view across an edit.
+        const std::vector<int>* StackAt(int slot) const
+        {
+            return static_cast<size_t>(slot) < slots_.size() ? slots_[slot].Stack : nullptr;
+        }
         const std::vector<int>& Ordered() const;
+        const std::vector<Handle>& Tagged(const FString& tag) const;
         int SlotAt(int ordinal) const;
         int Ordinal(int slot) const;
+        bool HasFollowers() const { return !followers_.empty(); }
         int FollowIndex(const Object& object) const;
         FString Value(int slot) const;
         FString AvailableKey(int first = 0) const;
@@ -131,8 +139,27 @@ namespace MapObjects
         // Reconcile by Key. A reordered section does not replace unchanged objects.
         void Import(const Rows& rows);
         void ImportRow(std::string_view key, const char* value);
+        // FA2's tool scripts edit a row with Get, Delete, SetParam, Add.
+        // Delete is immediately observable. Only a matching property edit
+        // in the same script may resume the original instance.
+        class ScriptEdit
+        {
+        public:
+            FString Read(const Pool& pool, int slot);
+            bool Remove(Pool& pool, int ordinal);
+            bool TryApply(Pool& pool, const FString& row);
+        private:
+            const Pool* owner_ = nullptr;
+            Handle read_;
+            uint64_t readVersion_ = 0, removedVersion_ = 0;
+            int ordinal_ = -1;
+            bool hadOrder_ = false;
+            std::unique_ptr<Object> removed_;
+        };
+
         Data Editable(const Object& obj) const;
-        Handle Add(const Data& data, FString key = {}, int suggestedSlot = -1);
+        Handle Add(const Data& data, FString key = {}, int suggestedSlot = -1,
+            std::optional<FString> original = {});
         bool Edit(Handle id, const Data& data);
         bool Remove(Handle id);
         bool Remove(int slot);
@@ -150,7 +177,7 @@ namespace MapObjects
                 // Invalidated ordinals matter only for vehicles with references.
                 for (int slot : followers_)
                 {
-                    auto& object = *slots_[slot];
+                    auto& object = *slots_[slot].Value;
                     const int index = FollowIndex(object);
                     if (object.FollowsIndex != index)
                     {
@@ -164,7 +191,7 @@ namespace MapObjects
                 const Object* obj = Find(key);
                 if (obj)
                 {
-                    auto& row = slots_[obj->Id.Slot]->Original;
+                    auto& row = slots_[obj->Id.Slot].Value->Original;
                     row = Encode(kind_, *obj, FollowIndex(*obj));
                     write(key, row);
                 }
@@ -179,9 +206,18 @@ namespace MapObjects
         Kind kind_;
         ChangeListener listener_ = nullptr;
         uint64_t version_ = 0, generation_ = 0, document_ = 1;
+        mutable bool tagsDirty_ = true;
+        mutable FHashMap<std::vector<Handle>> tagged_;
         int size_ = 0;
         bool loaded_ = false, orderChanged_ = false;
-        std::vector<std::unique_ptr<Object>> slots_;
+        struct Slot
+        {
+            std::unique_ptr<Object> Value;
+            // Points to the vector in positions_ only for shared positions.
+            // Rehash preserves its address. Undo stores no pointers.
+            const std::vector<int>* Stack = nullptr;
+        };
+        std::vector<Slot> slots_;
         std::set<int> free_;
         std::map<std::string, std::vector<int>, KeyLess> keys_;
         std::unordered_map<uint64_t, std::vector<int>> positions_;
@@ -196,6 +232,8 @@ namespace MapObjects
         void Remember(int slot);
         void Detach(const Object& obj);
         void Attach(const Object& obj);
+        void EnterCell(const Object& obj);
+        void LeaveCell(const Object& obj);
         void InsertOccupant(std::vector<int>& occupants, const Object& obj);
         void Replace(int slot, std::unique_ptr<Object> object, bool fromIni);
         void Link(Object& obj, int index);

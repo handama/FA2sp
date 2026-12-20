@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "../../MapObjects/CellLayers.h"
 #include "../../Miscs/Hooks.INI.h"
 #include "../../FA2sp.h"
 
@@ -161,9 +162,10 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
 	// property brush && delete objects && change owner && delete overlay && delete celltag && modify ore
 	if (pIsoView->BrushSizeX != 1 || pIsoView->BrushSizeY != 1)
     {
-        if (CIsoView::CurrentCommand->Command == 0x17 
-            || CIsoView::CurrentCommand->Command == 0x2 
-            || (CIsoView::CurrentCommand->Command == 1 && CIsoView::CurrentCommand->Type == 7) 
+        const auto command = CIsoView::CurrentCommand->Command;
+        const bool objectBrush = command == 0x17 || command == 0x18 || command == 0x25 || command == 0x2
+            || (command == 1 && CIsoView::CurrentCommand->Type == 7);
+        if (objectBrush
             || (CIsoView::CurrentCommand->Command == 1 && CIsoView::CurrentCommand->Type == 6 && CIsoView::CurrentCommand->Param == 1) 
             || (CIsoView::CurrentCommand->Command == 4 && CIsoView::CurrentCommand->Type == 1) 
             || (CIsoView::CurrentCommand->Command == 4 && CIsoView::CurrentCommand->Type == 4) 
@@ -177,7 +179,14 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
         {
             std::vector<MapCoord> cells;
 
-            if (CIsoViewExt::UsingNewRaiseGround && (CIsoView::CurrentCommand->Command == 11 
+            if (objectBrush)
+            {
+                const MapObjects::BrushBounds area(point.X, point.Y, pIsoView->BrushSizeX, pIsoView->BrushSizeY);
+                for (int gx = area.Left; gx < area.Right; ++gx)
+                    for (int gy = area.Top; gy < area.Bottom; ++gy)
+                        cells.push_back({gx, gy});
+            }
+            else if (CIsoViewExt::UsingNewRaiseGround && (CIsoView::CurrentCommand->Command == 11
                     || CIsoView::CurrentCommand->Command == 12 
                     || CIsoView::CurrentCommand->Command == 15
                 )
@@ -569,7 +578,6 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
         int i = 1;
         int tab = 10;
         auto Map = &CMapData::Instance();
-        auto &mapIni = CINIExt::CurrentDocument();
         MultimapHelper mmh;
         mmh.AddINI(&CINI::Rules());
         mmh.AddINI(&CINIExt::CurrentDocument());
@@ -1149,10 +1157,8 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
                             veteran = Translations::TranslateOrDefault("ObjectInfo.Veterancy.Elite",
                                                                        "Elite");
 
-                        auto tag = FString::SplitString(mapIni.GetString("Tags", object.Tag));
-                        FString tagName = "";
-                        if (tag.size() > 1)
-                            tagName = tag[1];
+                        const auto tag = Logic::Get<Logic::Tag>(object.Tag);
+                        const auto tagName = tag ? tag->Name : FString{};
 
                         line1.Format(Translations::TranslateOrDefault("ObjectInfo.Infantry.1",
                                                                       "Infantry: %s (%s), ID: %d, Subcell: %s"),
@@ -1276,10 +1282,8 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
                             veteran = Translations::TranslateOrDefault("ObjectInfo.Veterancy.Elite",
                                                                        "Elite");
 
-                        auto tag = FString::SplitString(mapIni.GetString("Tags", object.Tag));
-                        FString tagName = "";
-                        if (tag.size() > 1)
-                            tagName = tag[1];
+                        const auto tag = Logic::Get<Logic::Tag>(object.Tag);
+                        const auto tagName = tag ? tag->Name : FString{};
 
                         line1.Format(Translations::TranslateOrDefault("ObjectInfo.Vehicle.1",
                                                                       "Vehicle: %s (%s), ID: %d"),
@@ -1402,10 +1406,8 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
                             veteran = Translations::TranslateOrDefault("ObjectInfo.Veterancy.Elite",
                                                                        "Elite");
 
-                        auto tag = FString::SplitString(mapIni.GetString("Tags", object.Tag));
-                        FString tagName = "";
-                        if (tag.size() > 1)
-                            tagName = tag[1];
+                        const auto tag = Logic::Get<Logic::Tag>(object.Tag);
+                        const auto tagName = tag ? tag->Name : FString{};
 
                         line1.Format(Translations::TranslateOrDefault("ObjectInfo.Aircraft.1",
                                                                       "Aircraft: %s (%s), ID: %d"),
@@ -1555,10 +1557,8 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
 
                     FString house = Translations::ParseHouseName(object.House, true);
 
-                    auto tag = FString::SplitString(mapIni.GetString("Tags", object.Tag));
-                    FString tagName = "";
-                    if (tag.size() > 1)
-                        tagName = tag[1];
+                    const auto tag = Logic::Get<Logic::Tag>(object.Tag);
+                    const auto tagName = tag ? tag->Name : FString{};
 
                     line1.Format(Translations::TranslateOrDefault("ObjectInfo.Structure.1",
                                                                   "Structure: %s (%s), ID: %d"),
@@ -2195,13 +2195,7 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
 
             if (id != "")
             {
-                FString name = "MISSING";
-                auto tag = CMapData::Instance().INI.GetString("Tags", id);
-                auto atoms = FString::SplitString(tag);
-                if (atoms.size() > 1)
-                {
-                    name = atoms[1];
-                }
+                const auto name = ExtraWindow::GetTagName(id);
                 line1.Format(Translations::TranslateOrDefault("ObjectInfo.CellTag",
                                                               "Cell Tag: %s, ID: %s"),
                              name, id);
@@ -2314,17 +2308,9 @@ void CIsoViewExt::DrawMouseMove(HDC hDC, const RECT &rect)
                     }
                     else
                     {
-                        auto tag = FString::SplitString(CINIExt::CurrentDocument->GetString("Tags", currentTag));
-                        if (tag.size() > 1)
-                            currentTag.Format("%s (%s)", currentTag, tag[1]);
-                        else
-                            currentTag.Format("%s", currentTag);
+                        if (auto tag = Logic::Get<Logic::Tag>(currentTag)) currentTag = tag->DisplayName;
                     }
-                    auto tag = FString::SplitString(CINIExt::CurrentDocument->GetString("Tags", newTag));
-                    if (tag.size() > 1)
-                        newTag.Format("%s (%s)", newTag, tag[1]);
-                    else
-                        newTag.Format("%s", newTag);
+                    if (auto tag = Logic::Get<Logic::Tag>(newTag)) newTag = tag->DisplayName;
 
                     line1.Format(Translations::TranslateOrDefault("DragAttachTag",
                                                                   "Tag: %s -> %s"),

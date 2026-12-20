@@ -129,9 +129,13 @@
     <ClCompile Include="..\FA2sp\Algorithms\lzo1x_c.cpp" />
     <ClCompile Include="..\FA2sp\Algorithms\lzo1x_d.cpp" />
     <ClCompile Include="..\FA2sp\Ext\CMapData\TerrainHistory.cpp" />
+    <ClCompile Include="..\FA2sp\LogicObjects\Codec.cpp" />
+    <ClCompile Include="..\FA2sp\LogicObjects\Store.cpp" />
+    <ClCompile Include="..\FA2sp\LogicObjects\Document.cpp" />
     <ClCompile Include="..\FA2sp\MapObjects\ObjectStore.cpp" />
     <ClCompile Include="..\FA2sp\MapObjects\ObjectIni.cpp" />
     <ClCompile Include="MapObjectStoreTest.cpp" />
+    <ClCompile Include="LogicObjectsTest.cpp" />
     <ClCompile Include="..\FA2sp\Helpers\CINIOrderTracker.cpp" />
     <ClCompile Include="..\FA2sp\Helpers\MultimapHelper.cpp" />
     <ClCompile Include="..\FA2sp\Miscs\Hooks.INI.cpp" />

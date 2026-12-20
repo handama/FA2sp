@@ -29,6 +29,7 @@
 
 HWND CNewTeamTypes::m_hwnd;
 CFinalSunDlg* CNewTeamTypes::m_parent;
+static bool updatingTeam = false;
 CINIExt& CNewTeamTypes::map = CINIExt::CurrentDocument;
 MultimapHelper& CNewTeamTypes::rules = Variables::RulesMap;
 HWND CNewTeamTypes::hSelectedTeam;
@@ -78,9 +79,6 @@ HWND CNewTeamTypes::hTurnToScript;
 HWND CNewTeamTypes::hTurnToTag;
 HWND CNewTeamTypes::hTurnToTransportWaypoint;
 HWND CNewTeamTypes::hTurnToWaypoint;
-bool CNewTeamTypes::TaskforceListChanged = false;
-bool CNewTeamTypes::ScriptListChanged = false;
-bool CNewTeamTypes::TagListChanged = false;
 
 int CNewTeamTypes::SelectedTeamIndex = -1;
 FString CNewTeamTypes::CurrentTeamID;
@@ -273,16 +271,14 @@ void CNewTeamTypes::Initialize(HWND& hWnd)
     hl.SetBorderRadius(0);
 
     vcbSelectedTeam.Attach(hSelectedTeam, false);
+    vcbSelectedTeam.BindEditor(SelectedTeamIndex, [] { OnSelchangeTeamtypes(); });
     vcbSelectedTeam.EnableSortMenu("ComboSort.TeamEditor.SelectedTeam", "SortByLabelName.Team");
     vcbTaskForce.Attach(hTaskforce);
     vcbTaskForce.EnableSortMenu("ComboSort.TeamEditor.Taskforce", "SortByLabelName.Taskforce");
-    vcbTaskForce.SetPreFilterCallback([]() { RebuildTaskforceList(); });
     vcbScript.Attach(hScript);
     vcbScript.EnableSortMenu("ComboSort.TeamEditor.Script", "SortByLabelName.Script");
-    vcbScript.SetPreFilterCallback([]() { RebuildScriptList(); });
     vcbTag.Attach(hTag);
     vcbTag.EnableSortMenu("ComboSort.TeamEditor.Tag", "SortByLabelName.Tag");
-    vcbTag.SetPreFilterCallback([]() { RebuildTagList(); });
     vcbHouse.Attach(hHouse);
     vcbWaypoint.Attach(hWaypoint);
     vcbWaypoint.SetAutoSearchRestriction(&ExtConfigs::SearchCombobox_Waypoint);
@@ -298,8 +294,6 @@ void CNewTeamTypes::Update(HWND& hWnd)
     ShowWindow(m_hwnd, SW_SHOW);
     SetWindowPos(m_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
 
-    if (TeamSort::Instance.IsVisible())
-        TeamSort::Instance.LoadAllTriggers();
 
     ExtraWindow::SortTeams(vcbSelectedTeam, "TeamTypes", SelectedTeamIndex);
     int count = SendMessage(hSelectedTeam, CB_GETCOUNT, NULL, NULL);
@@ -336,20 +330,7 @@ void CNewTeamTypes::Update(HWND& hWnd)
     ExtraWindow::SortTeams(vcbTaskForce, "TaskForces", tmp);
     ExtraWindow::SortTeams(vcbScript, "ScriptTypes", tmp);
 
-    ExtraWindow::ClearComboKeepText(hTag);
-    
-    std::vector<std::pair<FString, FString>> labels;
-    if (auto pSection = map.GetSection("Tags")) {
-        for (auto& pair : pSection->GetEntities()) {
-            labels.emplace_back(std::make_pair(pair.first, ExtraWindow::GetTagDisplayName(pair.first)));
-        }
-    }
-    std::sort(labels.begin(), labels.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    vcbTag.AddBatch(labels.size() + 1, [&] {
-        vcbTag.AddString("None");
-        for (const auto& [id, name] : labels)
-            vcbTag.AddString(name, ExtraWindow::GetTriggerColor(id));
-    });
+    ExtraWindow::LoadMapLabelChoices(vcbTag, "Tags", true);
 
     ExtraWindow::ClearComboKeepText(hVeteranLevel);
     SendMessage(hVeteranLevel, CB_ADDSTRING, 0, (LPARAM)(LPCSTR)"1");
@@ -491,12 +472,6 @@ LRESULT CALLBACK CNewTeamTypes::DragDotProc(HWND hWnd, UINT message, WPARAM wPar
                     ExtraWindow::SetTriggerColor(CurrentTeamID, cc.rgbResult);                
                     InvalidateRect(hDragPoint, nullptr, TRUE);
                     vcbSelectedTeam.SetItemColors(SelectedTeamIndex, cc.rgbResult);           
-                    CNewAITrigger::TeamListChanged = true;
-                    for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
-                    {
-                        if (CNewTrigger::Instance[i].GetHandle())
-                            CNewTrigger::Instance[i].TeamListChanged = true;
-                    }
                 }
 			}     
             return 0;
@@ -766,11 +741,6 @@ LRESULT CALLBACK CNewTeamTypes::DragDotProc(HWND hWnd, UINT message, WPARAM wPar
             case DropType::AIEditorTeam0:
                 {
                     auto idx = ExtraWindow::FindCBStringExactStart(target.hWnd, teamID);
-                    if (idx == CB_ERR)
-                    {
-                        CNewAITrigger::OnDropdownTeam();
-                        idx = ExtraWindow::FindCBStringExactStart(target.hWnd, teamID);
-                    }
                     if (idx != CB_ERR)
                     {
                         SendMessage(target.hWnd, CB_SETCURSEL, idx, NULL);
@@ -781,11 +751,6 @@ LRESULT CALLBACK CNewTeamTypes::DragDotProc(HWND hWnd, UINT message, WPARAM wPar
             case DropType::AIEditorTeam1:
                 {
                     auto idx = ExtraWindow::FindCBStringExactStart(target.hWnd, teamID);
-                    if (idx == CB_ERR)
-                    {
-                        CNewAITrigger::OnDropdownTeam();
-                        idx = ExtraWindow::FindCBStringExactStart(target.hWnd, teamID);
-                    }
                     if (idx != CB_ERR)
                     {
                         SendMessage(target.hWnd, CB_SETCURSEL, idx, NULL);
@@ -859,6 +824,7 @@ LRESULT CALLBACK CNewTeamTypes::DragingDotProc(HWND hWnd, UINT message, WPARAM w
 
 BOOL CALLBACK CNewTeamTypes::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
+    TempValueHolder<HWND> origin(VirtualComboBoxEx::EditingWindow, hWnd);
     switch (Msg)
     {
     case WM_ACTIVATE:
@@ -932,25 +898,13 @@ BOOL CALLBACK CNewTeamTypes::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
                 OnSelchangeTeamtypes();
             break;
         case Controls::Name:
-            if (CODE == EN_CHANGE)
+            if (CODE == EN_CHANGE && !updatingTeam)
             {
                 if (SelectedTeamIndex < 0)
                     break;
                 char buffer[512]{ 0 };
                 GetWindowText(hName, buffer, 511);
-                map.WriteString(CurrentTeamID, "Name", buffer);
-
-                CNewAITrigger::TeamListChanged = true;
-                for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
-                {
-                    if (CNewTrigger::Instance[i].GetHandle())
-                        CNewTrigger::Instance[i].TeamListChanged = true;
-                }
-
-                FString name = ExtraWindow::FormatTriggerDisplayName(CurrentTeamID, buffer);
-
-                vcbSelectedTeam.ReplaceString(SelectedTeamIndex, name, ExtraWindow::GetTriggerColor(CurrentTeamID));
-                vcbSelectedTeam.SetCurSel(SelectedTeamIndex);
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Name = buffer; });
             }
             break;
         case Controls::House:
@@ -964,24 +918,18 @@ BOOL CALLBACK CNewTeamTypes::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
                 OnSelchangeTaskForce();
             else if (CODE == CBN_EDITCHANGE)
                 OnSelchangeTaskForce(true);
-            else if (CODE == CBN_DROPDOWN && TaskforceListChanged && !vcbTaskForce.IsProgrammaticDropdown())
-                OnDropdownTaskForce();
             break;
         case Controls::Script:
             if (CODE == CBN_SELCHANGE)
                 OnSelchangeScript();
             else if (CODE == CBN_EDITCHANGE)
                 OnSelchangeScript(true);
-            else if (CODE == CBN_DROPDOWN && ScriptListChanged && !vcbScript.IsProgrammaticDropdown())
-                OnDropdownScript();
             break;
         case Controls::Tag:
             if (CODE == CBN_SELCHANGE)
                 OnSelchangeTag();
             else if (CODE == CBN_EDITCHANGE)
                 OnSelchangeTag(true);
-            else if (CODE == CBN_DROPDOWN && TagListChanged && !vcbTag.IsProgrammaticDropdown())
-                OnDropdownTag();
             break;
         case Controls::TransportWaypoint:
             if (CODE == CBN_SELCHANGE)
@@ -1032,23 +980,23 @@ BOOL CALLBACK CNewTeamTypes::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
                 OnSelchangeGroup(hWnd, true);
             break;
         case Controls::Priority:
-            if (CODE == EN_CHANGE)
+            if (CODE == EN_CHANGE && !updatingTeam)
             {
                 if (SelectedTeamIndex < 0)
                     break;
                 char buffer[512]{ 0 };
                 GetWindowText(hPriority, buffer, 511);
-                map.WriteString(CurrentTeamID, "Priority", buffer);
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Priority = atoi(buffer); });
             }
             break;
         case Controls::Max:
-            if (CODE == EN_CHANGE)
+            if (CODE == EN_CHANGE && !updatingTeam)
             {
                 if (SelectedTeamIndex < 0)
                     break;
                 char buffer[512]{ 0 };
                 GetWindowText(hMax, buffer, 511);
-                map.WriteString(CurrentTeamID, "Max", buffer);
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Max = atoi(buffer); });
             }
             break;
         case Controls::SearchReference:
@@ -1058,83 +1006,83 @@ BOOL CALLBACK CNewTeamTypes::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
 #if true
         case Controls::CheckBoxLoadable:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "Loadable", SendMessage(hCheckBoxLoadable, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Loadable = SendMessage(hCheckBoxLoadable, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxFull:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "Full", SendMessage(hCheckBoxFull, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Full = SendMessage(hCheckBoxFull, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxAnnoyance:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "Annoyance", SendMessage(hCheckBoxAnnoyance, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Annoyance = SendMessage(hCheckBoxAnnoyance, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxGuardSlower:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "GuardSlower", SendMessage(hCheckBoxGuardSlower, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.GuardSlower = SendMessage(hCheckBoxGuardSlower, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxRecruiter:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "Recruiter", SendMessage(hCheckBoxRecruiter, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Recruiter = SendMessage(hCheckBoxRecruiter, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxAutoCreate:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "Autocreate", SendMessage(hCheckBoxAutoCreate, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Autocreate = SendMessage(hCheckBoxAutoCreate, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxPrebuild:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "Prebuild", SendMessage(hCheckBoxPrebuild, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Prebuild = SendMessage(hCheckBoxPrebuild, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxReinforce:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "Reinforce", SendMessage(hCheckBoxReinforce, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Reinforce = SendMessage(hCheckBoxReinforce, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxCargoPlane:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "Droppod", SendMessage(hCheckBoxCargoPlane, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Droppod = SendMessage(hCheckBoxCargoPlane, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxWhiner:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "Whiner", SendMessage(hCheckBoxWhiner, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Whiner = SendMessage(hCheckBoxWhiner, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxLooseRecruit:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "LooseRecruit", SendMessage(hCheckBoxLooseRecruit, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.LooseRecruit = SendMessage(hCheckBoxLooseRecruit, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxAggressive:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "Aggressive", SendMessage(hCheckBoxAggressive, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Aggressive = SendMessage(hCheckBoxAggressive, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxSuicide:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "Suicide", SendMessage(hCheckBoxSuicide, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Suicide = SendMessage(hCheckBoxSuicide, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxOnTransOnly:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "OnTransOnly", SendMessage(hCheckBoxOnTransOnly, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.OnTransOnly = SendMessage(hCheckBoxOnTransOnly, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxAvoidThreats:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "AvoidThreats", SendMessage(hCheckBoxAvoidThreats, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.AvoidThreats = SendMessage(hCheckBoxAvoidThreats, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxIonImmune:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "IonImmune", SendMessage(hCheckBoxIonImmune, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.IonImmune = SendMessage(hCheckBoxIonImmune, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxTransportsReturnOnUnload:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "TransportsReturnOnUnload", SendMessage(hCheckBoxTransportsReturnOnUnload, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.TransportsReturnOnUnload = SendMessage(hCheckBoxTransportsReturnOnUnload, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxAreTeamMembersRecruitable:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "AreTeamMembersRecruitable", SendMessage(hCheckBoxAreTeamMembersRecruitable, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.AreTeamMembersRecruitable = SendMessage(hCheckBoxAreTeamMembersRecruitable, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxIsBaseDefense:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "IsBaseDefense", SendMessage(hCheckBoxIsBaseDefense, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.IsBaseDefense = SendMessage(hCheckBoxIsBaseDefense, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
         case Controls::CheckBoxOnlyTargetHouseEnemy:
             if (CODE == BN_CLICKED && SelectedTeamIndex >= 0)
-                map.WriteBool(CurrentTeamID, "OnlyTargetHouseEnemy", SendMessage(hCheckBoxOnlyTargetHouseEnemy, BM_GETCHECK, 0, 0));
+                Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.OnlyTargetHouseEnemy = SendMessage(hCheckBoxOnlyTargetHouseEnemy, BM_GETCHECK, 0, 0) == BST_CHECKED; });
             break;
 #endif
         default:
@@ -1184,9 +1132,9 @@ void CNewTeamTypes::OnSelchangeParaDropPlane(bool edited)
         text = "";
 
     if (text.IsEmpty())
-        map.DeleteKey(CurrentTeamID, "ParaDropAircraft");
+        Logic::Modify<Logic::Team>(CurrentTeamID, [](auto& t) { t.ParaDropAircraft.clear(); });
     else
-        map.WriteString(CurrentTeamID, "ParaDropAircraft", text);
+        Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.ParaDropAircraft = text; });
 }
 
 void CNewTeamTypes::OnSelchangeTransportWaypoint(HWND& hWnd, bool edited)
@@ -1201,12 +1149,16 @@ void CNewTeamTypes::OnSelchangeTransportWaypoint(HWND& hWnd, bool edited)
     FString::TrimIndex(text);
     if (text == "None")
     {
-        map.WriteBool(CurrentTeamID, "UseTransportOrigin", false);
-        map.DeleteKey(CurrentTeamID, "TransportWaypoint");
+        Logic::Modify<Logic::Team>(CurrentTeamID, [](auto& t) {
+            t.UseTransportOrigin = false;
+            t.TransportWaypoint.clear();
+        });
         return;
     }
-    map.WriteBool(CurrentTeamID, "UseTransportOrigin", true);
-    map.WriteString(CurrentTeamID, "TransportWaypoint", STDHelpers::WaypointToString(text));
+    Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) {
+        t.UseTransportOrigin = true;
+        t.TransportWaypoint = STDHelpers::WaypointToString(text);
+    });
 }
 
 void CNewTeamTypes::OnSelchangeWaypoint(HWND& hWnd, bool edited)
@@ -1220,7 +1172,7 @@ void CNewTeamTypes::OnSelchangeWaypoint(HWND& hWnd, bool edited)
 
     FString::TrimIndex(text);
 
-    map.WriteString(CurrentTeamID, "Waypoint", STDHelpers::WaypointToString(text));
+    Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Waypoint = STDHelpers::WaypointToString(text); });
 }
 
 void CNewTeamTypes::OnSelchangeTaskForce(bool edited)
@@ -1237,7 +1189,7 @@ void CNewTeamTypes::OnSelchangeTaskForce(bool edited)
     if (text == "None")
         text = "";
 
-    map.WriteString(CurrentTeamID, "TaskForce", text);    
+    Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.TaskForce = text; });
 }
 
 void CNewTeamTypes::OnSelchangeScript(bool edited)
@@ -1253,7 +1205,7 @@ void CNewTeamTypes::OnSelchangeScript(bool edited)
     if (text == "None")
         text = "";
 
-    map.WriteString(CurrentTeamID, "Script", text);
+    Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Script = text; });
 }
 
 void CNewTeamTypes::OnSelchangeTag(bool edited)
@@ -1268,9 +1220,9 @@ void CNewTeamTypes::OnSelchangeTag(bool edited)
         text = "";
 
     if (text == "")
-        map.DeleteKey(CurrentTeamID, "Tag");
+        Logic::Modify<Logic::Team>(CurrentTeamID, [](auto& t) { t.Tag.clear(); });
     else
-        map.WriteString(CurrentTeamID, "Tag", text);
+        Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Tag = text; });
 }
 
 void CNewTeamTypes::OnSelchangeHouse(bool edited)
@@ -1283,111 +1235,7 @@ void CNewTeamTypes::OnSelchangeHouse(bool edited)
         return;
 
     text.Trim();
-    map.WriteString(CurrentTeamID, "House", Translations::ParseHouseName(text, false));
-}
-
-void CNewTeamTypes::RebuildTaskforceList()
-{
-    if (!TaskforceListChanged) return;
-    int tmp = 0;
-    ExtraWindow::SortTeams(vcbTaskForce, "TaskForces", tmp);
-    TaskforceListChanged = false;
-}
-
-void CNewTeamTypes::OnDropdownTaskForce()
-{
-    int curSel = SendMessage(hTaskforce, CB_GETCURSEL, NULL, NULL);
-    char buffer[512]{ 0 };
-    GetWindowText(hTaskforce, buffer, 511);
-    FString text(buffer);
-    FString::TrimIndex(text);
-	text += " ";
-
-    RebuildTaskforceList();
-
-    int idx = vcbTaskForce.FindStringExactStart(text);
-    if (idx != CB_ERR)
-    {
-        SendMessage(hTaskforce, CB_SETCURSEL, idx, NULL);
-    }
-    else
-    {
-        FString::TrimIndex(text);
-        SendMessage(hTaskforce, WM_SETTEXT, NULL, text);
-    }
-}
-
-void CNewTeamTypes::RebuildScriptList()
-{
-    if (!ScriptListChanged) return;
-    int tmp = 0;
-    ExtraWindow::SortTeams(vcbScript, "ScriptTypes", tmp);
-    ScriptListChanged = false;
-}
-
-void CNewTeamTypes::OnDropdownScript()
-{
-    int curSel = SendMessage(hScript, CB_GETCURSEL, NULL, NULL);
-    char buffer[512]{ 0 };
-    GetWindowText(hScript, buffer, 511);
-    FString text(buffer);
-    FString::TrimIndex(text);
-	text += " ";
-
-    RebuildScriptList();
-
-    int idx = vcbScript.FindStringExactStart(text);
-    if (idx != CB_ERR)
-    {
-        SendMessage(hScript, CB_SETCURSEL, idx, NULL);
-    }
-    else
-    {
-        FString::TrimIndex(text);
-        SendMessage(hScript, WM_SETTEXT, NULL, text);
-    }
-}
-
-void CNewTeamTypes::RebuildTagList()
-{
-    if (!TagListChanged) return;
-    vcbTag.Clear();
-    std::vector<std::pair<FString, FString>> labels;
-    if (auto pSection = map.GetSection("Tags")) {
-        for (auto& pair : pSection->GetEntities()) {
-            labels.emplace_back(std::make_pair(pair.first, ExtraWindow::GetTagDisplayName(pair.first)));
-        }
-    }
-    std::sort(labels.begin(), labels.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    vcbTag.AddBatch(labels.size() + 1, [&] {
-        vcbTag.AddString("None");
-        for (const auto& [id, name] : labels)
-            vcbTag.AddString(name, ExtraWindow::GetTriggerColor(id));
-    });
-    TagListChanged = false;
-}
-
-void CNewTeamTypes::OnDropdownTag()
-{
-    int curSel = SendMessage(hTag, CB_GETCURSEL, NULL, NULL);
-    char buffer[512]{ 0 };
-    GetWindowText(hTag, buffer, 511);
-    FString text(buffer);
-	FString::TrimIndex(text);
-	text += " ";
-
-    RebuildTagList();
-
-    int idx = vcbTag.FindStringExactStart(text);
-    if (idx != CB_ERR)
-    {
-        SendMessage(hTag, CB_SETCURSEL, idx, NULL);
-    }
-    else
-    {
-        FString::TrimIndex(text);
-        SendMessage(hTag, WM_SETTEXT, NULL, text);
-    }
+    Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.House = Translations::ParseHouseName(text, false); });
 }
 
 void CNewTeamTypes::OnSelchangeVeteranLevel(HWND& hWnd, bool edited)
@@ -1418,7 +1266,7 @@ void CNewTeamTypes::OnSelchangeVeteranLevel(HWND& hWnd, bool edited)
         return;
 
     text.Trim();
-    map.WriteString(CurrentTeamID, "VeteranLevel", text);
+    Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.VeteranLevel = atoi(text); });
 }
 
 void CNewTeamTypes::OnSelchangeTechlevel(HWND& hWnd, bool edited)
@@ -1449,7 +1297,7 @@ void CNewTeamTypes::OnSelchangeTechlevel(HWND& hWnd, bool edited)
         return;
 
     text.Trim();
-    map.WriteString(CurrentTeamID, "TechLevel", text);
+    Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.TechLevel = atoi(text); });
 }
 
 void CNewTeamTypes::OnSelchangeGroup(HWND& hWnd, bool edited)
@@ -1480,7 +1328,7 @@ void CNewTeamTypes::OnSelchangeGroup(HWND& hWnd, bool edited)
         return;
 
     text.Trim();
-    map.WriteString(CurrentTeamID, "Group", text);
+    Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.Group = atoi(text); });
 }
 
 void CNewTeamTypes::OnSelchangeMindControlDecision(HWND& hWnd, bool edited)
@@ -1522,7 +1370,7 @@ void CNewTeamTypes::OnSelchangeMindControlDecision(HWND& hWnd, bool edited)
     }
 
     text.Trim();
-    map.WriteString(CurrentTeamID, "MindControlDecision", text);
+    Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.MindControlDecision = atoi(text); });
 }
 
 void CNewTeamTypes::OnSelchangeSetRecruitOnLiber(HWND& hWnd, bool edited)
@@ -1554,16 +1402,17 @@ void CNewTeamTypes::OnSelchangeSetRecruitOnLiber(HWND& hWnd, bool edited)
 
     if (text.IsEmpty())
     { 
-        map.DeleteKey(CurrentTeamID, "SetRecruitableOnLiberate");
+        Logic::Modify<Logic::Team>(CurrentTeamID, [](auto& t) { t.SetRecruitableOnLiberate.reset(); });
     } 
     else
     {
-        map.WriteString(CurrentTeamID, "SetRecruitableOnLiberate", text);
+        Logic::Modify<Logic::Team>(CurrentTeamID, [&](auto& t) { t.SetRecruitableOnLiberate = atoi(text); });
     }
 }
 
 void CNewTeamTypes::OnSelchangeTeamtypes(bool edited)
 {
+    TempValueHolder<bool> update(updatingTeam, true);
     SelectedTeamIndex = SendMessage(hSelectedTeam, CB_GETCURSEL, NULL, NULL);
 
     auto clear = []()
@@ -1615,8 +1464,9 @@ void CNewTeamTypes::OnSelchangeTeamtypes(bool edited)
         return;
     }
 
-    FString pID = vcbSelectedTeam.GetItemText(SelectedTeamIndex);
-    FString::TrimIndex(pID);
+    auto selectedObject = Logic::Current().Resolve(vcbSelectedTeam.ObjectAt(SelectedTeamIndex));
+    if (!selectedObject) return;
+    const FString pID = selectedObject->ID;
 
     CurrentTeamID = pID;
     InvalidateRect(hDragPoint, nullptr, TRUE);
@@ -1635,16 +1485,13 @@ void CNewTeamTypes::OnSelchangeTeamtypes(bool edited)
         ::SendMessage(CSearhReference::GetHandle(), 114515, 0, 0);
     }
 
-    if (auto pTeam = map.GetSection(pID))
+    if (const auto pTeam = Logic::Get<Logic::Team>(pID))
     {
-        auto name = map.GetString(pID, "Name");
-        auto house = map.GetString(pID, "House");
-        auto taskforce = map.GetString(pID, "TaskForce");
-        auto script = map.GetString(pID, "Script");
-        auto tag = map.GetString(pID, "Tag");
-        auto tParaDropPlane = map.GetString(pID, "ParaDropAircraft", "None");
-        auto tWaypoint = STDHelpers::StringToWaypointStr(map.GetString(pID, "TransportWaypoint"));
-        auto waypoint = STDHelpers::StringToWaypointStr(map.GetString(pID, "Waypoint"));
+        const ppmfc::CString name = pTeam->Name;
+        const ppmfc::CString house = pTeam->House;
+        auto tParaDropPlane = pTeam->ParaDropAircraft.empty() ? FString("None") : pTeam->ParaDropAircraft;
+        auto tWaypoint = STDHelpers::StringToWaypointStr(pTeam->TransportWaypoint);
+        auto waypoint = STDHelpers::StringToWaypointStr(pTeam->Waypoint);
 
         SendMessage(hName, WM_SETTEXT, 0, (LPARAM)name.GetString());
 
@@ -1654,19 +1501,9 @@ void CNewTeamTypes::OnSelchangeTeamtypes(bool edited)
         else
             SendMessage(hHouse, WM_SETTEXT, 0, (LPARAM)house.GetString());
 
-        auto selectReference = [](HWND hwnd, const VirtualComboBoxEx& choices,
-                                  const ppmfc::CString& id, bool hasNone = false)
-        {
-            const int row = FindSortedMapLabel(id.GetString(), choices.GetCount(), hasNone,
-                [&](int index) { return choices.GetItemText(index); });
-            if (row >= 0)
-                SendMessage(hwnd, CB_SETCURSEL, row, 0);
-            else
-                SendMessage(hwnd, WM_SETTEXT, 0, (LPARAM)(id.IsEmpty() ? "None" : id.GetString()));
-        };
-        selectReference(hTaskforce, vcbTaskForce, taskforce);
-        selectReference(hScript, vcbScript, script);
-        selectReference(hTag, vcbTag, tag, true);
+        vcbTaskForce.SelectReference(pTeam->Id, Logic::Field::TeamTaskForce, pTeam->TaskForce);
+        vcbScript.SelectReference(pTeam->Id, Logic::Field::TeamScript, pTeam->Script);
+        vcbTag.SelectReference(pTeam->Id, Logic::Field::TeamTag, pTeam->Tag);
 
         auto SetCurSel = [](HWND hwnd, const char* text)
         {
@@ -1688,24 +1525,25 @@ void CNewTeamTypes::OnSelchangeTeamtypes(bool edited)
 				vcb.SetEditText(text);
         };
 
-        SetCurSel(hVeteranLevel, map.GetString(pID, "VeteranLevel").GetString());
-        SetCurSel(hTechlevel, map.GetString(pID, "TechLevel").GetString());
-        SetWpCurSel(vcbTransportWaypoint, tWaypoint.GetString());
-        SetWpCurSel(vcbWaypoint, waypoint.GetString());
-        SendMessage(hPriority, WM_SETTEXT, 0, (LPARAM)map.GetString(pID, "Priority").GetString());
-        SendMessage(hMax, WM_SETTEXT, 0, (LPARAM)map.GetString(pID, "Max").GetString());
-        SetCurSel(hGroup, map.GetString(pID, "Group").GetString());
-        int idxMCD = SendMessage(hMindControlDecision, CB_FINDSTRING, 0, (LPARAM)map.GetString(pID, "MindControlDecision").GetString());
+        SetCurSel(hVeteranLevel, std::to_string(pTeam->VeteranLevel).c_str());
+        SetCurSel(hTechlevel, std::to_string(pTeam->TechLevel).c_str());
+        SetWpCurSel(vcbTransportWaypoint, tWaypoint.c_str());
+        SetWpCurSel(vcbWaypoint, waypoint.c_str());
+        SendMessage(hPriority, WM_SETTEXT, 0, (LPARAM)std::to_string(pTeam->Priority).c_str());
+        SendMessage(hMax, WM_SETTEXT, 0, (LPARAM)std::to_string(pTeam->Max).c_str());
+        SetCurSel(hGroup, std::to_string(pTeam->Group).c_str());
+        int idxMCD = SendMessage(hMindControlDecision, CB_FINDSTRING, 0, (LPARAM)std::to_string(pTeam->MindControlDecision).c_str());
         if (idxMCD != CB_ERR)
             SendMessage(hMindControlDecision, CB_SETCURSEL, idxMCD, NULL);
         else
-            SendMessage(hMindControlDecision, WM_SETTEXT, 0, (LPARAM)map.GetString(pID, "MindControlDecision").GetString());
+            SendMessage(hMindControlDecision, WM_SETTEXT, 0, (LPARAM)std::to_string(pTeam->MindControlDecision).c_str());
 
-        int idxSROL = SendMessage(hSetRecruitOnLiber, CB_FINDSTRING, 0, (LPARAM)map.GetString(pID, "SetRecruitableOnLiberate").GetString());
+        const auto recruitText = pTeam->SetRecruitableOnLiberate ? std::to_string(*pTeam->SetRecruitableOnLiberate) : std::string{};
+        int idxSROL = SendMessage(hSetRecruitOnLiber, CB_FINDSTRING, 0, (LPARAM)recruitText.c_str());
         if (idxSROL != CB_ERR)
             SendMessage(hSetRecruitOnLiber, CB_SETCURSEL, idxSROL, NULL);
         else
-            SendMessage(hSetRecruitOnLiber, WM_SETTEXT, 0, (LPARAM)map.GetString(pID, "SetRecruitableOnLiberate").GetString());
+            SendMessage(hSetRecruitOnLiber, WM_SETTEXT, 0, (LPARAM)recruitText.c_str());
 
 		int idxPDP = vcbParaDropPlane.FindStringExactStart(tParaDropPlane);
 		if (idxPDP != CB_ERR)
@@ -1713,26 +1551,26 @@ void CNewTeamTypes::OnSelchangeTeamtypes(bool edited)
 		else
             vcbParaDropPlane.SetEditText(tParaDropPlane);
 
-		SendMessage(hCheckBoxLoadable, BM_SETCHECK, map.GetBool(pID, "Loadable"), 0);
-        SendMessage(hCheckBoxFull, BM_SETCHECK, map.GetBool(pID, "Full"), 0);
-        SendMessage(hCheckBoxAnnoyance, BM_SETCHECK, map.GetBool(pID, "Annoyance"), 0);
-        SendMessage(hCheckBoxGuardSlower, BM_SETCHECK, map.GetBool(pID, "GuardSlower"), 0);
-        SendMessage(hCheckBoxRecruiter, BM_SETCHECK, map.GetBool(pID, "Recruiter"), 0);
-        SendMessage(hCheckBoxAutoCreate, BM_SETCHECK, map.GetBool(pID, "Autocreate"), 0);
-        SendMessage(hCheckBoxPrebuild, BM_SETCHECK, map.GetBool(pID, "Prebuild"), 0);
-        SendMessage(hCheckBoxReinforce, BM_SETCHECK, map.GetBool(pID, "Reinforce"), 0);
-        SendMessage(hCheckBoxCargoPlane, BM_SETCHECK, map.GetBool(pID, "Droppod"), 0);
-        SendMessage(hCheckBoxWhiner, BM_SETCHECK, map.GetBool(pID, "Whiner"), 0);
-        SendMessage(hCheckBoxLooseRecruit, BM_SETCHECK, map.GetBool(pID, "LooseRecruit"), 0);
-        SendMessage(hCheckBoxAggressive, BM_SETCHECK, map.GetBool(pID, "Aggressive"), 0);
-        SendMessage(hCheckBoxSuicide, BM_SETCHECK, map.GetBool(pID, "Suicide"), 0);
-        SendMessage(hCheckBoxOnTransOnly, BM_SETCHECK, map.GetBool(pID, "OnTransOnly"), 0);
-        SendMessage(hCheckBoxAvoidThreats, BM_SETCHECK, map.GetBool(pID, "AvoidThreats"), 0);
-        SendMessage(hCheckBoxIonImmune, BM_SETCHECK, map.GetBool(pID, "IonImmune"), 0);
-        SendMessage(hCheckBoxTransportsReturnOnUnload, BM_SETCHECK, map.GetBool(pID, "TransportsReturnOnUnload"), 0);
-        SendMessage(hCheckBoxAreTeamMembersRecruitable, BM_SETCHECK, map.GetBool(pID, "AreTeamMembersRecruitable"), 0);
-        SendMessage(hCheckBoxIsBaseDefense, BM_SETCHECK, map.GetBool(pID, "IsBaseDefense"), 0);
-        SendMessage(hCheckBoxOnlyTargetHouseEnemy, BM_SETCHECK, map.GetBool(pID, "OnlyTargetHouseEnemy"), 0);
+		SendMessage(hCheckBoxLoadable, BM_SETCHECK, pTeam->Loadable, 0);
+        SendMessage(hCheckBoxFull, BM_SETCHECK, pTeam->Full, 0);
+        SendMessage(hCheckBoxAnnoyance, BM_SETCHECK, pTeam->Annoyance, 0);
+        SendMessage(hCheckBoxGuardSlower, BM_SETCHECK, pTeam->GuardSlower, 0);
+        SendMessage(hCheckBoxRecruiter, BM_SETCHECK, pTeam->Recruiter, 0);
+        SendMessage(hCheckBoxAutoCreate, BM_SETCHECK, pTeam->Autocreate, 0);
+        SendMessage(hCheckBoxPrebuild, BM_SETCHECK, pTeam->Prebuild, 0);
+        SendMessage(hCheckBoxReinforce, BM_SETCHECK, pTeam->Reinforce, 0);
+        SendMessage(hCheckBoxCargoPlane, BM_SETCHECK, pTeam->Droppod, 0);
+        SendMessage(hCheckBoxWhiner, BM_SETCHECK, pTeam->Whiner, 0);
+        SendMessage(hCheckBoxLooseRecruit, BM_SETCHECK, pTeam->LooseRecruit, 0);
+        SendMessage(hCheckBoxAggressive, BM_SETCHECK, pTeam->Aggressive, 0);
+        SendMessage(hCheckBoxSuicide, BM_SETCHECK, pTeam->Suicide, 0);
+        SendMessage(hCheckBoxOnTransOnly, BM_SETCHECK, pTeam->OnTransOnly, 0);
+        SendMessage(hCheckBoxAvoidThreats, BM_SETCHECK, pTeam->AvoidThreats, 0);
+        SendMessage(hCheckBoxIonImmune, BM_SETCHECK, pTeam->IonImmune, 0);
+        SendMessage(hCheckBoxTransportsReturnOnUnload, BM_SETCHECK, pTeam->TransportsReturnOnUnload, 0);
+        SendMessage(hCheckBoxAreTeamMembersRecruitable, BM_SETCHECK, pTeam->AreTeamMembersRecruitable, 0);
+        SendMessage(hCheckBoxIsBaseDefense, BM_SETCHECK, pTeam->IsBaseDefense, 0);
+        SendMessage(hCheckBoxOnlyTargetHouseEnemy, BM_SETCHECK, pTeam->OnlyTargetHouseEnemy, 0);
     }
     else
     {
@@ -1803,7 +1641,7 @@ void CNewTeamTypes::OnClickTurnToTag()
     auto& editor = CNewTrigger::GetFirstValidInstance();
     if (editor.GetHandle() == NULL)
         editor.Create(m_parent);
-    for (const auto& [ID, trigger] : CMapDataExt::Triggers)
+    for (const auto& [ID, trigger] : CMapDataExt::Triggers())
     {
         if (trigger->Tag == text)
         {
@@ -1843,7 +1681,6 @@ void CNewTeamTypes::OnClickTurnToWaypoint()
 
 void CNewTeamTypes::OnClickNewTeam()
 {
-    auto key = CINI::GetAvailableKey("TeamTypes");
     auto value = CMapDataExt::GetAvailableIndex(EIndexType::Team);
     FString buffer;
 
@@ -1851,78 +1688,24 @@ void CNewTeamTypes::OnClickNewTeam()
     if (TeamSort::CreateFromTeamSort)
         newName = TeamSort::Instance.GetCurrentPrefix();
     newName += "New Teamtype";
-    map.WriteString("TeamTypes", key, value);
-    map.WriteString(value, "Max", "5");
-    map.WriteString(value, "Full", "no");
-    map.WriteString(value, "Name", newName);
-    map.WriteString(value, "Group", "-1");
-    if (SendMessage(hHouse, CB_GETCOUNT, NULL, NULL) > 0)
-    {
-        buffer = vcbHouse.GetItemText(0);
-        map.WriteString(value, "House", Translations::ParseHouseName(buffer, false));
-    }
-    else
-        map.WriteString(value, "House", "<all>");
-    if (SendMessage(hScript, CB_GETCOUNT, NULL, NULL) > 0)
-    {
-        buffer = vcbScript.GetItemText(0);
-        FString::TrimIndex(buffer);
-        map.WriteString(value, "Script", buffer);
-    }
-    else
-        map.WriteString(value, "Script", "");
-    map.WriteString(value, "Whiner", "no");
-    map.WriteString(value, "Droppod", "no");
-    map.WriteString(value, "Suicide", "no");
-    map.WriteString(value, "Loadable", "no");
-    map.WriteString(value, "Prebuild", "no");
-    map.WriteString(value, "Priority", "5");
-    if (SendMessage(hWaypoint, CB_GETCOUNT, NULL, NULL) > 0)
-    {
-        buffer = vcbWaypoint.GetItemText(0);
-        FString::TrimIndex(buffer);
-        map.WriteString(value, "Waypoint", STDHelpers::WaypointToString(buffer));
-    }
-    else
-        map.WriteString(value, "Waypoint", "A");
-    map.WriteString(value, "Annoyance", "no");
-    map.WriteString(value, "IonImmune", "no");
-    map.WriteString(value, "Recruiter", "no");
-    map.WriteString(value, "Reinforce", "no");
-    if (SendMessage(hTaskforce, CB_GETCOUNT, NULL, NULL) > 0)
-    {
-        buffer = vcbTaskForce.GetItemText(0);
-        FString::TrimIndex(buffer);
-        map.WriteString(value, "TaskForce", buffer);
-    }
-    else
-        map.WriteString(value, "TaskForce", "");
-    map.WriteString(value, "TechLevel", "0");
-    map.WriteString(value, "Aggressive", "no");
-    map.WriteString(value, "Autocreate", "no");
-    map.WriteString(value, "GuardSlower", "no");
-    map.WriteString(value, "OnTransOnly", "no");
-    map.WriteString(value, "AvoidThreats", "no");
-    map.WriteString(value, "LooseRecruit", "no");    
-    map.WriteString(value, "VeteranLevel", "1");
-    map.WriteString(value, "IsBaseDefense", "no");
-    map.WriteString(value, "UseTransportOrigin", "no");
-    map.WriteString(value, "MindControlDecision", "0");
-    map.WriteString(value, "OnlyTargetHouseEnemy", "no");
-    map.WriteString(value, "TransportsReturnOnUnload", "no");
-    map.WriteString(value, "AreTeamMembersRecruitable", "no");
+    Logic::Team team;
+    team.ID = value;
+    team.Name = newName;
+    team.House = vcbHouse.GetCount() ? FString(Translations::ParseHouseName(vcbHouse.GetItemText(0), false)) : FString("<all>");
+    auto first = [](VirtualComboBoxEx& choices) {
+        FString id = choices.GetCount() ? FString(choices.GetItemText(0)) : FString{};
+        FString::TrimIndex(id);
+        return id;
+    };
+    team.Script = first(vcbScript);
+    team.TaskForce = first(vcbTaskForce);
+    team.Waypoint = vcbWaypoint.GetCount() ? FString(STDHelpers::WaypointToString(first(vcbWaypoint))) : FString("A");
+    Logic::Current().Put(team);
 
     ExtraWindow::SortTeams(vcbSelectedTeam, "TeamTypes", SelectedTeamIndex, value);
 
     OnSelchangeTeamtypes();
-    CNewAITrigger::TeamListChanged = true;
-    for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
-    {
-        if (CNewTrigger::Instance[i].GetHandle())
-            CNewTrigger::Instance[i].TeamListChanged = true;
-    }
 
-    TeamSort::Instance.AddTrigger(value);
 }
 
 void CNewTeamTypes::OnClickDelTeam(HWND& hWnd)
@@ -1936,36 +1719,16 @@ void CNewTeamTypes::OnClickDelTeam(HWND& hWnd)
     if (result == IDNO)
         return;
 
-    map.DeleteSection(CurrentTeamID);
-    std::vector<FString> deteleKeys;
-    if (auto pSection = map.GetSection("TeamTypes"))
-    {
-        for (auto& pair : pSection->GetEntities())
-        {
-            if (CurrentTeamID == pair.second)
-                deteleKeys.push_back(pair.first); 
-        }
-    }
-    for (auto& key : deteleKeys)
-        map.DeleteKey("TeamTypes", key);
-    
     int idx = SelectedTeamIndex;
-    SendMessage(hSelectedTeam, CB_DELETESTRING, idx, NULL);
+    Logic::Current().Remove(Logic::Kind::Team, CurrentTeamID);
+    ExtraWindow::LoadMapLabelChoices(vcbSelectedTeam, "TeamTypes");
     if (idx >= SendMessage(hSelectedTeam, CB_GETCOUNT, NULL, NULL))
         idx--;
     if (idx < 0)
         idx = 0;
     SendMessage(hSelectedTeam, CB_SETCURSEL, idx, NULL);
     OnSelchangeTeamtypes();
-    CNewAITrigger::TeamListChanged = true;
-    for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
-    {
-        if (CNewTrigger::Instance[i].GetHandle())
-            CNewTrigger::Instance[i].TeamListChanged = true;
-    }
 
-    if (TeamSort::Instance.IsVisible())
-        TeamSort::Instance.LoadAllTriggers();
 }
 
 void CNewTeamTypes::OnClickCloTeam(HWND& hWnd)
@@ -1974,72 +1737,13 @@ void CNewTeamTypes::OnClickCloTeam(HWND& hWnd)
         return;
     if (SendMessage(hSelectedTeam, CB_GETCOUNT, NULL, NULL) > 0 && SelectedTeamIndex >= 0)
     {
-        auto key = CINI::GetAvailableKey("TeamTypes");
+        const auto current = Logic::Get<Logic::Team>(CurrentTeamID);
+        if (!current) return;
         auto value = CMapDataExt::GetAvailableIndex(EIndexType::Team);
-
-        CINIExt::CurrentDocument->WriteString("TeamTypes", key, value);
-
-        auto oldname = CINIExt::CurrentDocument->GetString(CurrentTeamID, "Name", "New Teamtype");
-        FString newName = ExtraWindow::GetCloneName(oldname);
-
-        CINIExt::CurrentDocument->WriteString(value, "Name", newName);
-
-        auto copyitem = [&value](FString key)
-            {
-                if (auto ppStr = map.TryGetString(CurrentTeamID, key)) {
-                    FString str = *ppStr;
-                    str.Trim();
-                    map.WriteString(value, key, str);
-                }
-            };
-
-        copyitem("Max");
-        copyitem("Tag");
-        copyitem("Full");
-        copyitem("Group");
-        copyitem("House");
-        copyitem("Script");
-        copyitem("Whiner");
-        copyitem("Droppod");
-        copyitem("Suicide");
-        copyitem("Loadable");
-        copyitem("Prebuild");
-        copyitem("Priority");
-        copyitem("Waypoint");
-        copyitem("Annoyance");
-        copyitem("IonImmune");
-        copyitem("Recruiter");
-        copyitem("Reinforce");
-        copyitem("TaskForce");
-        copyitem("TechLevel");
-        copyitem("Aggressive");
-        copyitem("Autocreate");
-        copyitem("GuardSlower");
-        copyitem("OnTransOnly");
-        copyitem("AvoidThreats");
-        copyitem("LooseRecruit");
-        copyitem("VeteranLevel");
-        copyitem("IsBaseDefense");
-        copyitem("ParaDropAircraft");
-        copyitem("TransportWaypoint");
-        copyitem("UseTransportOrigin");
-        copyitem("MindControlDecision");
-        copyitem("SetRecruitableOnLiberate");
-        copyitem("OnlyTargetHouseEnemy");
-        copyitem("TransportsReturnOnUnload");
-        copyitem("AreTeamMembersRecruitable");
-
-        ExtraWindow::SetTriggerColor(value, ExtraWindow::GetTriggerColor(CurrentTeamID));    
+        Logic::Current().Clone(Logic::Kind::Team, CurrentTeamID, value, ExtraWindow::GetCloneName(current->Name));
         ExtraWindow::SortTeams(vcbSelectedTeam, "TeamTypes", SelectedTeamIndex, value);
 
         OnSelchangeTeamtypes();
-        CNewAITrigger::TeamListChanged = true;
-        for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
-        {
-            if (CNewTrigger::Instance[i].GetHandle())
-                CNewTrigger::Instance[i].TeamListChanged = true;
-        }
-        TeamSort::Instance.AddTrigger(value);
     }
 }
 

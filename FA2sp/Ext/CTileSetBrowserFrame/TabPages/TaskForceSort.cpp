@@ -15,16 +15,9 @@ void TaskforceSort::LoadAllTriggers()
 {
     ExtConfigs::InitializeMap = false;
     this->Clear();
-    // TODO : 
-    // Optimisze the efficiency
     SendMessage(this->GetHwnd(), WM_SETREDRAW, FALSE, 0);
-    if (auto pSection = CINIExt::CurrentDocument->GetSection("TaskForces"))
-    {
-        for (auto& pair : pSection->GetEntities())
-        {
-            this->AddTrigger(pair.second);
-        }
-    }
+    for (const auto& item : Logic::Current().ListedRows(Logic::Kind::TaskForce))
+        this->AddTrigger(item->ID);
     SendMessage(this->GetHwnd(), WM_SETREDRAW, TRUE, 0);
     InvalidateRect(this->GetHwnd(), NULL, TRUE);
     ExtConfigs::InitializeMap = true;
@@ -50,11 +43,7 @@ BOOL TaskforceSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
                 bool Success = false;
                 if (IsWindowVisible(CNewTaskforce::GetHandle()))
                 {
-                    auto pStr = CINIExt::CurrentDocument->GetString(pID, "Name");
-                    FString space1 = " (";
-                    FString space2 = ")";
-
-                    int idx = SendMessage(CNewTaskforce::hSelectedTaskforce, CB_FINDSTRINGEXACT, 0, (LPARAM)(pID + space1 + pStr + space2));
+                    int idx = SendMessage(CNewTaskforce::hSelectedTaskforce, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(pID));
                     if (idx != CB_ERR)
                     {
                         SendMessage(CNewTaskforce::hSelectedTaskforce, CB_SETCURSEL, idx, NULL);
@@ -62,21 +51,6 @@ BOOL TaskforceSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
                         Success = true;
                     }
                 }
-                //else if (IsWindowVisible(CNewTeamTypes::GetHandle()))
-                //{
-                //    auto pStr = CINIExt::CurrentDocument->GetString(pID, "Name");
-                //    FString space1 = " (";
-                //    FString space2 = ")";
-                //
-                //    int idx = SendMessage(CNewTeamTypes::hTaskforce, CB_FINDSTRINGEXACT, 0, (LPARAM)(pID + space1 + pStr + space2).GetString());
-                //    if (idx != CB_ERR)
-                //    {
-                //        SendMessage(CNewTeamTypes::hTaskforce, CB_SETCURSEL, idx, NULL);
-                //        CNewTeamTypes::OnSelchangeTaskForce();
-                //        Success = true;
-                //    }
-                //    Success = true;
-                //}
                 return Success;
             }
         }
@@ -268,9 +242,9 @@ HTREEITEM TaskforceSort::FindLabel(HTREEITEM hItemParent, LPCSTR pszLabel) const
 
 std::vector<FString> TaskforceSort::GetGroup(FString triggerId, FString& name) const
 {
-    FString pSrc = CINIExt::CurrentDocument->GetString(triggerId, "Name", "");
-
-    auto ret = std::vector<FString>{};
+    const auto object = Logic::Current().Find(Logic::Kind::TaskForce, triggerId);
+    FString pSrc = object ? object->Name : FString{};
+    std::vector<FString> ret;
     int nStart = pSrc.Find('[');
     int nEnd = pSrc.Find(']');
     if (nStart < nEnd && nStart == 0)

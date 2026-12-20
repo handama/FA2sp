@@ -63,12 +63,8 @@ bool CBatchTrigger::bDisplayID = false;
 static constexpr char TriggerListSortKey[] = "ListSort.BatchTrigger.TriggerList";
 static constexpr char LegacyTriggerListSortKey[] = "SortByLabelName.Trigger";
 static constexpr UINT_PTR TriggerListRefreshTimer = 1;
-static std::vector<ObjInfo> objects;
-std::vector<ObjInfo> CBatchTrigger::objects;
-FHashMap<ObjInfo*> CBatchTrigger::idIndex;
-FHashMap<ObjInfo*> CBatchTrigger::triggerNameIndex;
-FHashMap<ObjInfo*> CBatchTrigger::tagNameIndex;
-FHashMap<ObjInfo*> CBatchTrigger::teamNameIndex;
+static bool pendingTriggerList = false;
+static FHashSet pendingTriggerRows;
 HelpDlg CBatchTrigger::hdHelp;
 TransparencyHelper CBatchTrigger::m_transparency;
 
@@ -442,8 +438,13 @@ BOOL CALLBACK CBatchTrigger::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
     case WM_TIMER:
         if (wParam == TriggerListRefreshTimer)
         {
+            if (g_nEditRow >= 0 || IsUpdating) return TRUE;
             KillTimer(hWnd, TriggerListRefreshTimer);
-            UpdateListBox(true);
+            if (std::exchange(pendingTriggerList, false)) UpdateListBox(true);
+            auto rows = std::move(pendingTriggerRows);
+            pendingTriggerRows.clear();
+            for (int index = static_cast<int>(ListedTriggerIDs.size()) - 1; index >= 0; --index)
+                if (rows.contains(ListedTriggerIDs[index])) RefreshTrigger(index);
             return TRUE;
         }
         break;
@@ -662,32 +663,6 @@ void CBatchTrigger::EndInplaceEdit(bool bSave)
     g_nEditCol = -1;
 }
 
-void CBatchTrigger::AddObject(const FString& id, const FString& name, ObjType type)
-{
-    if (name.empty()) return;
-
-    objects.push_back({ id, name, type });
-    ObjInfo* obj = &objects.back();
-
-    idIndex[id] = obj;
-
-    auto& index = [&]() -> FHashMap<ObjInfo*>& {
-        switch (type)
-        {
-        case ObjType::Trigger:   return triggerNameIndex;
-        case ObjType::Tag:       return tagNameIndex;
-        case ObjType::Team:      return teamNameIndex;
-        }
-        return triggerNameIndex;
-    }();
-
-    auto it = index.find(name);
-    if (it == index.end() || atoi(obj->id) < atoi(it->second->id))
-    {
-        index[name] = obj;
-    }
-}
-
 static bool isParam(int index)
 {
     switch (index)
@@ -711,20 +686,18 @@ static bool isParam(int index)
 
 FString CBatchTrigger::IdToName(const FString& id)
 {
-    auto it = idIndex.find(id);
-    return it == idIndex.end() ? FString{} : it->second->name;
+    for (auto kind : {Logic::Kind::Team, Logic::Kind::Trigger, Logic::Kind::Tag})
+        if (auto object = Logic::Current().Find(kind, id)) return object->Name;
+    return {};
 }
 
 FString CBatchTrigger::NameToId(const FString& name, ObjType forceType)
 {
     if (forceType == ObjType::None) return name;
-    const auto& index =
-        (forceType == ObjType::Trigger) ? triggerNameIndex :
-        (forceType == ObjType::Team) ? teamNameIndex :
-        tagNameIndex;
-
-    auto it2 = index.find(name);
-    return it2 == index.end() ? FString{} : it2->second->id;
+    const auto kind = forceType == ObjType::Trigger ? Logic::Kind::Trigger :
+        forceType == ObjType::Team ? Logic::Kind::Team : Logic::Kind::Tag;
+    auto match = Logic::Current().ByName(kind, name);
+    return match ? match->ID : FString{};
 }
 
 void CBatchTrigger::Update(bool afterInit, bool updateTrigger)
@@ -740,57 +713,9 @@ void CBatchTrigger::Update(bool afterInit, bool updateTrigger)
     SendMessage(hEventIndex, WM_SETTEXT, 0, buffer);
     SendMessage(hSearch, WM_SETTEXT, 0, (LPARAM)"");
 
-    if (updateTrigger)
-    {
-        objects.clear();
-        idIndex.clear();
-        triggerNameIndex.clear();
-        tagNameIndex.clear();
-        teamNameIndex.clear();
-
-        auto pTag = CINIExt::CurrentDocument().GetSection("Tags");
-        auto pTrigger = CINIExt::CurrentDocument().GetSection("Triggers");
-        auto pTeam = CINIExt::CurrentDocument().GetSection("TeamTypes");
-
-        objects.reserve(
-            (pTag ? pTag->GetEntities().size() : 0) + 
-            (pTrigger ? pTrigger->GetEntities().size() : 0) +
-            (pTeam ? pTeam->GetEntities().size() : 0)
-        );
-
-        CMapDataExt::Triggers.clear();
-        FMap<FString> TagMap;
-        if (pTag)
-        {
-            for (auto& kvp : pTag->GetEntities())
-            {
-                auto tagAtoms = FString::SplitString(kvp.second);
-                if (tagAtoms.size() < 3) continue;
-                if (TagMap.find(tagAtoms[2]) == TagMap.end())
-                    TagMap[tagAtoms[2]] = kvp.first;
-                AddObject(kvp.first, tagAtoms[1], ObjType::Tag);
-            }
-        }
-        if (pTrigger) {
-            for (const auto& pair : pTrigger->GetEntities()) {
-                std::shared_ptr<Trigger> trigger(Trigger::create(pair.first, &TagMap));
-                if (!trigger) {
-                    continue;
-                }
-                if (CMapDataExt::Triggers.find(pair.first) == CMapDataExt::Triggers.end()) {
-                    AddObject(trigger->ID, trigger->Name, ObjType::Trigger);
-                    CMapDataExt::Triggers[pair.first] = std::move(trigger);
-                }
-            }
-        }
-        if (pTeam) {
-            for (const auto& pair : pTeam->GetEntities()) {
-                AddObject(pair.second, map.GetString(pair.second, "Name"), ObjType::Team);
-            }
-        }
-
-        UpdateListBox();
-    }
+    pendingTriggerRows.clear();
+    pendingTriggerList = false;
+    if (updateTrigger) UpdateListBox();
 
     SendMessage(hUseID, BM_SETCHECK, bUseID ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessage(hDisplayID, BM_SETCHECK, bDisplayID ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -815,20 +740,26 @@ void CBatchTrigger::Update(bool afterInit, bool updateTrigger)
     IsUpdating = false;
     AdjustColumnWidth();
 
-    for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
-    {
-        auto o = &CNewTrigger::Instance[i];
-        if (o->CurrentTrigger)
-        {
-            o->CurrentTrigger = CMapDataExt::GetTrigger(o->CurrentTriggerID);
-        }
-    }
-    return;
 }
 
-void CBatchTrigger::ScheduleTriggerListRefresh()
+void CBatchTrigger::ScheduleTriggerListRefresh(const Logic::Changes& changes)
 {
-    if (m_hwnd)
+    if (!IsWindow(m_hwnd)) return;
+    auto& store = Logic::Current();
+    for (const auto& [key, change] : changes)
+    {
+        if (key.first == Logic::Kind::Trigger)
+        {
+            pendingTriggerList |= change.Display;
+            pendingTriggerRows.insert(key.second);
+        }
+        if (bUseID || !change.Display) continue;
+        for (auto kind : {key.first, Logic::Kind::UnknownParameter})
+            for (const auto& ref : store.References(kind, key.second))
+                if (ref.From.Type == Logic::Kind::Trigger)
+                    if (auto t = store.Resolve(ref.From)) pendingTriggerRows.insert(t->ID);
+    }
+    if (pendingTriggerList || !pendingTriggerRows.empty())
         SetTimer(m_hwnd, TriggerListRefreshTimer, 75, nullptr);
 }
 
@@ -849,8 +780,8 @@ void CBatchTrigger::UpdateListBox(bool preserveSelection, std::optional<LabelSor
         order = ExtraWindow::ReadLabelSort(TriggerListSortKey, LegacyTriggerListSortKey).value_or(LabelSortOrder{});
 
     std::vector<std::pair<FString, FString>> items;
-    items.reserve(CMapDataExt::Triggers.size());
-    for (const auto& [key, trigger] : CMapDataExt::Triggers)
+    items.reserve(CMapDataExt::Triggers().size());
+    for (const auto& [key, trigger] : CMapDataExt::Triggers())
         items.emplace_back(trigger->Name, trigger->ID);
 
     if (order->byName)
@@ -1072,6 +1003,7 @@ static std::vector<std::string> AutoFillByPattern(const std::string& a, const st
 
 void CBatchTrigger::OnClickAutoFill()
 {
+    Logic::Batch batch;
     std::map<int, std::map<int, FString>> cells;
     int nRowCount = SendMessage(hListView, LVM_GETITEMCOUNT, 0, 0);
     auto getValue = [](int row, int col)
@@ -1309,8 +1241,8 @@ void CBatchTrigger::AddTrigger(const FString& ID)
 {
     if (std::find(ListedTriggerIDs.begin(), ListedTriggerIDs.end(), ID) != ListedTriggerIDs.end())
         return;
-    auto itr = CMapDataExt::Triggers.find(ID);
-    if (itr == CMapDataExt::Triggers.end())
+    auto itr = CMapDataExt::Triggers().find(ID);
+    if (itr == CMapDataExt::Triggers().end())
         return;
 
     const auto& trigger = itr->second;
@@ -1401,8 +1333,8 @@ void CBatchTrigger::RefreshTrigger(int index)
         return;
 
     auto& ID = vec[index];
-    auto itr = CMapDataExt::Triggers.find(ID);
-    if (itr == CMapDataExt::Triggers.end())
+    auto itr = CMapDataExt::Triggers().find(ID);
+    if (itr == CMapDataExt::Triggers().end())
     {
         DeleteTrigger(index);
         return;
@@ -1449,7 +1381,7 @@ void CBatchTrigger::SaveTrigger(int row, int col, bool& changed)
                 }
                 else if (sectionName == "Tags")
                 {
-                    type = ObjType::Trigger;
+                    type = ObjType::Tag;
                 }
                 else if (sectionName == "TeamTypes")
                 {
@@ -1511,13 +1443,13 @@ void CBatchTrigger::SaveTrigger(int row, int col, bool& changed)
     };
     FString buffer;
     auto ID = getValue(Lists::ID);
-    auto itr = CMapDataExt::Triggers.find(ID);
-    if (itr == CMapDataExt::Triggers.end())
+    auto itr = CMapDataExt::Triggers().find(ID);
+    if (itr == CMapDataExt::Triggers().end())
     {
         DeleteTrigger(row);
         return;
     }
-    auto& trigger = itr->second;
+    auto trigger = CMapDataExt::GetTrigger(ID);
     trigger->Name = getValue(Lists::Name);
     if (trigger->EventCount > CurrentEventIndex)
     {
@@ -1597,21 +1529,6 @@ void CBatchTrigger::SaveTrigger(int row, int col, bool& changed)
         changed = false;
         return;
     }
-    if (col == Lists::Name)
-        CNewTrigger::UpdateTriggerChoiceName(*trigger);
-
-    for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
-    {
-        auto o = &CNewTrigger::Instance[i];
-        if (o->CurrentTriggerID == trigger->ID && o->GetHandle())
-        {
-            o->OnSelchangeTrigger(false,
-                o->SelectedEventIndex,
-                o->SelectedActionIndex,
-                false);
-        }
-    }
-
     trigger->Save();
 }
 

@@ -14,6 +14,7 @@
 #include "../CIsoView/Body.h"
 #include "../CMapData/Body.h"
 #include "../CTileSetBrowserView/Body.h"
+#include "../CTileSetBrowserFrame/TabPages/MapObjectList.h"
 #include "../../ExtraWindow/CTerrainGenerator/CTerrainGenerator.h"
 #include "../../ExtraWindow/CLuaConsole/CLuaConsole.h"
 #include "../../Helpers/Helper.h"
@@ -74,6 +75,12 @@ DEFINE_HOOK(45CD22, CIsoView_OnMouseMove_LButtonDown_PlaceObject, 9)
     GET(const int, Y, EBX);
     auto& Map = CMapData::Instance();
     auto cell = Map.TryGetCellAt(X, Y);
+
+    // This path handles both the initial click and subsequent cells, with
+    // or without object undo enabled. Preview rendering never enters it.
+    const auto& command = CIsoView::CurrentCommand();
+    if (command.Command == 1 && command.Type >= 1 && command.Type <= 4)
+        MapObjectList::Instance.BeginPlacement();
 
     if (CViewObjectsExt::PlacingRandomRock >= 0)
     {

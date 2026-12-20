@@ -3,7 +3,8 @@
 #include "ReferenceParameters.h"
 #include <functional>
 
-// One temporary table per tree rebuild or individual lookup. Never keep it across edits.
+// The live document uses its persistent reverse index. Detached INIs can
+// build a temporary index with the same parameter rules.
 namespace MapReferences
 {
     enum class Kind { Event, Action, Script, Team };
@@ -87,6 +88,11 @@ namespace MapReferences
         template<class Visit>
         void ForEach(const FString& key, Visit visit) const
         {
+            if (lookup)
+            {
+                for (const auto& hit : lookup(key)) visit(hit);
+                return;
+            }
             if (const auto it = exact.find(key); it != exact.end())
                 for (const auto& hit : it->second)
                     visit(hit);
@@ -99,6 +105,7 @@ namespace MapReferences
         void VisitLabels(const FString& key, const LabelVisitor& visit) const;
 
     private:
+        Hits (*lookup)(const FString&) = nullptr;
         FHashMap<Hits> exact;
         std::unordered_map<int, Hits> numeric;
     };

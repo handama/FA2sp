@@ -78,13 +78,9 @@ BOOL WaypointSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
                     if (wp->PackedCell() > 0) CObjectSearch::MoveToMapCoord(wp->X, wp->Y);
                 if (IsWindowVisible(CNewTrigger::GetFirstValidInstance().GetHandle()))
                 {
-                    FString pStr = CINIExt::CurrentDocument->GetString("Triggers", pID);
-                    auto results = FString::SplitString(pStr);
-                    if (results.size() > 3)
+                    if (auto linked = Logic::Get<Trigger>(pID))
                     {
-                        pStr = results[2];
-                        FString tmp = pStr;
-                        pStr.Format("%s (%s)", pID, tmp);
+                        const auto& pStr = linked->DisplayName;
                         auto idx = SendMessage(CNewTrigger::GetFirstValidInstance().hSelectedTrigger, CB_FINDSTRINGEXACT, 0, (LPARAM)pStr);
                         if (idx != CB_ERR)
                         {
@@ -96,11 +92,7 @@ BOOL WaypointSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
                 }
                 if (IsWindowVisible(CNewScript::GetHandle()))
                 {
-                    FString pStr = CINIExt::CurrentDocument->GetString(pID, "Name");
-                    FString space1 = " (";
-                    FString space2 = ")";
-
-                    int idx = SendMessage(CNewScript::hSelectedScript, CB_FINDSTRINGEXACT, 0, (LPARAM)(pID + space1 + pStr + space2));
+                    int idx = SendMessage(CNewScript::hSelectedScript, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(pID));
                     if (idx != CB_ERR)
                     {
                         SendMessage(CNewScript::hSelectedScript, CB_SETCURSEL, idx, NULL);
@@ -110,11 +102,7 @@ BOOL WaypointSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
                 }
                 if (IsWindowVisible(CNewTeamTypes::GetHandle()))
                 {
-                    FString pStr = CINIExt::CurrentDocument->GetString(pID, "Name");
-                    FString space1 = " (";
-                    FString space2 = ")";
-
-                    int idx = SendMessage(CNewTeamTypes::hSelectedTeam, CB_FINDSTRINGEXACT, 0, (LPARAM)(pID + space1 + pStr + space2));
+                    int idx = SendMessage(CNewTeamTypes::hSelectedTeam, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(pID));
                     if (idx != CB_ERR)
                     {
                         SendMessage(CNewTeamTypes::hSelectedTeam, CB_SETCURSEL, idx, NULL);
@@ -256,9 +244,9 @@ HTREEITEM WaypointSort::FindLabel(HTREEITEM hItemParent, LPCSTR pszLabel) const
 
 std::vector<FString> WaypointSort::GetGroup(FString triggerId, FString& name) const
 {
-    FString pSrc = CINIExt::CurrentDocument->GetString(triggerId, "Name", "");
-
-    auto ret = std::vector<FString>{};
+    const auto object = Logic::Current().ByID(triggerId);
+    FString pSrc = object ? object->Name : FString{};
+    std::vector<FString> ret;
     int nStart = pSrc.Find('[');
     int nEnd = pSrc.Find(']');
     if (nStart < nEnd && nStart == 0)

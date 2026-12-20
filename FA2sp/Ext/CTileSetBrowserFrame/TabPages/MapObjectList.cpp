@@ -26,6 +26,12 @@ namespace
     constexpr UINT CountControl = 4;
     constexpr UINT SearchLabelControl = 5;
 
+    bool PrimaryMouseButtonDown()
+    {
+        const int key = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+        return (::GetAsyncKeyState(key) & 0x8000) != 0;
+    }
+
     int CompareText(const FString& left, const FString& right)
     {
         return _stricmp(left.c_str(), right.c_str());
@@ -194,6 +200,9 @@ void MapObjectList::Refresh()
     if (!m_hWnd)
         return;
 
+    if (m_placing)
+        return InvalidateRows();
+
     LoadRows();
     ApplyFilterAndSort();
     m_dataDirty = false;
@@ -254,9 +263,31 @@ void MapObjectList::UpdateRow(RowKey key)
     row.Tag = ExtraWindow::GetTagDisplayName(obj->Tag);
 }
 
+void MapObjectList::BeginPlacement()
+{
+    if (m_placing || !IsVisible()) return;
+    m_placing = true;
+    // FA2 does not capture the mouse for painting. Watch for release outside
+    // the editor only if the stroke began with a physical button press.
+    if (PrimaryMouseButtonDown())
+        m_releaseTimer = ::SetTimer(m_hWnd, 1, 100, nullptr);
+}
+
+void MapObjectList::EndPlacement()
+{
+    if (!m_placing) return;
+    m_placing = false;
+    if (m_releaseTimer)
+    {
+        ::KillTimer(m_hWnd, m_releaseTimer);
+        m_releaseTimer = 0;
+    }
+    if (m_dataDirty || !m_pending.empty()) PostRefresh();
+}
+
 void MapObjectList::PostRefresh()
 {
-    if (m_hWnd && !m_refreshPosted && IsVisible())
+    if (!m_placing && m_hWnd && !m_refreshPosted && IsVisible())
         m_refreshPosted = ::PostMessage(m_hWnd, WM_APP + 1, 0, 0) != FALSE;
 }
 
@@ -282,6 +313,8 @@ void MapObjectList::InvalidateRows()
 
 void MapObjectList::ApplyChanges()
 {
+    // A refresh queued before mouse-down can arrive during a stroke.
+    if (m_placing) return;
     if (m_dataDirty) return Refresh();
     if (m_pending.empty()) return;
     auto changes = std::move(m_pending);
@@ -580,7 +613,16 @@ LRESULT MapObjectList::HandleMessage(HWND hWnd, UINT message, WPARAM wParam, LPA
         m_refreshPosted = false;
         if (IsVisible()) ApplyChanges();
         return 0;
+    case WM_TIMER:
+        if (m_releaseTimer && wParam == m_releaseTimer)
+        {
+            if (!PrimaryMouseButtonDown()) EndPlacement();
+            return 0;
+        }
+        break;
     case WM_DESTROY:
+        m_placing = false;
+        m_releaseTimer = 0;
         m_refreshPosted = false;
         m_hWnd = nullptr;
         return 0;

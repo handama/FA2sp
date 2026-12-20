@@ -501,7 +501,7 @@ void FA2sp::ExtConfigsInitialize()
 	ExtConfigs::InfantrySubCell_Edit_Place = CINI::FAData->GetBool("ExtConfigs", "InfantrySubCell.Edit.Place");
 	ExtConfigs::InfantrySubCell_Edit_FixCenter = CINI::FAData->GetBool("ExtConfigs", "InfantrySubCell.Edit.FixCenter");
 	ExtConfigs::InfantrySubCell_OccupationBits = CINI::FAData->GetBool("ExtConfigs", "InfantrySubCell.OccupationBits");
-	ExtConfigs::PlaceStructureOverlappingCheck = CINI::FAData->GetBool("ExtConfigs", "PlaceStructure.OverlappingCheck");
+	ExtConfigs::PlaceStructureOverlappingCheck = CINI::FAData->GetBool("ExtConfigs", "PlaceStructure.OverlappingCheck", true);
 	ExtConfigs::PlaceStructureUpgrades = CINI::FAData->GetBool("ExtConfigs", "PlaceStructure.AutoUpgrade");
 	ExtConfigs::PlaceStructureUpgradeStrength = CINI::FAData->GetBool("ExtConfigs", "PlaceStructure.UpgradeStrength");
 	ExtConfigs::PlaceStructurePlaceUpgrade = CINI::FAData->GetBool("ExtConfigs", "PlaceStructure.PlaceUpgrade");

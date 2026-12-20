@@ -104,11 +104,6 @@ public:
     static bool recalculateOre;
     static bool updateNode;
     static bool updateMinimap;
-    static bool updateTrigger;
-    static bool updateAITrigger;
-    static bool updateScript;
-    static bool updateTeam;
-    static bool updateTaskforce;
     static bool updateVariable;
     static bool skipBuildingUpdate;
     static bool yoloMode;

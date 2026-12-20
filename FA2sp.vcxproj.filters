@@ -48,9 +48,13 @@
     <ClInclude Include="FA2sp\Helpers\Translations.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="FA2sp\LogicObjects\GameTypes.h" />
+    <ClInclude Include="FA2sp\LogicObjects\Store.h" />
+    <ClInclude Include="FA2sp\LogicObjects\References.h" />
     <ClInclude Include="FA2sp\MapObjects\ObjectStore.h" />
     <ClInclude Include="FA2sp\MapObjects\ObjectIni.h" />
     <ClInclude Include="FA2sp\MapObjects\Host.h" />
+    <ClInclude Include="FA2sp\MapObjects\CellLayers.h" />
     <ClInclude Include="FA2sp\Helpers\CINIOrderTracker.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -279,6 +283,9 @@
     <ClInclude Include="FA2sp\ExtraWindow\Common.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="FA2sp\ExtraWindow\LogicRowList.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="FA2sp\ExtraWindow\CNewComboUInputDlg\CNewComboUInputDlg.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -327,6 +334,8 @@
     <ClInclude Include="FA2sp\ExtraWindow\CFA2spOptions\CFA2spOptions.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="FA2sp\Miscs\ClipboardRows.h" />
+    <ClInclude Include="FA2sp\Miscs\ClipboardUnits.h" />
     <ClInclude Include="FA2sp\Miscs\CopyPaste.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -794,6 +803,11 @@
     <ClCompile Include="FA2sp\Helpers\InstructionSet.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="FA2sp\LogicObjects\Codec.cpp" />
+    <ClCompile Include="FA2sp\LogicObjects\Store.cpp" />
+    <ClCompile Include="FA2sp\LogicObjects\Document.cpp" />
+    <ClCompile Include="FA2sp\LogicObjects\LogicHost.cpp" />
+    <ClInclude Include="FA2sp\LogicObjects\LogicHost.h" />
     <ClCompile Include="FA2sp\MapObjects\ObjectStore.cpp" />
     <ClCompile Include="FA2sp\MapObjects\ObjectIni.cpp" />
     <ClCompile Include="FA2sp\MapObjects\Host.cpp" />

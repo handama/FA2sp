@@ -271,6 +271,20 @@ bool SaveMapExt::SaveMapSilent(FString filepath, bool panic)
 bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, int previewOption, bool showDialog, bool panic)
 {
     MapObjects::BeforeDocument(pINI);
+    if (pINI == &CINIExt::CurrentDocument)
+    {
+        MapObjects::LayerEdges foundations;
+        for (const auto& [pos, cell] : CMapDataExt::GetColdEntries())
+        {
+            const auto& layers = cell.Structures;
+            for (size_t i = 1; i < layers.size(); ++i)
+                foundations.emplace_back(layers[i - 1].first, layers[i].first);
+        }
+        for (const auto& pool : MapObjects::Current())
+            if (MapObjects::IsTechno(pool.Type()))
+                MapObjects::SaveLayerOrder(CINIExt::CurrentDocument(), pool,
+                    pool.Type() == MapObjects::Kind::Building ? std::move(foundations) : MapObjects::LayerEdges{});
+    }
     if (!panic)
     {
         SaveMapExt::ResetTimer();

@@ -1,5 +1,6 @@
 #include "CMcpServer.h"
 #include "CLuaConsole.h"
+#include "../../LogicObjects/Store.h"
 #include <httplib.h>
 #include <json.hpp>
 #include <thread>
@@ -964,6 +965,7 @@ bool CMcpServer::IsRunning()
 // Return empty string on failure.
 static std::string CaptureMapIniState()
 {
+    MapObjects::BeforeDocument(&CINIExt::CurrentDocument);
 	std::ostringstream oss;
     for (auto& section : CINIExt::CurrentDocument->Dict)
     {
@@ -1172,6 +1174,7 @@ void CMcpServer::HandleRunLua(MCPRequest* req)
     }
 
     {
+        Logic::Batch logic;
         VEHGuard guard(false);  // disable VEH during Lua execution
         if (IsDebuggerPresent())
         {
@@ -1238,18 +1241,6 @@ void CMcpServer::HandleRunLua(MCPRequest* req)
 
     REDRAW_IF(updateNode,      CMapData::Instance->UpdateFieldBasenodeData(FALSE));
 
-    REDRAW_IF(updateTrigger,   {
-        bool noEditor = true;
-        for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
-            if (CNewTrigger::Instance[i].GetHandle())
-            { noEditor = false; ::SendMessage(CNewTrigger::Instance[i].GetHandle(), 114514, 0, 0); }
-        if (noEditor) CMapDataExt::UpdateTriggers();
-    });
-
-    REDRAW_IF(updateAITrigger, { if (CNewAITrigger::GetHandle()) ::SendMessage(CNewAITrigger::GetHandle(), 114514, 0, 0); });
-    REDRAW_IF(updateScript,    { if (CNewScript::GetHandle())    ::SendMessage(CNewScript::GetHandle(), 114514, 0, 0); });
-    REDRAW_IF(updateTeam,      { if (CNewTeamTypes::GetHandle())  ::SendMessage(CNewTeamTypes::GetHandle(), 114514, 0, 0); });
-    REDRAW_IF(updateTaskforce, { if (CNewTaskforce::GetHandle())  ::SendMessage(CNewTaskforce::GetHandle(), 114514, 0, 0); });
     REDRAW_IF(updateVariable,  { if (CNewLocalVariables::GetHandle()) ::SendMessage(CNewLocalVariables::GetHandle(), 114514, 0, 0); });
 
     REDRAW_IF(updateMinimap,   {
@@ -1822,6 +1813,7 @@ static void ExecuteLuaScript(MCPRequest* req)
 
     auto& Lua = CLuaConsole::Lua;
     {
+        Logic::Batch logic;
         VEHGuard guard(false);  // disable VEH during Lua execution
         try
         {

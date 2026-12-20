@@ -144,7 +144,6 @@ std::vector<LatInfo> CMapDataExt::Tile_to_lat;
 std::set<int> CMapDataExt::Lat_releated_sets;
 std::map<int, std::vector<int>> CMapDataExt::Same_Smooth_tile_lats;
 std::vector<int> CMapDataExt::TileSet_starts;
-FHashMap<std::shared_ptr<Trigger>> CMapDataExt::Triggers;
 std::vector<TubeData> CMapDataExt::Tubes;
 std::unordered_map<int, TileAnimation> CMapDataExt::TileAnimations;
 FHashMap<RemapColor> CMapDataExt::Colors;
@@ -868,29 +867,7 @@ void CMapDataExt::AddCellTagExt(const char* lpTag, int dwPos)
 
 void CMapDataExt::UpdateTriggers()
 {
-	CMapDataExt::Triggers.clear();
-	FMap<FString> TagMap;
-	if (auto pSection = CINIExt::CurrentDocument().GetSection("Tags"))
-	{
-		for (auto& kvp : pSection->GetEntities())
-		{
-			auto tagAtoms = FString::SplitString(kvp.second);
-			if (tagAtoms.size() < 3) continue;
-			if (TagMap.find(tagAtoms[2]) == TagMap.end())
-				TagMap[tagAtoms[2]] = kvp.first;
-		}
-	}
-	if (auto pSection = CINIExt::CurrentDocument->GetSection("Triggers")) {
-		for (const auto& pair : pSection->GetEntities()) {
-			std::shared_ptr<Trigger> trigger(Trigger::create(pair.first, &TagMap));
-			if (!trigger) {
-				continue;
-			}
-			if (CMapDataExt::Triggers.find(pair.first) == CMapDataExt::Triggers.end()) {
-				CMapDataExt::Triggers[pair.first] = std::move(trigger);
-			}
-		}
-	}    
+	Logic::Current();
 	if (TriggerSort::Instance.IsVisible())
 	{
 		TriggerSort::Instance.LoadAllTriggers();
@@ -905,49 +882,9 @@ void CMapDataExt::UpdateTriggers()
 	}
 }
 
-FString CMapDataExt::AddTrigger(std::shared_ptr<Trigger> trigger) {
-	if (!trigger) {
-		return "";
-	}
-	FString id = trigger->ID;
-	CMapDataExt::Triggers[id] = std::move(trigger);
-	return id;
-}
-
-FString CMapDataExt::AddTrigger(FString id) {
-	std::shared_ptr<Trigger> trigger(Trigger::create(id));
-
-	if (!trigger) {
-		return "";
-	}
-
-	CMapDataExt::Triggers[id] = std::move(trigger);
-	return id;
-}
-
-std::shared_ptr<Trigger> CMapDataExt::GetTrigger(FString id) {
-	auto it = CMapDataExt::Triggers.find(id);
-	if (it != Triggers.end()) {
-		return it->second;
-	}
-	return nullptr;
-}
-
-void CMapDataExt::DeleteTrigger(FString id)
+std::shared_ptr<Trigger> CMapDataExt::GetTrigger(FString id)
 {
-	auto it = CMapDataExt::Triggers.find(id);
-	if (it != CMapDataExt::Triggers.end()) {
-		CMapDataExt::Triggers.erase(it);
-	}
-}
-
-void CMapDataExt::ReloadTrigger(const FString& id)
-{
-	auto it = Triggers.find(id);
-	if (it != Triggers.end()) {
-		auto atoms = FString::SplitString(CINIExt::CurrentDocument->GetString("Triggers", id));
-		it->second->LoadFromMap(id, atoms);
-	}
+    return Logic::Current().Edit<Trigger>(id);
 }
 
 bool CMapDataExt::IsTileIntact(int x, int y, int startX, int startY, int right, int bottom)
@@ -1933,100 +1870,8 @@ bool CMapDataExt::IsValidTileSet(int tileset, bool allowToPlace)
 
 ppmfc::CString CMapDataExt::GetAvailableIndex(EIndexType type)
 {
-	if (!ExtConfigs::UseSeparateIndexing)
-		type = EIndexType::Generic;
-
-	auto v = VEHGuard(false);
-	auto& ini = CINIExt::CurrentDocument;
-	const int initNumber = 1000000;
-
-	const char* suffix = "";
-	switch (type) {
-	case EIndexType::Trigger:   suffix = "TR"; break;
-	case EIndexType::Tag:       suffix = "TG"; break;
-	case EIndexType::Script:    suffix = "SC"; break;
-	case EIndexType::Team:      suffix = "TM"; break;
-	case EIndexType::TaskForce: suffix = "TF"; break;
-	case EIndexType::AITrigger: suffix = "AT"; break;
-	default: break;
-	}
-
-	struct SectionInfo { const char* name; bool idIsKey; };
-	const std::vector<SectionInfo> allSections = {
-		{"ScriptTypes", false}, {"TaskForces", false}, {"TeamTypes", false},
-		{"Triggers", true},     {"Events", true},     {"Tags", true},
-		{"Actions", true},      {"AITriggerTypes", true}
-	};
-
-	std::unordered_set<std::string> usedIDs;
-	int maxID = 0;
-
-	auto extractNumber = [suffix](const std::string& id) -> int {
-		if (suffix && *suffix) {
-			size_t dash = id.find('-');
-			if (dash != std::string::npos) {
-				if (id.substr(dash + 1) != suffix)
-					return -1;
-				try { return std::stoi(id.substr(0, dash)); }
-				catch (...) { return -1; }
-			}
-		}
-		else {
-			if (id.find('-') == std::string::npos) {
-				try { return std::stoi(id); }
-				catch (...) { return -1; }
-			}
-		}
-		return -1;
-	};
-
-	for (const auto& sec : allSections) {
-		if (auto pSection = ini->GetSection(sec.name)) {
-			for (const auto& [k, v] : pSection->GetEntities()) {
-				std::string id = sec.idIsKey ? k.GetString() : v.GetString();
-				usedIDs.insert(id);
-				int val = extractNumber(id);
-				if (val >= 0) maxID = std::max(maxID, val);
-			}
-		}
-		for (const auto& [section, _] : ini->Dict) {
-			usedIDs.insert(section.GetString());
-		}
-	}
-
-	if (ExtConfigs::UseSequentialIndexing) {
-		int nextID = (maxID >= initNumber) ? maxID + 1 : initNumber;
-		char idBuffer[9];
-		while (true) {
-			std::sprintf(idBuffer, "%08d", nextID);
-			std::string fullID = idBuffer;
-			if (suffix && *suffix) {
-				fullID += "-";
-				fullID += suffix;
-			}
-			if (usedIDs.find(fullID) == usedIDs.end()) {
-				return fullID.c_str();
-			}
-			++nextID;
-		}
-	}
-
-	int candidate = initNumber;
-	char idBuffer[9];
-	while (true) {
-		std::sprintf(idBuffer, "%08d", candidate);
-		std::string fullID = idBuffer;
-		if (suffix && *suffix) {
-			fullID += "-";
-			fullID += suffix;
-		}
-		if (usedIDs.find(fullID) == usedIDs.end() && !ini->SectionExists(fullID.c_str())) {
-			return fullID.c_str();
-		}
-		++candidate;
-	}
-
-	return "";
+    const auto kind = ExtConfigs::UseSeparateIndexing ? static_cast<Logic::Kind>(type) : Logic::Kind::Count;
+    return Logic::Current().AvailableID(kind, ExtConfigs::UseSequentialIndexing);
 }
 
 void CMapDataExt::UpdateMapSectionIndicies(const ppmfc::CString& lpSection)
@@ -2872,7 +2717,7 @@ void CMapDataExt::MakeMixedRecord(int left, int top, int right, int bottom, int 
     CommitMixedRecord(std::move(record));
 }
 
-void CMapDataExt::CommitMixedRecord(std::unique_ptr<MixedRecord> record)
+void CMapDataExt::CommitHistory(std::unique_ptr<HistoryRecord> record)
 {
     auto pThis = GetExtension();
 	// always erase following

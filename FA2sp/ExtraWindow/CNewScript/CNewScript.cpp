@@ -1,4 +1,5 @@
 #include "CNewScript.h"
+#include "../LogicRowList.h"
 #include "../../Miscs/Hooks.INI.h"
 #include "../../FA2sp.h"
 #include "../../Helpers/Translations.h"
@@ -187,6 +188,7 @@ void CNewScript::Initialize(HWND& hWnd)
     }
 
     vcbSelectedScript.Attach(hSelectedScript, false);
+    vcbSelectedScript.BindEditor(SelectedScriptIndex, [] { OnSelchangeScript(); });
     vcbSelectedScript.EnableSortMenu("ComboSort.ScriptEditor.SelectedScript", "SortByLabelName.Script");
     vcbActionType.Attach(hActionType);
     vcbActionType.SetAutoSearchRestriction(&ExtConfigs::SearchCombobox_AllowNonParams);
@@ -207,8 +209,6 @@ void CNewScript::Update(HWND& hWnd)
     ShowWindow(m_hwnd, SW_SHOW);
     SetWindowPos(m_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
 
-    if (ScriptSort::Instance.IsVisible())
-        ScriptSort::Instance.LoadAllTriggers();
 
     int idx = 0;
     
@@ -351,7 +351,6 @@ LRESULT CALLBACK CNewScript::DragDotProc(HWND hWnd, UINT message, WPARAM wParam,
                     InvalidateRect(hDragPoint, nullptr, TRUE);            
 
                     vcbSelectedScript.SetItemColors(SelectedScriptIndex, cc.rgbResult);
-                    CNewTeamTypes::ScriptListChanged = true;
                 }
 			}     
             return 0;
@@ -481,11 +480,6 @@ LRESULT CALLBACK CNewScript::DragDotProc(HWND hWnd, UINT message, WPARAM wParam,
                 if (CNewTeamTypes::CurrentTeamID != "")
                 {
                     auto idx = ExtraWindow::FindCBStringExactStart(target.hWnd, scriptID);
-                    if (idx == CB_ERR)
-                    {
-                        CNewTeamTypes::OnDropdownScript();
-                        idx = ExtraWindow::FindCBStringExactStart(target.hWnd, scriptID);
-                    }
                     if (idx != CB_ERR)
                     {
                         SendMessage(target.hWnd, CB_SETCURSEL, idx, NULL);
@@ -616,6 +610,7 @@ LRESULT CALLBACK CNewScript::ListBoxSubclassProc(HWND hWnd, UINT message, WPARAM
 
 BOOL CALLBACK CNewScript::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
+    TempValueHolder<HWND> origin(VirtualComboBoxEx::EditingWindow, hWnd);
     switch (Msg)
     {
     case WM_ACTIVATE:
@@ -705,15 +700,9 @@ BOOL CALLBACK CNewScript::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lPa
             {
                 if (SelectedScriptIndex < 0)
                     break;
-                CNewTeamTypes::ScriptListChanged = true;
                 char buffer[512]{ 0 };
                 GetWindowText(hName, buffer, 511);
-                map.WriteString(CurrentScriptID, "Name", buffer);
-
-                FString name = ExtraWindow::FormatTriggerDisplayName(CurrentScriptID, buffer);
-
-                vcbSelectedScript.ReplaceString(SelectedScriptIndex, name, ExtraWindow::GetTriggerColor(CurrentScriptID));
-                vcbSelectedScript.SetCurSel(SelectedScriptIndex);
+                Logic::Modify<Logic::Script>(CurrentScriptID, [&](auto& item) { item.Name = buffer; });
             }
             break;
         case Controls::ActionType:
@@ -838,210 +827,108 @@ void CNewScript::OnSelchangeActionListbox()
     UpdateActionAndParam(-1, idx);
 }
 
+namespace
+{
+    FString ScriptLabel(const Logic::ScriptLine& line, int index)
+    {
+        const FString action = std::to_string(line.Action);
+        FString text = "[" + FString(std::to_string(index + 1)) + "] : " + action + " - ";
+        if (!CNewScript::ActionHasExtraParam[action]) text += line.Argument;
+        else if (CNewScript::ActionIsStringParam[action])
+            text += "(" + line.Argument + ", " + line.Extra.value_or("") + ")";
+        else
+        {
+            FString pair;
+            pair.Format("(%d, %d)", LOWORD(line.Number), HIWORD(line.Number));
+            text += pair;
+        }
+        auto description = FString::GetParam(CINI::FAData->GetString(
+            ExtraWindow::GetTranslatedSectionName("ScriptsRA2"), action,
+            action + " - MISSING,0,1,0,MISSING"), 0);
+        FString::TrimIndexElse(description);
+        FString::TrimIndexElse(description);
+        return text + "\t" + description;
+    }
+
+    template<class Fn> void EditScriptLines(const FString& id, Fn edit)
+    {
+        Logic::Modify<Logic::Script>(id, [&](auto& script) {
+            auto& lines = script.Lines;
+            auto end = std::find_if(lines.begin(), lines.end(), [](auto& line) { return line.Slot >= 50; });
+            std::vector<Logic::ScriptLine> rows(lines.begin(), end);
+            edit(rows);
+            int slot = 0;
+            for (auto& line : rows) line.Slot = slot++;
+            rows.insert(rows.end(), end, lines.end());
+            lines = std::move(rows);
+        });
+    }
+
+    void DeleteScriptLines(const FString& id, const std::vector<int>& selected)
+    {
+        EditScriptLines(id, [&](auto& rows) {
+            for (auto i = selected.rbegin(); i != selected.rend(); ++i)
+                if (*i >= 0 && *i < rows.size()) rows.erase(rows.begin() + *i);
+        });
+    }
+}
+
 void CNewScript::OnSelchangeActionExtraParam(bool edited)
 {
-    if (SelectedScriptIndex < 0 || SendMessage(hActionsListBox, LB_GETCARETINDEX, NULL, NULL) < 0)
-        return;
-    int idx = SendMessage(hActionsListBox, LB_GETCARETINDEX, 0, NULL);
-    FString key;
-    key.Format("%d", idx);
-    auto value = map.GetString(CurrentScriptID, key);
-    auto atoms = FString::SplitString(value, 1);
-    if (!ActionHasExtraParam[atoms[0]])
-        return;
-
-    FString text = vcbActionExtraParam.GetSelectedText(edited);
-    if (text.empty())
-        return;
-
-    if (ActionIsStringParam[atoms[0]])
-        ExtraWindow::TrimStringIndex(text);
-    else
-        FString::TrimIndex(text);
-    if (text == "")
-        text = "0";
-
-    text.Replace(",", "");
-
-    int ActionParam = atoi(atoms[1]);
-
-    if (ActionIsStringParam[atoms[0]])
-    {
-        auto atoms = FString::SplitString(value, 2);
-        auto& param = atoms[1];
-        auto extraParam = text;
-
-        value.Format("%s,%s,%s", atoms[0], param, extraParam);
-        map.WriteString(CurrentScriptID, key, value);
-        text.Format("[%s] : %s - (%s, %s)", GetOneBasedIndex(key), atoms[0], param, extraParam);
-    }
-    else
-    {
-        int extraParam = atoi(text);
-
-        int low = LOWORD(ActionParam);
-        WORD high = extraParam;
-        int newParam = MAKELONG(low, high);
-        value.Format("%s,%d", atoms[0], newParam);
-        map.WriteString(CurrentScriptID, key, value);
-        text.Format("[%s] : %s - (%d, %d)", GetOneBasedIndex(key), atoms[0], low, high);
-    }
-
-    FString actionName = FString::SplitString(fadata.GetString(ExtraWindow::GetTranslatedSectionName("ScriptsRA2"), atoms[0], atoms[0] + " - MISSING,0,1,0,MISSING"))[0];
-    FString::TrimIndexElse(actionName);
-    FString::TrimIndexElse(actionName);
-
-    FString tmp = text;
-    text.Format("%s\t%s", tmp, actionName);
-
-    SendMessage(hActionsListBox, LB_DELETESTRING, idx, NULL);
-    SendMessage(hActionsListBox, LB_INSERTSTRING, idx, (LPARAM)(LPCSTR)text); 
-    SetListBoxSel(idx);
-
-    UpdateScriptPath();
+    EditAction(2, edited);
 }
 
 void CNewScript::OnSelchangeActionParam(bool edited)
 {
-    if (SelectedScriptIndex < 0 || SendMessage(hActionsListBox, LB_GETCARETINDEX, NULL, NULL) < 0)
-        return;
-
-    FString text = vcbActionParam.GetSelectedText(edited);
-    if (text.empty())
-        return;
-
-    int idx = SendMessage(hActionsListBox, LB_GETCARETINDEX, 0, NULL);
-    FString key;
-    key.Format("%d", idx);
-    auto value = map.GetString(CurrentScriptID, key);
-    auto atoms = FString::SplitString(value, 1);
-
-    if (ActionIsStringParam[atoms[0]])
-        ExtraWindow::TrimStringIndex(text);
-    else
-        FString::TrimIndex(text);
-    if (text == "")
-        text = "0";
-
-    text.Replace(",", "");
-
-    if (ActionIsStringParam[atoms[0]])
-    {
-        auto param = text;
-        if (ActionHasExtraParam[atoms[0]])
-        {
-            auto atoms = FString::SplitString(value, 2);
-            value.Format("%s,%s,%s", atoms[0], param, atoms[2]);
-            map.WriteString(CurrentScriptID, key, value);
-            text.Format("[%s] : %s - (%s, %s)", GetOneBasedIndex(key), atoms[0], param, atoms[2]);
-        }
-        else
-        {
-            value.Format("%s,%s", atoms[0], param);
-            map.WriteString(CurrentScriptID, key, value);
-            text.Format("[%s] : %s - %s", GetOneBasedIndex(key), atoms[0], param);
-        }
-    }
-    else
-    {
-        int param = atoi(text);
-        if (ActionHasExtraParam[atoms[0]])
-        {
-            int actionParam = atoi(atoms[1]);
-            WORD low = param;
-            int high = HIWORD(actionParam);
-            int newParam = MAKELONG(low, high);
-            value.Format("%s,%d", atoms[0], newParam);
-            map.WriteString(CurrentScriptID, key, value);
-            text.Format("[%s] : %s - (%d, %d)", GetOneBasedIndex(key), atoms[0], low, high);
-        }
-        else
-        {
-            value.Format("%s,%d", atoms[0], param);
-            map.WriteString(CurrentScriptID, key, value);
-            text.Format("[%s] : %s - %d", GetOneBasedIndex(key), atoms[0], param);
-        }
-    }
-
-    FString actionName = FString::SplitString(fadata.GetString(ExtraWindow::GetTranslatedSectionName("ScriptsRA2"), atoms[0], atoms[0] + " - MISSING,0,1,0,MISSING"))[0];
-    FString::TrimIndexElse(actionName);
-    FString::TrimIndexElse(actionName);
-    FString tmp = text;
-    text.Format("%s\t%s", tmp, actionName);
-
-    SendMessage(hActionsListBox, LB_DELETESTRING, idx, NULL);
-    SendMessage(hActionsListBox, LB_INSERTSTRING, idx, (LPARAM)(LPCSTR)text);
-    SetListBoxSel(idx);
-
-    UpdateScriptPath();
+    EditAction(1, edited);
 }
 
 void CNewScript::OnSelchangeActionType(bool edited)
 {
-    if (SelectedScriptIndex < 0 || SendMessage(hActionsListBox, LB_GETCARETINDEX, NULL, NULL) < 0)
-        return;
+    EditAction(0, edited);
+}
 
-    FString text = vcbActionType.GetSelectedText(edited);
-    if (text.empty())
-        return;
-
-    FString::TrimIndex(text);
-    if (text == "")
-        text = "0";
-
-    text.Replace(",", "");
-
-    int idx = SendMessage(hActionsListBox, LB_GETCARETINDEX, 0, NULL);
-    FString key;
-    key.Format("%d", idx);
-    int actionIdx = atoi(text);
-    auto value = map.GetString(CurrentScriptID, key);
-    auto atoms = FString::SplitString(value, 1);
-    value.Format("%s,%s", text, atoms[1]);
-
-    map.WriteString(CurrentScriptID, key, value);
-
-    value = map.GetString(CurrentScriptID, key);
-    atoms = FString::SplitString(value, 1);
-
-    if (ActionIsStringParam[atoms[0]])
-    {
-        if (ActionHasExtraParam[atoms[0]])
+void CNewScript::EditAction(int field, bool edited)
+{
+    const auto script = Logic::Get<Logic::Script>(CurrentScriptID);
+    int index = SendMessage(hActionsListBox, LB_GETCARETINDEX, 0, 0);
+    if (!script || index < 0 || index >= script->Lines.size()) return;
+    auto& combo = field == 0 ? vcbActionType : field == 1 ? vcbActionParam : vcbActionExtraParam;
+    FString value = combo.GetSelectedText(edited);
+    if (value.empty()) return;
+    const FString opcode = std::to_string(script->Lines[index].Action);
+    const bool string = ActionIsStringParam[opcode];
+    const bool packed = ActionHasExtraParam[opcode];
+    if (field == 2 && !packed) return;
+    if (field && string) ExtraWindow::TrimStringIndex(value);
+    else FString::TrimIndex(value);
+    value.Replace(",", "");
+    if (value.empty()) value = "0";
+    Logic::Modify<Logic::Script>(CurrentScriptID, [&](auto& s) {
+        auto& line = s.Lines[index];
+        if (!field)
         {
-            auto atoms = FString::SplitString(value, 2);
-            text.Format("[%s] : %s - (%s, %s)", GetOneBasedIndex(key), atoms[0], atoms[1], atoms[2]);
+            if (line.Action != atoi(value)) line.Extra.reset();
+            line.Action = atoi(value);
+        }
+        else if (string)
+        {
+            if (field == 2) line.Extra = value;
+            else line.Argument = value;
         }
         else
         {
-            text.Format("[%s] : %s - %s", GetOneBasedIndex(key), atoms[0], atoms[1]);
+            int number = atoi(value);
+            if (packed)
+                number = field == 2 ? MAKELONG(LOWORD(line.Number), number) : MAKELONG(number, HIWORD(line.Number));
+            line.Argument = std::to_string(number);
         }
-    }
-    else
-    {
-        if (ActionHasExtraParam[atoms[0]])
-        {
-            int actionParam = atoi(atoms[1]);
-            int low = LOWORD(actionParam);
-            int high = HIWORD(actionParam);
-            text.Format("[%s] : %s - (%d, %d)", GetOneBasedIndex(key), atoms[0], low, high);
-        }
-        else
-        {
-            text.Format("[%s] : %s - %s", GetOneBasedIndex(key), atoms[0], atoms[1]);
-        }
-    }
-
-    FString actionName = FString::SplitString(fadata.GetString(ExtraWindow::GetTranslatedSectionName("ScriptsRA2"), atoms[0], atoms[0] + " - MISSING,0,1,0,MISSING"))[0];
-    FString::TrimIndexElse(actionName);
-    FString::TrimIndexElse(actionName);
-    FString tmp = text;
-    text.Format("%s\t%s", tmp, actionName);
-
-    SendMessage(hActionsListBox, LB_DELETESTRING, idx, NULL);
-    SendMessage(hActionsListBox, LB_INSERTSTRING, idx, (LPARAM)(LPCSTR)text);
-    SetListBoxSel(idx);
-
-    UpdateActionAndParam(actionIdx, -1, false);
+    });
+    const auto& line = script->Lines[index];
+    SendMessage(hActionsListBox, LB_DELETESTRING, index, 0);
+    SendMessage(hActionsListBox, LB_INSERTSTRING, index, (LPARAM)ScriptLabel(line, index));
+    SetListBoxSel(index);
+    if (field == 0) UpdateActionAndParam(line.Action, index, false);
     UpdateScriptPath();
 }
 
@@ -1073,8 +960,9 @@ void CNewScript::OnSelchangeScript(bool edited, int specificIdx)
         return;
     }
 
-    FString pID = vcbSelectedScript.GetItemText(SelectedScriptIndex);
-    FString::TrimIndex(pID);
+    auto selectedObject = Logic::Current().Resolve(vcbSelectedScript.ObjectAt(SelectedScriptIndex));
+    if (!selectedObject) return;
+    const FString pID = selectedObject->ID;
 
     CurrentScriptID = pID;
     InvalidateRect(hDragPoint, nullptr, TRUE);
@@ -1092,87 +980,12 @@ void CNewScript::OnSelchangeScript(bool edited, int specificIdx)
         ::SendMessage(CSearhReference::GetHandle(), 114515, 0, 0);
     }
 
-    while (SendMessage(hActionsListBox, LB_DELETESTRING, 0, NULL) != CB_ERR);
-    if (auto pScript = map.GetSection(pID))
-    {
-        auto name = map.GetString(pID, "Name");
-		AutoChangeName = true;
-        SendMessage(hName, WM_SETTEXT, 0, (LPARAM)name.GetString());
-		AutoChangeName = false;
-
-        std::vector<FString> sortedList;
-        for (int i = 0; i < 50; i++)
-        {
-            FString key;
-            key.Format("%d", i);
-            auto value = map.GetString(pID, key);
-            if (value != "")
-            {
-                if (FString::SplitString(value).size() >= 2)
-                    sortedList.push_back(value);
-            }
-            map.DeleteKey(pID, key);
-        }
-        int i = 0;
-        for (auto& value : sortedList)
-        {
-            auto atoms = FString::SplitString(value, 1);
-            FString text;
-            FString key;
-            key.Format("%d", i);
-
-            if (ActionIsStringParam[atoms[0]])
-            {
-                if (ActionHasExtraParam[atoms[0]])
-                {
-                    auto atoms = FString::SplitString(value, 2);
-                    text.Format("[%s] : %s - (%s, %s)", GetOneBasedIndex(key), atoms[0], atoms[1], atoms[2]);
-                }
-                else
-                {
-                    text.Format("[%s] : %s - %s", GetOneBasedIndex(key), atoms[0], atoms[1]);
-                }
-            }
-            else
-            {
-                if (ActionHasExtraParam[atoms[0]])
-                {
-                    int param = atoi(atoms[1]);
-                    int low = LOWORD(param);
-                    int high = HIWORD(param);
-                    text.Format("[%s] : %s - (%d, %d)", GetOneBasedIndex(key), atoms[0], low, high);
-                }
-                else
-                {
-                    text.Format("[%s] : %s - %s", GetOneBasedIndex(key), atoms[0], atoms[1]);
-                }
-            }
-
-
-            FString actionName = FString::SplitString(fadata.GetString(ExtraWindow::GetTranslatedSectionName("ScriptsRA2"), atoms[0], atoms[0] + " - MISSING,0,1,0,MISSING"))[0];
-            FString::TrimIndexElse(actionName);
-            FString::TrimIndexElse(actionName);
-            FString tmp = text;
-            text.Format("%s\t%s", tmp, actionName);
-            
-            SendMessage(hActionsListBox, LB_ADDSTRING, 0, (LPARAM)(LPCSTR)text);
-            map.WriteString(pID, key, value);
-            i++;
-        }
-    }
-    else
-    {
-        clear();
-    }
-    if (specificIdx > -1)
-    {
-        while (specificIdx >= SendMessage(hActionsListBox, LB_GETCOUNT, NULL, NULL))
-            specificIdx--;
-        SetListBoxSel(specificIdx);
-    }
-    else
-        if (SendMessage(hActionsListBox, LB_GETCOUNT, NULL, NULL) > 0)
-            SetListBoxSel(0);
+    static LogicRowList rowList;
+    const auto script = std::static_pointer_cast<Logic::Script>(selectedObject);
+    AutoChangeName = true;
+    SendMessage(hName, WM_SETTEXT, 0, (LPARAM)script->Name);
+    AutoChangeName = false;
+    rowList.Fill(hActionsListBox, script->Id, script->Lines, 50, specificIdx, ScriptLabel);
 
     OnSelchangeActionListbox();
 
@@ -1181,8 +994,6 @@ void CNewScript::OnSelchangeScript(bool edited, int specificIdx)
 
 void CNewScript::OnClickNewScript()
 {
-    CNewTeamTypes::ScriptListChanged = true;
-    auto key = CINI::GetAvailableKey("ScriptTypes");
     auto value = CMapDataExt::GetAvailableIndex(EIndexType::Script);
     FString buffer2;
 
@@ -1190,14 +1001,15 @@ void CNewScript::OnClickNewScript()
     if (ScriptSort::CreateFromScriptSort)
         newName = ScriptSort::Instance.GetCurrentPrefix();
     newName += "New script";
-    map.WriteString("ScriptTypes", key, value);
-    map.WriteString(value, "Name", newName);
+    Logic::Script item;
+    item.ID = value;
+    item.Name = newName;
+    Logic::Current().Put(item);
 
     ExtraWindow::SortTeams(vcbSelectedScript, "ScriptTypes", SelectedScriptIndex, value);
 
     OnSelchangeScript();
     
-    ScriptSort::Instance.AddTrigger(value);
 }
 
 void CNewScript::OnClickDelScript(HWND& hWnd)
@@ -1205,7 +1017,6 @@ void CNewScript::OnClickDelScript(HWND& hWnd)
     if (SelectedScriptIndex < 0)
         return;
 
-    CNewTeamTypes::ScriptListChanged = true;
     int result = MessageBox(hWnd,
         Translations::TranslateOrDefault("ScriptDelWarn", "Are you sure to delete this ScriptType? Don't forget to delete any references to this ScriptType"),
         Translations::TranslateOrDefault("ScriptDelTitle", "Delete ScriptType"), MB_YESNO | MB_ICONQUESTION);
@@ -1213,29 +1024,15 @@ void CNewScript::OnClickDelScript(HWND& hWnd)
     if (result == IDNO)
         return;
 
-    map.DeleteSection(CurrentScriptID);
-    std::vector<FString> deteleKeys;
-    if (auto pSection = map.GetSection("ScriptTypes"))
-    {
-        for (auto& pair : pSection->GetEntities())
-        {
-            if (CurrentScriptID == pair.second)
-                deteleKeys.push_back(pair.first);
-        }
-    }
-    for (auto& key : deteleKeys)
-        map.DeleteKey("ScriptTypes", key);
-
     int idx = SelectedScriptIndex;
-    SendMessage(hSelectedScript, CB_DELETESTRING, idx, NULL);
+    Logic::Current().Remove(Logic::Kind::Script, CurrentScriptID);
+    ExtraWindow::LoadMapLabelChoices(vcbSelectedScript, "ScriptTypes");
     if (idx >= SendMessage(hSelectedScript, CB_GETCOUNT, NULL, NULL))
         idx--;
     if (idx < 0)
         idx = 0;
     SendMessage(hSelectedScript, CB_SETCURSEL, idx, NULL);
     OnSelchangeScript();
-    if (ScriptSort::Instance.IsVisible())
-        ScriptSort::Instance.LoadAllTriggers();
 }
 
 void CNewScript::OnClickCloScript(HWND& hWnd)
@@ -1244,36 +1041,13 @@ void CNewScript::OnClickCloScript(HWND& hWnd)
         return;
     if (SendMessage(hSelectedScript, CB_GETCOUNT, NULL, NULL) > 0 && SelectedScriptIndex >= 0)
     {
-        auto key = CINI::GetAvailableKey("ScriptTypes");
-        auto value = CMapDataExt::GetAvailableIndex(EIndexType::Script);
-
-        CINIExt::CurrentDocument->WriteString("ScriptTypes", key, value);
-
-        auto oldname = CINIExt::CurrentDocument->GetString(CurrentScriptID, "Name", "New script");
-        FString newName = ExtraWindow::GetCloneName(oldname);
-
-        CINIExt::CurrentDocument->WriteString(value, "Name", newName);
-        CNewTeamTypes::ScriptListChanged = true;
-
-        auto copyitem = [&value](FString key)
-            {
-                if (auto ppStr = map.TryGetString(CurrentScriptID, key)) {
-                    FString str = *ppStr;
-                    str.Trim();
-                    map.WriteString(value, key, str);
-                }
-            };
-        FString buffer;
-        for (int i = 0; i < 50; i++)
-        {
-            buffer.Format("%d", i);
-            copyitem(buffer);
-        }
-        ExtraWindow::SetTriggerColor(value, ExtraWindow::GetTriggerColor(CurrentScriptID));
+        const auto item = Logic::Get<Logic::Script>(CurrentScriptID);
+        if (!item) return;
+        const auto value = CMapDataExt::GetAvailableIndex(EIndexType::Script);
+        Logic::Current().Clone(Logic::Kind::Script, item->ID, value, ExtraWindow::GetCloneName(item->Name));
         ExtraWindow::SortTeams(vcbSelectedScript, "ScriptTypes", SelectedScriptIndex, value);
 
         OnSelchangeScript();
-        ScriptSort::Instance.AddTrigger(value);
     }
 }
 
@@ -1285,154 +1059,36 @@ void CNewScript::OnClickAddAction(HWND& hWnd)
     if (count >= 50)
         return;
 
-    char buffer[512]{ 0 };
-    FString text;
-    FString keyThis;
-    if (bInsert)
-    {
-        int idx = SendMessage(hActionsListBox, LB_GETCARETINDEX, 0, NULL);
-        if (idx >= 0)
-        {
-            std::vector<FString> sortedList;
-            for (int i = 0; i < 50; i++)
-            {
-                FString key;
-                key.Format("%d", i);
-                auto value = map.GetString(CurrentScriptID, key);
-                if (value != "")
-                {
-                    if (FString::SplitString(value).size() == 2)
-                        sortedList.push_back(value);
-                }
-                map.DeleteKey(CurrentScriptID, key);
-            }
-            if (idx < sortedList.size())
-            {
-                auto it = sortedList.begin() + idx;
-                sortedList.insert(it, "0,0");
-                int i = 0;
-                for (auto& value : sortedList)
-                {
-                    auto atoms = FString::SplitString(value, 1);
-                    FString text;
-                    FString key;
-                    key.Format("%d", i);
-                    map.WriteString(CurrentScriptID, key, value);
-                    i++;
-                }
-
-                OnSelchangeScript(false, idx);
-            }
-        }    
-    }
-    else
-    {
-        keyThis.Format("%d", count);
-        map.WriteString(CurrentScriptID, keyThis, "0,0");
-
-        text.Format("[%s] : %s - %s", GetOneBasedIndex(keyThis), "0", "0");
-        FString actionName = FString::SplitString(fadata.GetString(ExtraWindow::GetTranslatedSectionName("ScriptsRA2"), "0"))[0];
-        actionName = FString::ReplaceSpeicalString(actionName);
-        FString::TrimIndexElse(actionName);
-        FString::TrimIndexElse(actionName);
-        FString tmp = text;
-        text.Format("%s\t%s", tmp, actionName);
-
-        SendMessage(hActionsListBox, LB_INSERTSTRING, count, (LPARAM)(LPCSTR)text);
-        SetListBoxSel(count);
-    }
-    OnSelchangeActionListbox();
+    int index = bInsert ? (int)SendMessage(hActionsListBox, LB_GETCARETINDEX, 0, 0) : count;
+    if (index < 0 || index > count) index = count;
+    EditScriptLines(CurrentScriptID, [&](auto& rows) {
+        if (index <= rows.size()) rows.insert(rows.begin() + index, Logic::ScriptLine{index, 0, "0"});
+    });
+    OnSelchangeScript(false, index);
     UpdateScriptPath();
 }
 
 void CNewScript::OnClickCloneAction(HWND& hWnd)
 {
-    if (SelectedScriptIndex < 0 || SendMessage(hActionsListBox, LB_GETCARETINDEX, NULL, NULL) < 0)
-        return;
-    int count = SendMessage(hActionsListBox, LB_GETCOUNT, 0, NULL);
-    if (count >= 50)
-        return;
-
-    char buffer[512]{ 0 };
-    if (bInsert)
-    {
-        int idx = SendMessage(hActionsListBox, LB_GETCARETINDEX, 0, NULL);
-        if (idx < 0) return;
-
-        FString text;
-        FString key2;
-        key2.Format("%d", idx);
-
-        auto copied = map.GetString(CurrentScriptID, key2, "0,0");
-        std::vector<FString> sortedList;
-        for (int i = 0; i < 50; i++)
+    if (SelectedScriptIndex < 0) return;
+    std::vector<int> selected;
+    if (bInsert) selected.push_back((int)SendMessage(hActionsListBox, LB_GETCARETINDEX, 0, 0));
+    else GetListBoxSels(selected);
+    std::vector<int> copies;
+    EditScriptLines(CurrentScriptID, [&](auto& rows) {
+        for (int index : selected)
         {
-            FString key;
-            key.Format("%d", i);
-            auto value = map.GetString(CurrentScriptID, key);
-            if (value != "")
-            {
-                if (FString::SplitString(value).size() == 2)
-                    sortedList.push_back(value);
-            }
-            map.DeleteKey(CurrentScriptID, key);
-        }           
-        if (idx < sortedList.size())
-        {
-            auto it = sortedList.begin() + idx;
-            sortedList.insert(it, copied);
-            int i = 0;
-            for (auto& value : sortedList)
-            {
-                auto atoms = FString::SplitString(value, 1);
-                FString text;
-                FString key;
-                key.Format("%d", i);
-                map.WriteString(CurrentScriptID, key, value);
-                i++;
-            }
-
-            OnSelchangeScript(false, idx);
+            if (rows.size() >= 50 || index < 0 || index >= rows.size()) break;
+            auto clone = rows[index];
+            clone.Serial = 0;
+            const int target = bInsert ? index : static_cast<int>(rows.size());
+            rows.insert(rows.begin() + target, std::move(clone));
+            copies.push_back(target);
         }
-    }
-    else
-    {
-        std::vector<int> curSels;
-        GetListBoxSels(curSels);
-        FString value;
-        FString key;
-        FString key2;
-        FString text;
-        std::vector<int> addSels;
-        for (int i = 0; i < curSels.size(); ++i)
-        {
-            if (count >= 50) break;
-            key.Format("%d", curSels[i]);
-            key2.Format("%d", count);
-            value = map.GetString(CurrentScriptID, key, "0,0");
-            map.WriteString(CurrentScriptID, key2, value);
-
-            SendMessage(hActionsListBox, LB_GETTEXT, curSels[i], (LPARAM)buffer);
-            auto atoms = FString::SplitString(buffer, " ");
-            bool first = true;
-            for (auto& atom : atoms)
-            {
-                if (first)
-                {
-                    text.Format("[%s]", GetOneBasedIndex(key2));
-                    first = false;
-                }
-                else
-                    text += " " + atom;
-            }
-
-            SendMessage(hActionsListBox, LB_INSERTSTRING, count, (LPARAM)(LPCSTR)text);
-            addSels.push_back(count);
-            count++;
-        }
-        SetListBoxSels(addSels);
-    }
-    OnSelchangeActionListbox();
+    });
+    if (copies.empty()) return;
+    OnSelchangeScript(false, copies.front());
+    SetListBoxSels(copies);
     UpdateScriptPath();
 }
 
@@ -1448,17 +1104,9 @@ void CNewScript::OnClickDeleteAction(HWND& hWnd)
     std::vector<int> curSels;
     GetListBoxSels(curSels);
 
-    int index = 0;
-    for (auto rit = curSels.rbegin(); rit != curSels.rend(); ++rit)
-    {
-        index = *rit;
-        SendMessage(hActionsListBox, LB_DELETESTRING, index, NULL);
-        FString key;
-        key.Format("%d", index);
-        map.DeleteKey(CurrentScriptID, key);
-    }
-
-    OnSelchangeScript(false, index);
+    if (curSels.empty()) return;
+    DeleteScriptLines(CurrentScriptID, curSels);
+    OnSelchangeScript(false, curSels.front());
     UpdateScriptPath();
 }
 
@@ -1486,116 +1134,24 @@ void CNewScript::OnClickMoveupAction(HWND& hWnd, bool reverse)
             return;
     }
 
-    char buffer[512]{ 0 };
-
-    if (!reverse)
-    {
-        for (size_t i = 0; i < sels.size(); ++i)
+    EditScriptLines(CurrentScriptID, [&](auto& rows) {
+        if (reverse)
         {
-            int idx = sels[i];
-            int idx2 = idx - 1;
-
-            FString key, key2;
-            key.Format("%d", idx);
-            key2.Format("%d", idx2);
-
-            auto value = map.GetString(CurrentScriptID, key);
-            auto value2 = map.GetString(CurrentScriptID, key2);
-
-            map.WriteString(CurrentScriptID, key, value2);
-            map.WriteString(CurrentScriptID, key2, value);
-
-            FString text;
-
-            SendMessage(hActionsListBox, LB_GETTEXT, idx, (LPARAM)buffer);
-            auto atoms = FString::SplitString(buffer, " ");
-            bool first = true;
-            for (auto& atom : atoms)
+            for (auto it = sels.rbegin(); it != sels.rend(); ++it)
             {
-                if (first)
-                {
-                    text.Format("[%s]", GetOneBasedIndex(key2));
-                    first = false;
-                }
-                else
-                    text += " " + atom;
+                std::swap(rows[*it], rows[*it + 1]);
+                ++(*it);
             }
-            SendMessage(hActionsListBox, LB_DELETESTRING, idx2, 0);
-            SendMessage(hActionsListBox, LB_INSERTSTRING, idx2, (LPARAM)(LPCSTR)text);
-
-            SendMessage(hActionsListBox, LB_GETTEXT, idx2 + 1, (LPARAM)buffer);
-            atoms = FString::SplitString(buffer, " ");
-            first = true;
-            for (auto& atom : atoms)
-            {
-                if (first)
-                {
-                    text.Format("[%s]", GetOneBasedIndex(key));
-                    first = false;
-                }
-                else
-                    text += " " + atom;
-            }
-            SendMessage(hActionsListBox, LB_DELETESTRING, idx2 + 1, 0);
-            SendMessage(hActionsListBox, LB_INSERTSTRING, idx2 + 1, (LPARAM)(LPCSTR)text);
-
-            sels[i]--;
         }
-    }
-    else
-    {
-        for (int i = (int)sels.size() - 1; i >= 0; --i)
+        else
         {
-            int idx = sels[i];
-            int idx2 = idx + 1;
-
-            FString key, key2;
-            key.Format("%d", idx);
-            key2.Format("%d", idx2);
-
-            auto value = map.GetString(CurrentScriptID, key);
-            auto value2 = map.GetString(CurrentScriptID, key2);
-
-            map.WriteString(CurrentScriptID, key, value2);
-            map.WriteString(CurrentScriptID, key2, value);
-
-            FString text;
-
-            SendMessage(hActionsListBox, LB_GETTEXT, idx, (LPARAM)buffer);
-            auto atoms = FString::SplitString(buffer, " ");
-            bool first = true;
-            for (auto& atom : atoms)
+            for (auto& index : sels)
             {
-                if (first)
-                {
-                    text.Format("[%s]", GetOneBasedIndex(key2));
-                    first = false;
-                }
-                else
-                    text += " " + atom;
+                std::swap(rows[index], rows[index - 1]);
+                --index;
             }
-            SendMessage(hActionsListBox, LB_DELETESTRING, idx2, 0);
-            SendMessage(hActionsListBox, LB_INSERTSTRING, idx2, (LPARAM)(LPCSTR)text);
-
-            SendMessage(hActionsListBox, LB_GETTEXT, idx, (LPARAM)buffer);
-            atoms = FString::SplitString(buffer, " ");
-            first = true;
-            for (auto& atom : atoms)
-            {
-                if (first)
-                {
-                    text.Format("[%s]", GetOneBasedIndex(key));
-                    first = false;
-                }
-                else
-                    text += " " + atom;
-            }
-            SendMessage(hActionsListBox, LB_DELETESTRING, idx, 0);
-            SendMessage(hActionsListBox, LB_INSERTSTRING, idx, (LPARAM)(LPCSTR)text);
-
-            sels[i]++; 
         }
-    }
+    });
 
     OnSelchangeScript(false, sels.front());
     SetListBoxSels(sels);
@@ -1614,11 +1170,11 @@ void CNewScript::UpdateActionAndParam(int actionChanged, int listBoxCurChanged, 
     if (listBoxCurChanged > 49)
         listBoxCurChanged = 49;
 
-    FString key;
     FString buffer;
-    key.Format("%d", listBoxCurChanged);
-    auto value = map.GetString(CurrentScriptID, key);
-    auto atoms = FString::SplitString(value, 1);
+    const auto script = Logic::Get<Logic::Script>(CurrentScriptID);
+    if (!script || listBoxCurChanged >= script->Lines.size()) return;
+    const auto& line = script->Lines[listBoxCurChanged];
+    FString atoms[] = {std::to_string(line.Action), line.Argument, line.Extra.value_or("")};
     CNewScript::ActionParamType[0] = ParamType::None;
     CNewScript::ActionParamType[1] = ParamType::None;
     bool paramLoaded[2]{};
@@ -1689,7 +1245,7 @@ void CNewScript::UpdateActionAndParam(int actionChanged, int listBoxCurChanged, 
                 {
                     if (hasExtraParam)
                     {
-                        auto atoms = FString::SplitString(value, 2);
+
                         buffer.Format("%s - ", atoms[1]);
                         int idx = vcbActionParam.FindStringExactStart(buffer);
                         if (idx == CB_ERR)
@@ -1808,22 +1364,16 @@ void CNewScript::UpdateActionAndParam(int actionChanged, int listBoxCurChanged, 
 
 void CNewScript::UpdateScriptPath()
 {
-    if (!CIsoViewExt::DrawScriptPath
-        ||CurrentScriptID.IsEmpty() 
-        || !CINIExt::CurrentDocument->SectionExists(CurrentScriptID))
-        return;
-
+    if (!CIsoViewExt::DrawScriptPath) return;
     CIsoViewExt::ScriptPath.clear();
+    auto script = Logic::Get<Logic::Script>(CurrentScriptID);
+    if (!script) return;
     std::set<int> jumpLines;
-    for (int i = 0; i < 50; i++)
+    for (int i = 0; i >= 0 && i < script->Lines.size() && i < 50; ++i)
     {
-        FString key;
-        key.Format("%d", i);
-        auto value = CINIExt::CurrentDocument->GetString(CurrentScriptID, key);
-        auto atoms = FString::SplitString(value);
-        if (atoms.size() < 2) break;
-        auto& action = atoms[0];
-        auto& actionParam = atoms[1];
+        const auto& line = script->Lines[i];
+        const FString action = std::to_string(line.Action);
+        const auto& actionParam = line.Argument;
         if (action == "6")
         {
             i = atoi(actionParam) - 2;
@@ -2170,14 +1720,15 @@ void CNewScript::CopySelectedActionsToClipboard(bool cut)
 
     std::vector<FString> entries;
     entries.reserve(sels.size());
+    auto script = Logic::Get<Logic::Script>(CurrentScriptID);
+    if (!script) return;
     for (int index : sels)
     {
-        FString key;
-        key.Format("%d", index);
-        auto value = map.GetString(CurrentScriptID, key);
-        if (value == "")
-            continue;
-        entries.emplace_back(value.GetString());
+        if (index < 0 || index >= script->Lines.size()) continue;
+        const auto& line = script->Lines[index];
+        FString entry = FString(std::to_string(line.Action)) + "," + line.Argument;
+        if (line.Extra) entry += "," + *line.Extra;
+        entries.emplace_back(std::move(entry));
     }
 
     if (entries.empty())
@@ -2189,18 +1740,7 @@ void CNewScript::CopySelectedActionsToClipboard(bool cut)
     if (!cut)
         return;
 
-    for (auto rit = sels.rbegin(); rit != sels.rend(); ++rit)
-    {
-        int index = *rit;
-        if (index < 0 || index >= (int)SendMessage(hActionsListBox, LB_GETCOUNT, 0, 0))
-            continue;
-
-        SendMessage(hActionsListBox, LB_DELETESTRING, index, NULL);
-        FString key;
-        key.Format("%d", index);
-        map.DeleteKey(CurrentScriptID, key);
-    }
-
+    DeleteScriptLines(CurrentScriptID, sels);
     OnSelchangeScript(false, sels.front());
     UpdateScriptPath();
 }
@@ -2239,13 +1779,16 @@ void CNewScript::PasteActionsFromClipboard()
             MB_OK | MB_ICONINFORMATION);
     }
 
-    for (int i = 0; i < toPaste; ++i)
-    {
-        FString key;
-        key.Format("%d", count + i);
-        map.WriteString(CurrentScriptID, key, entries[i]);
-    }
-
+    EditScriptLines(CurrentScriptID, [&](auto& lines) {
+        for (int i = 0; i < toPaste; ++i)
+        {
+            auto fields = FString::SplitString(entries[i], 1);
+            auto& line = lines.emplace_back();
+            line.Action = atoi(fields[0]);
+            line.Argument = fields[1];
+            if (fields.size() > 2) line.Extra = fields[2];
+        }
+    });
     OnSelchangeScript();
 
     std::vector<int> newSels;

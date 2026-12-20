@@ -89,6 +89,7 @@ protected:
     static LRESULT CALLBACK DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
     static LRESULT CALLBACK DragingDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
 
+    static void EditAction(int field, bool edited);
     static FString GetOneBasedIndex(const FString& key);
 private:
     static HWND m_hwnd;

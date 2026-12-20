@@ -81,12 +81,15 @@ namespace MapObjects
         }
 
         template<class Map, class Key>
-        void EraseIndex(Map& map, const Key& key, int slot)
+        typename Map::mapped_type* EraseIndex(Map& map, const Key& key, int slot)
         {
             auto it = map.find(key);
-            if (it == map.end()) return;
-            std::erase(it->second, slot);
-            if (it->second.empty()) map.erase(it);
+            if (it == map.end()) return nullptr;
+            if (!it->second.empty() && it->second.back() == slot) it->second.pop_back();
+            else std::erase(it->second, slot);
+            if (!it->second.empty()) return &it->second;
+            map.erase(it);
+            return nullptr;
         }
     }
 
@@ -194,6 +197,8 @@ namespace MapObjects
     {
         ++document_;
         ++version_;
+        tagsDirty_ = true;
+        tagged_.clear();
         loaded_ = false;
         size_ = firstFree_ = 0;
         slots_.clear();
@@ -219,6 +224,26 @@ namespace MapObjects
         static const std::vector<int> empty;
         auto it = positions_.find(Position(x, y));
         return it == positions_.end() ? empty : it->second;
+    }
+
+    const std::vector<Handle>& Pool::Tagged(const FString& tag) const
+    {
+        // Built only for the tag browser and reference search. Strokes and
+        // pointer previews need no extra allocation or per-object scan.
+        if (tagsDirty_)
+        {
+            tagged_.clear();
+            for (int slot : Ordered())
+            {
+                const auto& obj = *At(slot);
+                if (!obj.Tag.empty() && obj.Tag != "<none>" && obj.Tag != "None")
+                    tagged_[obj.Tag].push_back(obj.Id);
+            }
+            tagsDirty_ = false;
+        }
+        static const std::vector<Handle> empty;
+        const auto found = tagged_.find(tag);
+        return found != tagged_.end() ? found->second : empty;
     }
 
     const std::vector<int>& Pool::Ordered() const
@@ -306,7 +331,7 @@ namespace MapObjects
     {
         const int slot = obj.Id.Slot;
         EraseIndex(keys_, obj.Key, slot);
-        EraseIndex(positions_, Position(obj.X, obj.Y), slot);
+        LeaveCell(obj);
         followers_.erase(slot);
         const int number = obj.KeyNumber;
         if (number >= 0 && number < firstFree_) firstFree_ = number;
@@ -320,10 +345,31 @@ namespace MapObjects
         occupants.insert(it, obj.Id.Slot);
     }
 
+    void Pool::EnterCell(const Object& obj)
+    {
+        auto& occupants = positions_[Position(obj.X, obj.Y)];
+        InsertOccupant(occupants, obj);
+        if (occupants.size() == 2)
+        {
+            // A second occupant can enter above or below the original one.
+            for (int slot : occupants) slots_[slot].Stack = &occupants;
+        }
+        else if (occupants.size() > 2)
+            slots_[obj.Id.Slot].Stack = &occupants;
+    }
+
+    void Pool::LeaveCell(const Object& obj)
+    {
+        slots_[obj.Id.Slot].Stack = nullptr;
+        const auto* remaining = EraseIndex(positions_, Position(obj.X, obj.Y), obj.Id.Slot);
+        if (remaining && remaining->size() == 1)
+            slots_[remaining->front()].Stack = nullptr;
+    }
+
     void Pool::Attach(const Object& obj)
     {
         InsertOccupant(keys_[obj.Key], obj);
-        InsertOccupant(positions_[Position(obj.X, obj.Y)], obj);
+        EnterCell(obj);
         if (kind_ == Kind::Unit && (obj.Follows || obj.FollowsIndex >= 0)) followers_.insert(obj.Id.Slot);
         ++size_;
     }
@@ -331,7 +377,7 @@ namespace MapObjects
     void Pool::Replace(int slot, std::unique_ptr<Object> object, bool fromIni)
     {
         Remember(slot);
-        auto& current = slots_[slot];
+        auto& current = slots_[slot].Value;
         if (object)
         {
             if (!object->Placement) object->Placement = version_ + 1;
@@ -341,8 +387,8 @@ namespace MapObjects
         {
             if (current->X != object->X || current->Y != object->Y || current->Placement != object->Placement)
             {
-                EraseIndex(positions_, Position(current->X, current->Y), slot);
-                InsertOccupant(positions_[Position(object->X, object->Y)], *object);
+                LeaveCell(*current);
+                EnterCell(*object);
             }
             if (kind_ == Kind::Unit)
             {
@@ -372,6 +418,8 @@ namespace MapObjects
             object->Revision = version_;
             if (!fromIni) pending_.insert(object->Key);
         }
+        if (!current || !object || current->Id != object->Id || current->Tag != object->Tag || current->Key != object->Key)
+            tagsDirty_ = true;
         // Keep the allocation stable across edits (including a packed-key
         // move). The other allocation holds the before-image for the listener.
         if (current && object && current->Id == object->Id)
@@ -413,7 +461,7 @@ namespace MapObjects
         // reference need resolving once the final numeric order is known.
         for (int slot : followers_)
         {
-            auto& obj = *slots_[slot];
+            auto& obj = *slots_[slot].Value;
             const auto* target = At(SlotAt(obj.FollowsIndex));
             const auto id = target ? target->Id : Handle{};
             if (obj.Follows == id) continue;
@@ -474,10 +522,70 @@ namespace MapObjects
             else
             {
                 const int slot = Find(std::string(key))->Id.Slot;
-                Link(*slots_[slot], slots_[slot]->FollowsIndex);
+                auto& obj = *slots_[slot].Value;
+                Link(obj, obj.FollowsIndex);
             }
         }
         orderChanged_ = false;
+    }
+
+    FString Pool::ScriptEdit::Read(const Pool& pool, int slot)
+    {
+        const auto* obj = pool.At(slot);
+        if (owner_ != &pool) removed_.reset();
+        owner_ = &pool;
+        read_ = obj ? obj->Id : Handle{};
+        readVersion_ = pool.Version();
+        return pool.Value(slot);
+    }
+
+    bool Pool::ScriptEdit::Remove(Pool& pool, int ordinal)
+    {
+        removed_.reset();
+        const int slot = pool.SlotAt(ordinal);
+        const auto* current = pool.At(slot);
+        if (current && IsTechno(pool.Type()) && owner_ == &pool &&
+            readVersion_ == pool.Version() && read_ == current->Id)
+        {
+            ordinal_ = ordinal;
+            hadOrder_ = pool.orderValid_;
+            removed_ = std::make_unique<Object>(*current);
+        }
+        read_ = {};
+        if (!pool.Remove(slot)) return false;
+        removedVersion_ = pool.Version();
+        return true;
+    }
+
+    bool Pool::ScriptEdit::TryApply(Pool& pool, const FString& row)
+    {
+        auto previous = std::move(removed_);
+        if (!previous || owner_ != &pool || pool.Version() != removedVersion_ ||
+            pool.At(previous->Id.Slot) || pool.Find(previous->Key)) return false;
+        // The VM has already validated Execute and the minimum column count.
+        // Never turn an addition, move, replacement type or new subcell into
+        // a property edit. Those still use the normal placement checks.
+        auto data = Parse(pool.Type(), previous->Key, row);
+        if (data.TypeID != previous->TypeID || data.X != previous->X || data.Y != previous->Y ||
+            data.SubCell != previous->SubCell) return false;
+        // Replace invalidates the ordinal cache lazily. If any intervening
+        // read rebuilt it, it has one fewer row. Otherwise the same key and
+        // slot restore both order and ranks exactly, even in a long script.
+        const bool reuseOrder = hadOrder_ && pool.order_.size() == size_t(pool.Size()) + 1;
+        if (pool.Type() == Kind::Unit)
+        {
+            const int target = data.FollowsIndex;
+            if (target == ordinal_) previous->Follows = previous->Id;
+            else if (reuseOrder && static_cast<size_t>(target) < pool.order_.size())
+                previous->Follows = pool.At(pool.order_[target])->Id;
+            else pool.Link(*previous, target > ordinal_ ? target - 1 : target);
+        }
+        const int slot = previous->Id.Slot;
+        static_cast<Data&>(*previous) = std::move(data);
+        previous->Original = row;
+        pool.Replace(slot, std::move(previous), false);
+        if (reuseOrder && pool.Version() == removedVersion_ + 1) pool.orderValid_ = true;
+        return true;
     }
 
     Data Pool::Editable(const Object& obj) const
@@ -487,7 +595,7 @@ namespace MapObjects
         return result;
     }
 
-    Handle Pool::Add(const Data& data, FString key, int suggestedSlot)
+    Handle Pool::Add(const Data& data, FString key, int suggestedSlot, std::optional<FString> original)
     {
         if (key.empty())
             key = (kind_ == Kind::Terrain || kind_ == Kind::CellTag) ? CellKey(data.X, data.Y) : AvailableKey();
@@ -497,6 +605,7 @@ namespace MapObjects
         auto obj = std::make_unique<Object>();
         static_cast<Data&>(*obj) = data;
         obj->Key = std::move(key);
+        obj->Original = std::move(original);
         Link(*obj, data.FollowsIndex);
         const Handle id{Allocate(suggestedSlot <= SHRT_MAX ? suggestedSlot : -1), ++generation_};
         obj->Id = id;

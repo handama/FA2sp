@@ -22,7 +22,7 @@ DEFINE_HOOK(46BD99, CIsoView_PlaceCurrentObjectAt_PlaceInfantrySubcell, 5)
 	GET_STACK(int, X, 0x98);
 	GET_STACK(int, Y, 0x9C);
 
-	if (GetInfantryCountAt(X + Y * CMapData::Instance->MapWidthPlusHeight) >= 3)
+	if (!CMapDataExt::IsCoordInFullMap(X, Y) || GetInfantryCountAt(CMapData::Instance->GetCoordIndex(X, Y)) >= 3)
 		return 0x46D48C;
 
 	CInfantryData infantry;

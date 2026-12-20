@@ -1,8 +1,10 @@
 #include "../Ext/CMapData/Body.h"
+#include "../LogicObjects/LogicHost.h"
 #include "../Ext/CFinalSunDlg/Body.h"
 #include "../Ext/CTileSetBrowserFrame/TabPages/MapObjectList.h"
 #include "../Miscs/Hooks.INI.h"
 #include "Host.h"
+#include "CellLayers.h"
 
 namespace MapObjects
 {
@@ -54,21 +56,7 @@ namespace MapObjects
                 render.resize(slot + 1);
             const auto index = Map::GetBuildingTypeIndex(obj.TypeID);
             const auto& shape = Map::BuildingDataExts[index];
-            if (add)
-            {
-                auto& data = render[slot];
-                data.ID = obj.TypeID;
-                data.HouseColor = Map::GetHouseRemapColor(obj.House);
-                data.X = obj.X;
-                data.Y = obj.Y;
-                data.Strength = std::clamp(obj.Health, 0, 256);
-                data.Facing = obj.Facing;
-                data.PowerUpCount = std::clamp(obj.Upgrades, 0, 3);
-                data.PowerUp1 = obj.Upgrade1;
-                data.PowerUp2 = obj.Upgrade2;
-                data.PowerUp3 = obj.Upgrade3;
-                data.poweredOn = obj.PoweredOn;
-            }
+            if (add) render[slot].Load(obj, Map::GetHouseRemapColor(obj.House));
             auto visit = [&](int dx, int dy) {
                 const int x = obj.X + dx, y = obj.Y + dy;
                 const int pos = Cell(x, y);
@@ -98,16 +86,7 @@ namespace MapObjects
                 }
                 RedrawCell(x, y);
             };
-            if (Cell(obj.X, obj.Y) >= 0)
-            {
-                if (shape.IsCustomFoundation())
-                {
-                    for (const auto& block : *shape.Foundations) visit(block.Y, block.X);
-                }
-                else
-                    for (int y = 0; y < shape.Width; ++y)
-                        for (int x = 0; x < shape.Height; ++x) visit(x, y);
-            }
+            if (Cell(obj.X, obj.Y) >= 0) shape.VisitFoundation(visit);
             if (!add)
             {
                 render[slot] = {};
@@ -248,8 +227,17 @@ namespace MapObjects
                         LightingSourceTint::CalculateMapLamps();
                 }
             }
-            if (!rebuilding && IsTechno(kind))
-                MapObjectList::Instance.ObjectChanged(kind, slot);
+            // The placement preview adds and removes temporary objects of all
+            // four types. Project them for drawing without queuing list updates.
+            if (!rebuilding && !Map::PlaceStructure_Preview)
+            {
+                if (IsTechno(kind)) MapObjectList::Instance.ObjectChanged(kind, slot);
+                auto tagged = [](const Object* p) { return p && !p->Tag.empty() && p->Tag != "<none>" && p->Tag != "None"; };
+                if (kind == Kind::Waypoint) Logic::MapLinkChanged(true);
+                else if ((tagged(before) || tagged(after)) && (!before || !after || before->Tag != after->Tag ||
+                    before->X != after->X || before->Y != after->Y || before->TypeID != after->TypeID))
+                    Logic::MapLinkChanged(false);
+            }
         }
 
         void ClearFields(Kind kind)
@@ -285,8 +273,45 @@ namespace MapObjects
         }
     }
 
+    InfantryPositions InfantryPositions::At(int x, int y, int moving, bool overwrite, bool clearTerrain)
+    {
+        const auto pos = Cell(x, y);
+        if (pos < 0) return InfantryPositions(7);
+        int terrainBits = -1;
+        if (!clearTerrain && ExtConfigs::InfantrySubCell_OccupationBits)
+        {
+            const int slot = CMapData::Instance->CellDatas[pos].Terrain;
+            if (const auto* terrain = Objects(Kind::Terrain).At(slot))
+            {
+                const bool snow = CINIExt::CurrentDocument->GetString("Map", "Theater") == "SNOW";
+                terrainBits = Variables::RulesMap.GetInteger(terrain->TypeID,
+                    snow ? "SnowOccupationBits" : "TemperateOccupationBits", 7) & 7;
+            }
+        }
+        InfantryPositions result(terrainBits);
+        if (!overwrite) result.Include(Objects(Kind::Infantry), x, y, moving);
+        return result;
+    }
+
+    bool PrepareInfantry(Data& data, int movingSlot)
+    {
+        data.SubCell = InfantryPositions::At(data.X, data.Y, movingSlot)
+            .Reserve(data.SubCell, ExtConfigs::InfantrySubCell_GameDefault);
+        return data.SubCell >= 0;
+    }
+
+    CellLayers CellLayers::At(int x, int y)
+    {
+        auto& map = CMapData::Instance();
+        const int pos = map.GetCoordIndex(x, y);
+        const auto* cold = Map::GetColdOrNull(pos);
+        return {map.CellDatas[pos], cold ? &cold->Structures : nullptr};
+    }
+
     void ResetDocument()
     {
+        Logic::ResetDocument();
+        Logic::Install();
         preview.reset();
         Current().Reset();
         Current().Listen(Changed);
@@ -379,11 +404,10 @@ namespace MapObjects
         }
     }
 
-    const Data* RenderData(Kind kind, int slot)
+    const Data* RenderData(Kind kind, const Object& object)
     {
-        const auto* obj = Objects(kind).At(slot);
-        if (preview && obj && preview->Type == kind && preview->Id == obj->Id) return &preview->Preview;
-        return obj;
+        if (preview && preview->Type == kind && preview->Id == object.Id) return &preview->Preview;
+        return &object;
     }
 
     void ClearFacingPreview() { preview.reset(); }

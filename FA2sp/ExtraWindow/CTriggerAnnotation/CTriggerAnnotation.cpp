@@ -104,7 +104,8 @@ void CTriggerAnnotation::Update(const char* filter)
     text.Format(Translations::TranslateOrDefault("TriggerAnnotation.Text", "Current Object: %s"), name);
     SendMessage(hText, WM_SETTEXT, 0, text);
 
-    FString annotation = CINIExt::CurrentDocument->GetString("TriggerAnnotations", ID);
+    const auto object = Logic::Current().ByID(ID);
+    FString annotation = object ? object->Annotation : FString(CINIExt::CurrentDocument->GetString("TriggerAnnotations", ID));
     if (!annotation.IsEmpty())
     {
         size_t start = annotation.Find("START,");
@@ -236,7 +237,8 @@ void CTriggerAnnotation::OnEditchangeEdit()
     FString text(Buffer);
     if (text.IsEmpty())
     {
-        CINIExt::CurrentDocument->DeleteKey("TriggerAnnotations", ID);
+        if (Logic::Current().ByID(ID)) Logic::Current().SetAnnotation(ID, {});
+        else CINIExt::CurrentDocument->DeleteKey("TriggerAnnotations", ID);
         return;
     }
     text.Replace("\n\r", "\\n");
@@ -245,5 +247,6 @@ void CTriggerAnnotation::OnEditchangeEdit()
     text.Replace("\r", "\\n");
     text = "START," + text;
     text = text + ",END";
-    CINIExt::CurrentDocument->WriteString("TriggerAnnotations", ID, text);
+    if (Logic::Current().ByID(ID)) Logic::Current().SetAnnotation(ID, text);
+    else CINIExt::CurrentDocument->WriteString("TriggerAnnotations", ID, text);
 }

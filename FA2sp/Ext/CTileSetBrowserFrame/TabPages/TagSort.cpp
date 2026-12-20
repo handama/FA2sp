@@ -16,15 +16,9 @@
 
 TagSort TagSort::Instance;
 FHashSet TagSort::attachedTriggers;
-FHashMap<std::vector<MapObjects::Handle>> TagSort::BuildingTags;
-FHashMap<std::vector<MapObjects::Handle>> TagSort::AircraftTags;
-FHashMap<std::vector<MapObjects::Handle>> TagSort::UnitTags;
-FHashMap<std::vector<MapObjects::Handle>> TagSort::InfantryTags;
 FHashMap<FString> TagSort::TagTriggers;
 FHashMap<FString> TagSort::TriggerTags;
 FHashMap<std::vector<FString>> TagSort::TriggerTagsParent;
-FHashMap<std::vector<MapObjects::Handle>> TagSort::CellTagTags;
-FHashMap<std::vector<FString>> TagSort::TeamTags;
 bool TagSort::CreateFromTagSort = false;
 
 enum FindType { Aircraft = 0, Infantry, Structure, Unit };
@@ -32,67 +26,23 @@ void TagSort::LoadAllTriggers()
 {
     ExtConfigs::InitializeMap = false;
     this->Clear();
-    const auto collect = [](MapObjects::Kind kind, auto& tags) {
-        tags.clear();
-        const auto& pool = MapObjects::Objects(kind);
-        for (int slot : pool.Ordered())
-        {
-            const auto& obj = *pool.At(slot);
-            if (!obj.Tag.empty() && obj.Tag != "<none>") tags[obj.Tag].push_back(obj.Id);
-        }
-    };
-    collect(MapObjects::Kind::Building, BuildingTags);
-    collect(MapObjects::Kind::Aircraft, AircraftTags);
-    collect(MapObjects::Kind::Unit, UnitTags);
-    collect(MapObjects::Kind::Infantry, InfantryTags);
-    collect(MapObjects::Kind::CellTag, CellTagTags);
-    TeamTags.clear();
-    if (auto pObjSection = CINIExt::CurrentDocument->GetSection("TeamTypes"))
-    {
-        for (auto& pair : pObjSection->GetEntities())
-        {
-            if (CINIExt::CurrentDocument->SectionExists(pair.second))
-            {
-                auto tag = CINIExt::CurrentDocument->GetString(pair.second, "Tag");
-                TeamTags[tag].push_back(pair.second);
-            }
-        }
-    }
     TriggerTags.clear();
     TriggerTagsParent.clear();
     TagTriggers.clear();
-    if (auto* section = CINIExt::CurrentDocument->GetSection("Triggers"))
+    auto& store = Logic::Current();
+    for (const auto& [id, trigger] : store.Triggers())
     {
-        auto& triggers = section->GetEntities();
-        for (const auto& [id, value] : triggers)
-        {
-            const auto atoms = FString::SplitString(value);
-            if (atoms.size() < 3 || atoms[1] == "<none>")
-                continue;
-
-            // Parent references are retained even for a missing target.
-            TriggerTagsParent[atoms[1]].push_back(id);
-            if (triggers.find(atoms[1]) != triggers.end())
-                TriggerTags[id] = atoms[1];
-        }
-        if (auto* tags = CINIExt::CurrentDocument->GetSection("Tags"))
-        {
-            for (const auto& [id, value] : tags->GetEntities())
-            {
-                const auto atoms = FString::SplitString(value);
-                if (atoms.size() >= 3 && triggers.find(atoms[2]) != triggers.end())
-                    TagTriggers[id] = atoms[2];
-            }
-        }
+        const auto& target = trigger->AttachedTrigger;
+        if (target.empty() || target == "<none>") continue;
+        TriggerTagsParent[target].push_back(id);
+        if (store.Triggers().contains(target)) TriggerTags[id] = target;
     }
-
     SendMessage(this->GetHwnd(), WM_SETREDRAW, FALSE, 0);
-    if (auto pSection = CINIExt::CurrentDocument->GetSection("Tags"))
+    for (const auto& item : store.Sorted(Logic::Kind::Tag))
     {
-        for (auto& pair : pSection->GetEntities())
-        {
-            this->AddTrigger(pair.first);
-        }
+        const auto& tag = static_cast<const Logic::Tag&>(*item);
+        if (store.Triggers().contains(tag.TriggerID)) TagTriggers[tag.ID] = tag.TriggerID;
+        this->AddTrigger(tag.ID);
     }
     SendMessage(this->GetHwnd(), WM_SETREDRAW, TRUE, 0);
     InvalidateRect(this->GetHwnd(), NULL, TRUE);
@@ -147,13 +97,9 @@ BOOL TagSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
 				}
 				if (IsWindowVisible(CNewTrigger::GetFirstValidInstance().GetHandle()))
                 {
-                    FString pStr = CINIExt::CurrentDocument->GetString("Triggers", pID);
-                    auto results = FString::SplitString(pStr);
-                    if (results.size() > 3)
+                    if (auto linked = Logic::Get<Trigger>(pID))
                     {
-                        pStr = results[2];
-                        FString tmp = pStr;
-                        pStr.Format("%s (%s)", pID, tmp);
+                        const auto& pStr = linked->DisplayName;
                         auto idx = SendMessage(CNewTrigger::GetFirstValidInstance().hSelectedTrigger, CB_FINDSTRINGEXACT, 0, (LPARAM)pStr);
                         if (idx != CB_ERR)
                         {
@@ -165,11 +111,7 @@ BOOL TagSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
                 }
                 if (IsWindowVisible(CNewTeamTypes::GetHandle()))
                 {
-                    FString pStr = CINIExt::CurrentDocument->GetString(pID, "Name");
-                    FString space1 = " (";
-                    FString space2 = ")";
-
-                    int idx = SendMessage(CNewTeamTypes::hSelectedTeam, CB_FINDSTRINGEXACT, 0, (LPARAM)(pID + space1 + pStr + space2));
+                    int idx = SendMessage(CNewTeamTypes::hSelectedTeam, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(pID));
                     if (idx != CB_ERR)
                     {
                         SendMessage(CNewTeamTypes::hSelectedTeam, CB_SETCURSEL, idx, NULL);
@@ -378,10 +320,9 @@ HTREEITEM TagSort::FindLabel(HTREEITEM hItemParent, LPCSTR pszLabel) const
 
 std::vector<FString> TagSort::GetGroup(FString triggerId, FString& name) const
 {
-    FString pSrc = CINIExt::CurrentDocument->GetString("Tags", triggerId, "");
-
-    auto ret = FString::SplitString(pSrc, 1);
-    pSrc = ret[1];
+    const auto object = Logic::Current().Find(Logic::Kind::Tag, triggerId);
+    FString pSrc = object ? object->Name : FString{};
+    std::vector<FString> ret;
     int nStart = pSrc.Find('[');
     int nEnd = pSrc.Find(']');
     if (nStart < nEnd && nStart == 0)
@@ -416,9 +357,7 @@ void TagSort::AddAttachedTrigger(HTREEITEM hParent, FString triggerID, FString p
     if (TriggerTags[triggerID] != "")
         if (HTREEITEM hNode = this->FindLabel(hParent, parentName))
         {
-            FString pTrigger2 = CINIExt::CurrentDocument->GetString("Triggers", TriggerTags[triggerID], "");
-            auto RET2 = FString::SplitString(pTrigger2, 2);
-            pTrigger2 = RET2[2];
+            FString pTrigger2 = ExtraWindow::GetTriggerName(TriggerTags[triggerID]);
             pTrigger2 = FString(Translations::TranslateOrDefault("Sort.AttachedTrigger", "Attached Trigger:")) + " " + pTrigger2;
             hParent = hNode;
             pTrigger2 += " (" + TriggerTags[triggerID] + ")";
@@ -451,9 +390,7 @@ void TagSort::AddAttachedTriggerReverse(HTREEITEM hParent, FString triggerID, FS
                     }
                 }
 
-                FString pTrigger2 = CINIExt::CurrentDocument->GetString("Triggers", parentTrigger, "");
-                auto RET2 = FString::SplitString(pTrigger2, 2);
-                pTrigger2 = RET2[2];
+                FString pTrigger2 = ExtraWindow::GetTriggerName(parentTrigger);
 
                 pTrigger2 = FString(Translations::TranslateOrDefault("Sort.TriggerAttachedTo", "Trigger Attached To:")) + " " + pTrigger2;
                 hParent = hNode;
@@ -472,11 +409,15 @@ void TagSort::AddTrigger(std::vector<FString> group, FString name, FString id) c
 {
     HTREEITEM hParent = TVI_ROOT;
     bool first = true;
-    bool attached = false;
-    if (AircraftTags[id].size() > 0 || UnitTags[id].size() > 0 
-        || InfantryTags[id].size() > 0 || BuildingTags[id].size() > 0 
-        || TeamTags[id].size() > 0 || CellTagTags[id].size() > 0)
-        attached = true;
+    auto tagged = [&](MapObjects::Kind kind) -> const auto& { return MapObjects::Objects(kind).Tagged(id); };
+    auto& store = Logic::Current();
+    std::vector<FString> teams;
+    for (const auto& link : store.References(Logic::Kind::Tag, id))
+        if (link.Where == Logic::Field::TeamTag)
+            if (auto team = store.Resolve(link.From)) teams.push_back(team->ID);
+    const bool attached = !teams.empty() || !tagged(MapObjects::Kind::Aircraft).empty() ||
+        !tagged(MapObjects::Kind::Unit).empty() || !tagged(MapObjects::Kind::Infantry).empty() ||
+        !tagged(MapObjects::Kind::Building).empty() || !tagged(MapObjects::Kind::CellTag).empty();
 
     std::vector<FString> currentNodes;
     for (auto& node : group)
@@ -528,21 +469,12 @@ void TagSort::AddTrigger(std::vector<FString> group, FString name, FString id) c
         auto hTagItem = TreeViewHelper::InsertTreeItem(this->GetHwnd(), text, id, hParent);
         this->IndexAdd(hParent, text, hTagItem);
 
-        auto tag = CINIExt::CurrentDocument->GetString("Tags", id);
-        auto atoms = FString::SplitString(tag);
-        if (atoms.size() >= 3)
+        if (auto tag = Logic::Get<Logic::Tag>(id))
         {
-            auto& triggerID = atoms[2];
-            if (!CINIExt::CurrentDocument->SectionExists("Triggers"))
-                return;
-
-            FString pSrc = CINIExt::CurrentDocument->GetString("Triggers", triggerID, "");
-
-            if (pSrc == "")
-                return;
-            auto ret = FString::SplitString(pSrc, 2);
-            pSrc = ret[2];
-
+            const auto& triggerID = tag->TriggerID;
+            auto trigger = Logic::Get<Trigger>(triggerID);
+            if (!trigger) return;
+            FString pSrc = trigger->Name;
             pSrc = FString(Translations::TranslateOrDefault("Sort.Trigger", "Trigger:")) + " " + pSrc;
 
             if (HTREEITEM hNode = this->FindLabel(hParent, text))
@@ -587,17 +519,17 @@ void TagSort::AddTrigger(std::vector<FString> group, FString name, FString id) c
                         this->IndexAdd(group, label, item);
                     }
                 };
-                addGroup(MapObjects::Kind::Aircraft, AircraftTags[id], "Sort.Aircraft", "Aircraft");
-                addGroup(MapObjects::Kind::Building, BuildingTags[id], "Sort.Structure", "Structure");
-                addGroup(MapObjects::Kind::Infantry, InfantryTags[id], "Sort.Infantry", "Infantry");
-                addGroup(MapObjects::Kind::Unit, UnitTags[id], "Sort.Vehicle", "Vehicle");
+                addGroup(MapObjects::Kind::Aircraft, tagged(MapObjects::Kind::Aircraft), "Sort.Aircraft", "Aircraft");
+                addGroup(MapObjects::Kind::Building, tagged(MapObjects::Kind::Building), "Sort.Structure", "Structure");
+                addGroup(MapObjects::Kind::Infantry, tagged(MapObjects::Kind::Infantry), "Sort.Infantry", "Infantry");
+                addGroup(MapObjects::Kind::Unit, tagged(MapObjects::Kind::Unit), "Sort.Vehicle", "Vehicle");
 
                 first = true;
                 FString objList = Translations::TranslateOrDefault("Sort.Team", "Team");
                 HTREEITEM hParentTeam = hParent;
 
-                if (TeamTags[id].size() > 0)
-                    for (auto& teamID : TeamTags[id])
+                if (teams.size() > 0)
+                    for (auto& teamID : teams)
                     {
                         if (first)
                         {
@@ -610,7 +542,9 @@ void TagSort::AddTrigger(std::vector<FString> group, FString name, FString id) c
 
                         if (HTREEITEM hNode = this->FindLabel(hParentTeam, objList))
                         {
-                            FString uiname = FString(CINIExt::CurrentDocument->GetString(teamID, "Name")) + " (" + teamID + ")";
+                            auto team = Logic::Get<Logic::Team>(teamID);
+                            if (!team) continue;
+                            FString uiname = team->Name + " (" + teamID + ")";
 
                             hParent = hNode;
                             auto hObjItem = TreeViewHelper::InsertTreeItem(this->GetHwnd(), uiname, teamID, hParent);
@@ -618,7 +552,7 @@ void TagSort::AddTrigger(std::vector<FString> group, FString name, FString id) c
                         }
                     }
 
-                addGroup(MapObjects::Kind::CellTag, CellTagTags[id], "Sort.CellTag", "Cell Tag");
+                addGroup(MapObjects::Kind::CellTag, tagged(MapObjects::Kind::CellTag), "Sort.CellTag", "Cell Tag");
             }
         }
     }

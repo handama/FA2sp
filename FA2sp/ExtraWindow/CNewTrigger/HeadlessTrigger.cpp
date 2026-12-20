@@ -11,9 +11,6 @@
 
 namespace LuaFunctions
 {
-    bool TriggerLua_IsUsed(const std::string& id);
-    void TriggerLua_RegisterUsedIndex(const std::string& id);
-    void TriggerLua_UnregisterUsedIndex(const std::string& id);
     void TriggerLua_Report(const std::string& msg);
 }
 
@@ -69,16 +66,11 @@ std::string CNewTrigger::TeNewTrigger(const char* name, const char* house)
 
     OnClickNewTrigger();
 
-    std::string id = CurrentTriggerID.c_str();
-    if (!id.empty())
-        LuaFunctions::TriggerLua_RegisterUsedIndex(id);
-
     if (name && *name && CurrentTrigger)
         TeSetTriggerProp("name", name);
     if (house && *house && CurrentTrigger)
         TeSetTriggerProp("house", house);
 
-    CLuaConsole::updateTrigger = true;
     return CurrentTriggerID.c_str();
 }
 
@@ -89,26 +81,12 @@ bool CNewTrigger::TeSelectTrigger(const char* id)
     if (!id || !*id)
         return false;
 
-    std::string want = id;
-    bool found = false;
-    int count = vcbSelectedTrigger.GetCount();
-    for (int i = 0; i < count; ++i)
-    {
-        FString item = vcbSelectedTrigger.GetItemText(i);
-        FString::TrimIndex(item);
-        int sp = item.Find(" ");
-        FString num = (sp > 0) ? item.Mid(0, sp) : item;
-        if (num == want.c_str())
-        {
-            vcbSelectedTrigger.SetCurSel(i);
-            found = true;
-            break;
-        }
-    }
-
-    if (!found)
-        return false;
-
+    // A script may create and immediately open a trigger before its batch
+    // has been published to the remaining windows.
+    ExtraWindow::LoadMapLabelChoices(vcbSelectedTrigger, "Triggers");
+    const int row = vcbSelectedTrigger.FindObject(id);
+    if (row == CB_ERR) return false;
+    vcbSelectedTrigger.SetCurSel(row);
     OnSelchangeTrigger();
     return CurrentTrigger != nullptr;
 }
@@ -186,7 +164,6 @@ bool CNewTrigger::TeSetTriggerProp(const std::string& key, const std::string& va
     }
 
     CurrentTrigger->Save();
-    CLuaConsole::updateTrigger = true;
     return true;
 }
 
@@ -197,17 +174,10 @@ bool CNewTrigger::TeDeleteTrigger(bool keepTags)
     if (!CurrentTrigger)
         return false;
 
-    std::string id = CurrentTrigger->ID.c_str();
-    bool hadTag = (CurrentTrigger->Tag != "<none>" && !CurrentTrigger->Tag.empty());
-
     HeadlessDeleteTags = !keepTags;
     OnClickDelTrigger(m_hwnd);
     HeadlessDeleteTags = true;
 
-    if (!id.empty())
-        LuaFunctions::TriggerLua_UnregisterUsedIndex(id);
-
-    CLuaConsole::updateTrigger = true;
     return true;
 }
 
@@ -226,7 +196,7 @@ std::vector<CNewTrigger::TeTriggerListItem> CNewTrigger::TeListTriggers()
     if (!TeEnsureOpen())
         return ret;
 
-    for (auto& pair : CMapDataExt::Triggers)
+    for (auto& pair : CMapDataExt::Triggers())
     {
         if (!pair.second)
             continue;
@@ -583,8 +553,6 @@ CNewTrigger::TeEntryInfo CNewTrigger::TeSetEventType(int num)
     n.Format("%d", num);
     UpdateEventAndParam(atoi(n), true);
     OnSelchangeEventListbox(false);
-    RefreshOtherInstances();
-    CLuaConsole::updateTrigger = true;
     return BuildEventInfo(SelectedEventIndex);
 }
 
@@ -599,8 +567,6 @@ CNewTrigger::TeEntryInfo CNewTrigger::TeSetActionType(int num)
     n.Format("%d", num);
     UpdateActionAndParam(atoi(n), true);
     OnSelchangeActionListbox(false);
-    RefreshOtherInstances();
-    CLuaConsole::updateTrigger = true;
     return BuildActionInfo(SelectedActionIndex);
 }
 
@@ -620,8 +586,6 @@ CNewTrigger::TeSetResult CNewTrigger::TeSetEventParamDirect(int slot, const std:
     CurrentTrigger->Save();
     UpdateParamAffectedParam_Event(slot);
     vcbEventParameter[slot].SetEditText(value.c_str());
-    RefreshOtherInstances();
-    CLuaConsole::updateTrigger = true;
 
     r.ok = true;
     r.value = value;
@@ -689,8 +653,6 @@ CNewTrigger::TeSetResult CNewTrigger::TeSetEventParamFuzzy(int slot, const std::
 
     vcbEventParameter[slot].SetCurSel(hit);
     OnSelchangeEventParam(slot, true);
-    RefreshOtherInstances();
-    CLuaConsole::updateTrigger = true;
 
     r.ok = true;
     r.value = hitValue;
@@ -714,8 +676,6 @@ CNewTrigger::TeSetResult CNewTrigger::TeSetActionParamDirect(int slot, const std
     CurrentTrigger->Save();
     UpdateParamAffectedParam_Action(slot);
     vcbActionParameter[slot].SetEditText(value.c_str());
-    RefreshOtherInstances();
-    CLuaConsole::updateTrigger = true;
 
     r.ok = true;
     r.value = value;
@@ -783,8 +743,6 @@ CNewTrigger::TeSetResult CNewTrigger::TeSetActionParamFuzzy(int slot, const std:
 
     vcbActionParameter[slot].SetCurSel(hit);
     OnSelchangeActionParam(slot, true);
-    RefreshOtherInstances();
-    CLuaConsole::updateTrigger = true;
 
     r.ok = true;
     r.value = hitValue;
@@ -799,7 +757,6 @@ bool CNewTrigger::TeAddEvent()
     if (!CurrentTrigger)
         return false;
     OnClickNewEvent(m_hwnd);
-    CLuaConsole::updateTrigger = true;
     return true;
 }
 
@@ -812,7 +769,6 @@ bool CNewTrigger::TeCloneEvent(int index)
     std::vector<int> sel{ index };
     SetEventListBoxSels(sel);
     OnClickCloEvent(m_hwnd);
-    CLuaConsole::updateTrigger = true;
     return true;
 }
 
@@ -825,7 +781,6 @@ bool CNewTrigger::TeDeleteEventSel(int index)
     std::vector<int> sel{ index };
     SetEventListBoxSels(sel);
     OnClickDelEvent(m_hwnd);
-    CLuaConsole::updateTrigger = true;
     return true;
 }
 
@@ -836,7 +791,6 @@ bool CNewTrigger::TeAddAction()
     if (!CurrentTrigger)
         return false;
     OnClickNewAction(m_hwnd);
-    CLuaConsole::updateTrigger = true;
     return true;
 }
 
@@ -849,7 +803,6 @@ bool CNewTrigger::TeCloneAction(int index)
     std::vector<int> sel{ index };
     SetActionListBoxSels(sel);
     OnClickCloAction(m_hwnd);
-    CLuaConsole::updateTrigger = true;
     return true;
 }
 
@@ -862,7 +815,6 @@ bool CNewTrigger::TeDeleteActionSel(int index)
     std::vector<int> sel{ index };
     SetActionListBoxSels(sel);
     OnClickDelAction(m_hwnd);
-    CLuaConsole::updateTrigger = true;
     return true;
 }
 

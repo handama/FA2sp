@@ -19,16 +19,9 @@ void TeamSort::LoadAllTriggers()
 {
     ExtConfigs::InitializeMap = false;
     this->Clear();
-    // TODO : 
-    // Optimisze the efficiency
     SendMessage(this->GetHwnd(), WM_SETREDRAW, FALSE, 0);
-    if (auto pSection = CINIExt::CurrentDocument->GetSection("TeamTypes"))
-    {
-        for (auto& pair : pSection->GetEntities())
-        {
-            this->AddTrigger(pair.second);
-        }
-    }
+    for (const auto& item : Logic::Current().ListedRows(Logic::Kind::Team))
+        this->AddTrigger(item->ID);
     SendMessage(this->GetHwnd(), WM_SETREDRAW, TRUE, 0);
     InvalidateRect(this->GetHwnd(), NULL, TRUE);
     ExtConfigs::InitializeMap = true;
@@ -54,11 +47,7 @@ BOOL TeamSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
                 bool Success = false;
                 if (IsWindowVisible(CNewTeamTypes::GetHandle()))
                 {
-                    auto pStr = CINIExt::CurrentDocument->GetString(pID, "Name");
-                    FString space1 = " (";
-                    FString space2 = ")";
-
-                    int idx = SendMessage(CNewTeamTypes::hSelectedTeam, CB_FINDSTRINGEXACT, 0, (LPARAM)(pID + space1 + pStr + space2));
+                    int idx = SendMessage(CNewTeamTypes::hSelectedTeam, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(pID));
                     if (idx != CB_ERR)
                     {
                         SendMessage(CNewTeamTypes::hSelectedTeam, CB_SETCURSEL, idx, NULL);
@@ -67,32 +56,6 @@ BOOL TeamSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
                     }
 
                 }
-                //else if (IsWindowVisible(CNewTrigger::GetHandle()))
-                //{
-                //    auto pStr = CINIExt::CurrentDocument->GetString(pID, "Name");
-                //    FString space = " - ";
-                //    for (int i = 0; i < EVENT_PARAM_COUNT; i++)
-                //    {
-                //        int idx = SendMessage(CNewTrigger::hEventParameter[i], CB_FINDSTRINGEXACT, 0, (LPARAM)(pID + space + pStr).GetString());
-                //        if (idx != CB_ERR)
-                //        {
-                //            SendMessage(CNewTrigger::CNewTrigger::hEventParameter[i], CB_SETCURSEL, idx, NULL);
-                //            CNewTrigger::OnSelchangeEventParam(i);
-                //            Success = true;
-                //        }
-                //    }
-                //    for (int i = 0; i < ACTION_PARAM_COUNT; i++)
-                //    {
-                //        int idx = SendMessage(CNewTrigger::hActionParameter[i], CB_FINDSTRINGEXACT, 0, (LPARAM)(pID + space + pStr).GetString());
-                //        if (idx != CB_ERR)
-                //        {
-                //            SendMessage(CNewTrigger::CNewTrigger::hActionParameter[i], CB_SETCURSEL, idx, NULL);
-                //            CNewTrigger::OnSelchangeActionParam(i);
-                //            Success = true;
-                //        }
-                //    }
-                //    
-                //}
                 return Success;
             }
         }
@@ -284,9 +247,9 @@ HTREEITEM TeamSort::FindLabel(HTREEITEM hItemParent, LPCSTR pszLabel) const
 
 std::vector<FString> TeamSort::GetGroup(FString triggerId, FString& name) const
 {
-    FString pSrc = CINIExt::CurrentDocument->GetString(triggerId, "Name", "");
-
-    auto ret = std::vector<FString>{};
+    const auto object = Logic::Current().Find(Logic::Kind::Team, triggerId);
+    FString pSrc = object ? object->Name : FString{};
+    std::vector<FString> ret;
     int nStart = pSrc.Find('[');
     int nEnd = pSrc.Find(']');
     if (nStart < nEnd && nStart == 0)

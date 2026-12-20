@@ -1,4 +1,6 @@
 #include "TestCommon.h"
+#include <CIsoView.h>
+#include "Helpers/Helper.h"
 #include "Ext/CIsoView/OrderedQuadPass.h"
 #include "Ext/CIsoView/RenderPreparation.h"
 #include "Ext/CMapData/IndexedCellStore.h"
@@ -293,6 +295,37 @@ TEST(RenderPreparationTest, IndexedCellsSurviveRehashAndForgetErasedRecords)
     EXPECT_EQ(nullptr, cells.Find(43));
 }
 
+TEST(RenderPreparationTest, PasteStripsReachNewCellsInTheFirstFrame)
+{
+    struct Cold { std::vector<int> parts; };
+    struct Visible { int pos; Cold* pCold; };
+    Cold empty;
+    IndexedCellStore<Cold> cells;
+    cells.Reset(16);
+    Visible visible[] = {{3, &empty}, {5, &cells.Get(5)}, {8, &empty}};
+    int allocations = 0;
+    auto target = [&](int index) {
+        return RenderPreparation::ResolvePartCell(visible, index, empty, [&](int pos) -> Cold& {
+            ++allocations;
+            return cells.Get(pos);
+        });
+    };
+
+    // An offscreen strip must not alias the first visible cell.
+    EXPECT_EQ(target(-1), nullptr);
+    EXPECT_EQ(cells.Find(3), nullptr);
+    ASSERT_NE(target(0), nullptr);
+    target(0)->parts.push_back(1);
+    target(0)->parts.push_back(2);
+    target(1)->parts.push_back(3);
+    EXPECT_EQ(allocations, 1);
+    EXPECT_EQ(visible[0].pCold, cells.Find(3));
+    EXPECT_EQ(visible[0].pCold->parts, (std::vector<int>{1, 2}));
+    EXPECT_EQ(visible[1].pCold->parts, (std::vector<int>{3}));
+    EXPECT_EQ(visible[2].pCold, &empty);
+    EXPECT_TRUE(empty.parts.empty());
+}
+
 TEST(RenderPreparationTest, RepeatedTileBlocksKeepTheirOwnDataAcrossCollisions)
 {
     std::array<int, 2049> blocks{};
@@ -372,4 +405,53 @@ TEST(RenderPreparationTest, RockOverlayMatchesRowMajorScanOfPaddedViewport)
         });
         EXPECT_EQ(expected, actual);
     }
+}
+
+TEST(RenderPreparationTest, VisibleCellsMatchNativeFlatAndHeightProjection)
+{
+    constexpr int stride = 17;
+    auto& map = CMapData::Instance();
+    std::array<CellData, stride * stride> cells{};
+    TempValueHolder width(map.MapWidthPlusHeight, stride);
+    TempValueHolder data(map.CellDatas, cells.data());
+    TempValueHolder count(map.CellDataCount, stride * stride);
+    for (bool flat : {false, true})
+    for (bool skip : {false, true})
+    {
+        const RenderPreparation::CellProjection projection{stride, 215, -72, flat, skip};
+        for (int y = 0; y < stride; ++y)
+        for (int x = 0; x < stride; ++x)
+        {
+            auto& cell = *map.GetCellAt(x, y);
+            cell.Height = static_cast<unsigned char>(x + stride * y);
+            int px = x, py = y;
+            if (!skip)
+            {
+                if (flat) CIsoView::MapCoord2ScreenCoord_Flat(px, py);
+                else CIsoView::MapCoord2ScreenCoord_Height(px, py);
+            }
+            const auto actual = projection.Project(x, y, cell.Height);
+            ASSERT_EQ(actual.X, px - projection.OffsetX);
+            ASSERT_EQ(actual.Y, py - projection.OffsetY);
+        }
+    }
+}
+
+TEST(RenderPreparationTest, OverlappingFoundationsShareOneCellOnlyForThisFrame)
+{
+    int left = 1, right = 2, middle = 3;
+    RenderPreparation::BuildingGroup<int> a, b, c, d;
+    EXPECT_EQ(a.DrawCell(), nullptr);
+    a.Join(b, left);
+    c.Join(d, right);
+    EXPECT_EQ(b.DrawCell(), &left);
+    EXPECT_EQ(d.DrawCell(), &right);
+    b.Join(c, middle);
+    d.Join(b, middle);
+    EXPECT_EQ(a.DrawCell(), b.DrawCell());
+    EXPECT_EQ(b.DrawCell(), c.DrawCell());
+    EXPECT_EQ(c.DrawCell(), d.DrawCell());
+    a = b = c = d = {};
+    EXPECT_EQ(b.DrawCell(), nullptr);
+    EXPECT_EQ(d.DrawCell(), nullptr);
 }

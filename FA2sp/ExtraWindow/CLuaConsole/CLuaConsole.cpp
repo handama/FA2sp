@@ -1,4 +1,5 @@
 #include "CLuaConsole.h"
+#include "../../LogicObjects/Store.h"
 #include "LuaBrush.h"
 #include "CMcpServer.h"
 #include "LuaFunctions.cpp"
@@ -67,11 +68,6 @@ bool CLuaConsole::needRedraw = false;
 bool CLuaConsole::recalculateOre = false;
 bool CLuaConsole::updateNode = false;
 bool CLuaConsole::updateMinimap = false;
-bool CLuaConsole::updateTrigger = false;
-bool CLuaConsole::updateAITrigger = false;
-bool CLuaConsole::updateScript = false;
-bool CLuaConsole::updateTeam = false;
-bool CLuaConsole::updateTaskforce = false;
 bool CLuaConsole::updateVariable = false;
 bool CLuaConsole::skipBuildingUpdate = false;
 bool CLuaConsole::yoloMode = false;
@@ -263,10 +259,10 @@ void CLuaConsole::InitializeLuaState()
             return pSection->GetInteger("NodeCount");
         }
         return 0; });
-    Lua.set_function("trigger_count", []() { return CINIExt::CurrentDocument->GetKeyCount("Triggers"); });
+    Lua.set_function("trigger_count", []() { return static_cast<int>(Logic::Current().All(Logic::Kind::Trigger).size()); });
     Lua.set_function("tile_count", []() { return CMapDataExt::TileDataCount; });
     Lua.set_function("tile_set_count", []() { return CMapDataExt::TileSet_starts.size() - 1; });
-    Lua.set_function("tag_count", []() { return CINIExt::CurrentDocument->GetKeyCount("Tags"); });
+    Lua.set_function("tag_count", []() { return static_cast<int>(Logic::Current().All(Logic::Kind::Tag).size()); });
     Lua.set_function("theater", []() {return CINIExt::CurrentDocument->GetString("Map", "Theater").GetString(); });
     Lua.set_function("is_multiplay", []() {return CMapData::Instance->IsMultiOnly(); });
     Lua.set_function("language", []() {return (std::string)FinalAlertConfig::Language; });
@@ -1977,6 +1973,7 @@ void CLuaConsole::ExecuteScript(FString script)
     write_lua_console(text);
     LuaFunctions::time = timeStart;
     skipBuildingUpdate = true;
+    std::optional<Logic::Batch> logic(std::in_place);
     VEHGuard guard(false);
     if (IsDebuggerPresent())
     {
@@ -2047,6 +2044,7 @@ void CLuaConsole::ExecuteScript(FString script)
         }
     }
   
+    logic.reset();
     for (auto& ini : LoadedINIs)
     {
         GameDelete(ini.second);
@@ -2057,45 +2055,6 @@ void CLuaConsole::ExecuteScript(FString script)
     {
         updateNode = false;
         CMapData::Instance->UpdateFieldBasenodeData(FALSE);
-    }
-    if (updateTrigger)
-    {
-        updateTrigger = false;
-        bool noEditor = true;
-        for (int i = 0; i < TRIGGER_EDITOR_MAX_COUNT; ++i)
-        {
-            if (CNewTrigger::Instance[i].GetHandle())
-            {
-                noEditor = false;
-                ::SendMessage(CNewTrigger::Instance[i].GetHandle(), 114514, 0, 0);
-            }
-        }
-        if (noEditor)
-            CMapDataExt::UpdateTriggers();
-    }
-    if (updateAITrigger)
-    {
-        updateAITrigger = false;
-        if (CNewAITrigger::GetHandle())
-            ::SendMessage(CNewAITrigger::GetHandle(), 114514, 0, 0);
-    }
-    if (updateScript)
-    {
-        updateScript = false;
-        if (CNewScript::GetHandle())
-            ::SendMessage(CNewScript::GetHandle(), 114514, 0, 0);
-    }
-    if (updateTeam)
-    {
-        updateTeam = false;
-        if (CNewTeamTypes::GetHandle())
-            ::SendMessage(CNewTeamTypes::GetHandle(), 114514, 0, 0);
-    }
-    if (updateTaskforce)
-    {
-        updateTaskforce = false;
-        if (CNewTaskforce::GetHandle())
-            ::SendMessage(CNewTaskforce::GetHandle(), 114514, 0, 0);
     }
     if (updateVariable)
     {

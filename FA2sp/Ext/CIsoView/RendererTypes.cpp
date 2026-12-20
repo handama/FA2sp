@@ -930,6 +930,8 @@ void Renderer::Building::Reload(short index)
     Visible = false;
     firstDrawA = true;
     firstDrawB = true;
+    Group = {};
+    Slot = index;
     const auto* object = MapObjects::Objects(MapObjects::Kind::Building).At(index);
     if (!object)
     {
@@ -937,7 +939,8 @@ void Renderer::Building::Reload(short index)
         pObjectData = nullptr;
         return;
     }
-    pObjectData = MapObjects::RenderData(MapObjects::Kind::Building, index);
+    Placement = object->Placement;
+    pObjectData = MapObjects::RenderData(MapObjects::Kind::Building, *object);
     const auto& data = *pObjectData;
     if (!pType || typeEpoch != TypeEpoch || objectRevision != object->Revision)
     {
@@ -1056,7 +1059,7 @@ void Renderer::Building::Reload(short index)
     Visible = FilterVisible && RenderMapVisible;
 }
 
-void Renderer::Building::InitOnPaste(CBuildingDataFS& data, BuildingRenderData& render)
+void Renderer::Building::InitOnPaste(const CBuildingDataFS& data, BuildingRenderData& render)
 {
     Visible = true;
     firstDrawA = true;
@@ -1104,7 +1107,7 @@ void Renderer::Vehicle::Reload(short index, FrameHouseColors* colors)
         pObjectData = nullptr;
         return;
     }
-    pObjectData = MapObjects::RenderData(MapObjects::Kind::Unit, index);
+    pObjectData = MapObjects::RenderData(MapObjects::Kind::Unit, *object);
     const auto& data = *pObjectData;
     if (!pType || typeEpoch != TypeEpoch || objectRevision != object->Revision)
     {
@@ -1207,7 +1210,7 @@ void Renderer::Infantry::Reload(short index, FrameHouseColors* colors)
         pObjectData = nullptr;
         return;
     }
-    pObjectData = MapObjects::RenderData(MapObjects::Kind::Infantry, index);
+    pObjectData = MapObjects::RenderData(MapObjects::Kind::Infantry, *object);
     const auto& data = *pObjectData;
     if (!pType || typeEpoch != TypeEpoch || objectRevision != object->Revision)
     {
@@ -1375,7 +1378,7 @@ void Renderer::Aircraft::Reload(short index, FrameHouseColors* colors)
         pObjectData = nullptr;
         return;
     }
-    pObjectData = MapObjects::RenderData(MapObjects::Kind::Aircraft, index);
+    pObjectData = MapObjects::RenderData(MapObjects::Kind::Aircraft, *object);
     const auto& data = *pObjectData;
     if (!pType || typeEpoch != TypeEpoch || objectRevision != object->Revision)
     {

@@ -425,7 +425,7 @@ public:
     static std::vector<FString> ObjectFilterA;
     static std::vector<FString> ObjectFilterV;
     static std::vector<FString> ObjectFilterBN;
-    static std::vector<FString> ObjectFilterCT;
+    static FHashSet ObjectFilterCT;
 
     static std::map<int, int> WallDamageStages;
 

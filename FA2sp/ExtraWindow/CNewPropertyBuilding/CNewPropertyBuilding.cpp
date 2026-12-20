@@ -337,16 +337,9 @@ BOOL CNewPropertyBuilding::OnInitDialog(HWND hDlg)
         TempValueHolder tmp(CMapDataExt::IsInitingPropertyDialog, true);
         auto vcb = std::make_unique<VirtualComboBoxEx>();
         vcb->Attach(hHouse, false);
-        ExtraWindow::LoadParams_Houses(*vcb, CMapData::Instance->IsMultiOnly(), false, ExtConfigs::PlayerAtXForTechnos);
+        ExtraWindow::LoadParams_Houses(*vcb, CMapData::Instance->IsMultiOnly(), false,
+            ExtConfigs::PlayerAtXForTechnos, CString_House);
         m_comboBoxes[hHouse] = std::move(vcb);
-        if (!CString_House.IsEmpty())
-        {
-            int index = m_comboBoxes[hHouse]->FindStringExact(Translations::ParseHouseName(CString_House, true));
-            if (index != CB_ERR)
-                m_comboBoxes[hHouse]->SetCurSel(index);
-            else
-                m_comboBoxes[hHouse]->SetCurSel(0);
-        }
     }
 
     // Tag combo (1083) - VirtualComboBoxEx (Aircraft pattern)
@@ -366,7 +359,7 @@ BOOL CNewPropertyBuilding::OnInitDialog(HWND hDlg)
             {
                 FString name;
                 name.Format("%s - %s", CString_Tag,
-                    FString::GetParam(CINIExt::CurrentDocument->GetString("Tags", CString_Tag, "0,MISSING,01000000"), 1));
+                    ExtraWindow::GetTagName(CString_Tag));
                 index = m_comboBoxes[hTag]->FindStringExact(name);
             }
             else

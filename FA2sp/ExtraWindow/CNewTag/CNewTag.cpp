@@ -57,7 +57,6 @@ HWND CNewTag::m_hDragGhost;
 TargetHighlighter CNewTag::hl;
 bool CNewTag::m_programmaticEdit;
 bool CNewTag::m_disableRepeatSearch;
-bool CNewTag::TriggerListChanged;
 TransparencyHelper CNewTag::m_transparency;
 static constexpr int DRAG_THRESHOLD = 4;
 static int TempCommand = 0;
@@ -128,13 +127,13 @@ void CNewTag::Initialize(HWND& hWnd)
 
     m_disableRepeatSearch = false;
     vcbSelectedTag.Attach(hSelectedTag, false);
+    vcbSelectedTag.BindEditor(SelectedTagIndex, [] { OnSelchangeTag(); });
     vcbSelectedTag.EnableSortMenu("ComboSort.TagEditor.SelectedTag", "SortByLabelName.Tag");
     vcbRepeat.Attach(hRepeat);
     vcbRepeat.SetAutoSearchRestriction(&m_disableRepeatSearch);
     vcbTrigger.Attach(hTrigger);
     vcbTrigger.SetShowSubtext(false);
     vcbTrigger.EnableSortMenu("ComboSort.TagEditor.Trigger", "SortByLabelName.Trigger");
-    vcbTrigger.SetPreFilterCallback([]() { if (TriggerListChanged) SortTriggers(); });
 
     Update(true);
 }
@@ -147,8 +146,6 @@ void CNewTag::Update(bool updateTrigger, FString id)
     if (updateTrigger)
         CMapDataExt::UpdateTriggers();
 
-    if (TagSort::Instance.IsVisible())
-        TagSort::Instance.LoadAllTriggers();
 
     SortTags(vcbSelectedTag, SelectedTagIndex);
     vcbSelectedTag.AdjustCurSel(SelectedTagIndex);
@@ -259,7 +256,6 @@ LRESULT CALLBACK CNewTag::DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LP
                     ExtraWindow::SetTriggerColor(CurrentTagID, cc.rgbResult);                
                     InvalidateRect(hDragPoint, nullptr, TRUE);   
                     vcbSelectedTag.SetItemColors(SelectedTagIndex, cc.rgbResult);     
-                    CNewTeamTypes::TagListChanged = true;    
                 }
 			}     
             return 0;
@@ -428,11 +424,6 @@ LRESULT CALLBACK CNewTag::DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LP
                         if (CNewTeamTypes::CurrentTeamID != "")
                         {
                             auto idx = ExtraWindow::FindCBStringExactStart(target.hWnd, tagID);
-                            if (idx == CB_ERR)
-                            {
-                                CNewTeamTypes::OnDropdownTag();
-                                idx = ExtraWindow::FindCBStringExactStart(target.hWnd, tagID);
-                            }
                             if (idx != CB_ERR)
                             {
                                 SendMessage(target.hWnd, CB_SETCURSEL, idx, NULL);
@@ -644,6 +635,7 @@ LRESULT CALLBACK CNewTag::DragingDotProc(HWND hWnd, UINT message, WPARAM wParam,
 
 BOOL CALLBACK CNewTag::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
+    TempValueHolder<HWND> origin(VirtualComboBoxEx::EditingWindow, hWnd);
     switch (Msg)
     {
     case WM_ACTIVATE:
@@ -709,8 +701,6 @@ BOOL CALLBACK CNewTag::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam
                 OnSelchangeTrigger();
             else if (CODE == CBN_EDITCHANGE)
                 OnSelchangeTrigger(true);
-            else if (CODE == CBN_DROPDOWN && TriggerListChanged && !vcbTrigger.IsProgrammaticDropdown())
-                OnDropdownTrigger();
             break;
         case Controls::Repeat:
             if (CODE == CBN_SELCHANGE)
@@ -759,70 +749,17 @@ BOOL CALLBACK CNewTag::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam
 
 void CNewTag::SortTags(VirtualComboBoxEx& vcb, int& selectedIndex, FString id, bool clear)
 {
-    if (clear)
-        vcb.Clear();
-    std::vector<std::pair<FString, FString>> labels;
-    if (auto pSection = map.GetSection("Tags")) {
-        for (auto& pair : pSection->GetEntities()) {
-            labels.push_back(std::make_pair(pair.first, ExtraWindow::GetTagDisplayName(pair.first)));
-        }
-    }
-
-    std::sort(labels.begin(), labels.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    for (auto& [id, name] : labels)
+    ExtraWindow::LoadMapLabelChoices(vcb, "Tags");
+    if (!id.empty())
     {
-		vcb.AddString(name, ExtraWindow::GetTriggerColor(id));		
-    }
-    if (id != "") {
-        selectedIndex = vcb.FindStringExact(ExtraWindow::GetTagDisplayName(id));
+        selectedIndex = vcb.FindObject(id);
         vcb.SetCurSel(selectedIndex);
     }
 }
 
 void CNewTag::SortTriggers()
 {
-    auto& editor = CNewTrigger::GetFirstValidInstance();
-    if (editor.GetHandle())
-    {
-        vcbTrigger.CopyFrom(editor.vcbSelectedTrigger);
-        TriggerListChanged = false;
-        return;
-    }
-
-    std::vector<std::pair<FString, FString>> labels;
-    for (auto& triggerPair : CMapDataExt::Triggers) {
-        auto& trigger = triggerPair.second;
-        labels.push_back(std::make_pair(trigger->ID, ExtraWindow::GetTriggerDisplayName(trigger->ID)));
-    }
-
-    std::sort(labels.begin(), labels.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    vcbTrigger.Clear();
-    for (auto& [id, name] : labels)
-    {
-		vcbTrigger.AddString(name, ExtraWindow::GetTriggerColor(id));		
-    }
-    TriggerListChanged = false;
-}
-
-void CNewTag::OnDropdownTrigger()
-{
-    int curSel = vcbTrigger.GetCurSel();
-    FString text = vcbTrigger.GetEditText();
-    FString::TrimIndex(text);
-    text += " ";
-
-    SortTriggers();
-
-    int idx = vcbTrigger.FindStringExactStart(text);
-    if (idx != CB_ERR)
-    {
-        vcbTrigger.SetCurSel(idx);
-    }
-    else
-    {
-        FString::TrimIndex(text);
-        vcbTrigger.SetEditText(text);
-    }
+    ExtraWindow::LoadMapLabelChoices(vcbTrigger, "Triggers");
 }
 
 void CNewTag::OnSelchangeTrigger(bool edited)
@@ -837,10 +774,7 @@ void CNewTag::OnSelchangeTrigger(bool edited)
     FString::TrimIndex(text);
     text.Replace(",", "");
 
-    FString value = map.GetString("Tags", CurrentTagID);
-    value.SetParam(2, text);
-
-    map.WriteString("Tags", CurrentTagID, value);
+    Logic::Modify<Logic::Tag>(CurrentTagID, [&](auto& tag) { tag.TriggerID = text; });
 }
 
 void CNewTag::OnSelchangeRepeat(bool edited)
@@ -855,10 +789,7 @@ void CNewTag::OnSelchangeRepeat(bool edited)
     FString::TrimIndex(text);
     text.Replace(",", "");
 
-    FString value = map.GetString("Tags", CurrentTagID);
-    value.SetParam(0, text);
-
-    map.WriteString("Tags", CurrentTagID, value);
+    Logic::Modify<Logic::Tag>(CurrentTagID, [&](auto& tag) { tag.Repeat = atoi(text); });
 }
 
 void CNewTag::OnEditchangeName()
@@ -866,18 +797,11 @@ void CNewTag::OnEditchangeName()
     if (SelectedTagIndex < 0)
         return;
 
-    CNewTeamTypes::TagListChanged = true;
     char buffer[512]{ 0 };
     GetWindowText(hName, buffer, 511);
     FString text = buffer;
     text.Replace(",", "");
-    FString value = map.GetString("Tags", CurrentTagID);
-    value.SetParam(1, text);
-    map.WriteString("Tags", CurrentTagID, value);
-
-    FString name = ExtraWindow::FormatTriggerDisplayName(CurrentTagID, text);
-    vcbSelectedTag.ReplaceString(SelectedTagIndex, name, ExtraWindow::GetTriggerColor(CurrentTagID));
-    vcbSelectedTag.SetCurSel(SelectedTagIndex);
+    Logic::Modify<Logic::Tag>(CurrentTagID, [&](auto& tag) { tag.Name = text; });
 }
 
 void CNewTag::OnSelchangeTag(bool edited, int specificIdx)
@@ -905,13 +829,13 @@ void CNewTag::OnSelchangeTag(bool edited, int specificIdx)
         clear();
         CurrentTagID = "";
         InvalidateRect(hDragPoint, nullptr, TRUE);
+        return;
     }
 
-    if (TriggerListChanged)
-        SortTriggers();
 
-    FString pID = vcbSelectedTag.GetItemText(SelectedTagIndex);
-    FString::TrimIndex(pID);
+    auto selectedObject = Logic::Current().Resolve(vcbSelectedTag.ObjectAt(SelectedTagIndex));
+    if (!selectedObject) return;
+    const FString pID = selectedObject->ID;
 
     CurrentTagID = pID;
     InvalidateRect(hDragPoint, nullptr, TRUE);
@@ -930,29 +854,19 @@ void CNewTag::OnSelchangeTag(bool edited, int specificIdx)
         ::SendMessage(CSearhReference::GetHandle(), 114515, 0, 0);
     }
 
-    if (auto pTag = map.TryGetString("Tags", CurrentTagID))
+    if (auto pTag = Logic::Get<Logic::Tag>(CurrentTagID))
     {
-        auto values = FString::SplitString(*pTag, 2);
-        values[0].Trim();
-        values[1].Trim();
-        values[2].Trim();
-        auto repeat = atoi(values[0]);
-        auto& name = values[1];
-        auto& trigger = values[2];
-
+        const auto repeat = pTag->Repeat;
+        const auto& name = pTag->Name;
+        const auto& trigger = pTag->TriggerID;
         m_programmaticEdit = true;
         SendMessage(hName, WM_SETTEXT, 0, name);
         if (repeat >= 0 && repeat <= 2)
             vcbRepeat.SetCurSel(repeat);
         else
-            vcbRepeat.SetEditText(values[0]);
+            vcbRepeat.SetEditText(FString(std::to_string(repeat)));
 
-        auto displayName = ExtraWindow::GetTriggerDisplayName(trigger);
-        int idx = vcbTrigger.FindStringExact(displayName);
-        if (idx != CB_ERR)
-            vcbTrigger.SetCurSel(idx);
-        else
-            vcbTrigger.SetEditText(trigger);
+        vcbTrigger.SelectReference(pTag->Id, Logic::Field::TagTrigger, trigger);
         m_programmaticEdit = false;
     }
     else
@@ -963,8 +877,8 @@ void CNewTag::OnSelchangeTag(bool edited, int specificIdx)
 
 void CNewTag::OnClickNewTag()
 {
-    auto pTrigger = map.GetSection("Triggers");
-    if (!pTrigger || pTrigger->GetEntities().empty())
+    const auto& triggers = Logic::Current().Sorted(Logic::Kind::Trigger);
+    if (triggers.empty())
     {
         ::MessageBox(GetHandle(), 
             Translations::TranslateOrDefault("Tag.NewTagFailed",
@@ -974,7 +888,6 @@ void CNewTag::OnClickNewTag()
         return;
     }
 
-    CNewTeamTypes::TagListChanged = true;
 
     FString key = CMapDataExt::GetAvailableIndex(EIndexType::Tag);
     FString value;
@@ -983,15 +896,15 @@ void CNewTag::OnClickNewTag()
     if (TagSort::CreateFromTagSort)
         name = TagSort::Instance.GetCurrentPrefix();
     name += "New Tag";
-    value.Format("0,%s,%s", name, *pTrigger->GetKeyAt(0));
-
-    map.WriteString("Tags", key, value);
+    Logic::Tag tag;
+    tag.ID = key;
+    tag.Name = name;
+    tag.TriggerID = triggers.front()->ID;
+    Logic::Current().Put(tag);
 
     SortTags(vcbSelectedTag, SelectedTagIndex, key);
     OnSelchangeTag();
 
-    if (TagSort::Instance.IsVisible())
-        TagSort::Instance.LoadAllTriggers();
 }
 
 void CNewTag::OnClickDelTag(HWND& hWnd)
@@ -1005,19 +918,15 @@ void CNewTag::OnClickDelTag(HWND& hWnd)
     if (result == IDNO)
         return;
 
-    CNewTeamTypes::TagListChanged = true;
-    map.DeleteKey("Tags", CurrentTagID);
-
     int idx = SelectedTagIndex;
-    vcbSelectedTag.DeleteString(idx);
+    Logic::Current().Remove(Logic::Kind::Tag, CurrentTagID);
+    ExtraWindow::LoadMapLabelChoices(vcbSelectedTag, "Tags");
     if (vcbSelectedTag.GetCount())
         idx--;
     if (idx < 0)
         idx = 0;
     vcbSelectedTag.SetCurSel(idx);
     OnSelchangeTag();
-    if (TagSort::Instance.IsVisible())
-        TagSort::Instance.LoadAllTriggers();
 }
 
 void CNewTag::OnClickCloTag(HWND& hWnd)
@@ -1026,18 +935,12 @@ void CNewTag::OnClickCloTag(HWND& hWnd)
         return;
 
     auto key = CMapDataExt::GetAvailableIndex(EIndexType::Tag);
-    FString value = map.GetString("Tags", CurrentTagID);
-    auto oldName = FString::GetParam(value, 1);
-    FString newName = ExtraWindow::GetCloneName(oldName);
-    value.SetParam(1, newName);
+    auto tag = Logic::Get<Logic::Tag>(CurrentTagID);
+    if (!tag) return;
+    Logic::Current().Clone(Logic::Kind::Tag, CurrentTagID, key, ExtraWindow::GetCloneName(tag->Name));
 
-    CINIExt::CurrentDocument->WriteString("Tags", key, value);
-    ExtraWindow::SetTriggerColor(key, ExtraWindow::GetTriggerColor(CurrentTagID));
-    
     SortTags(vcbSelectedTag, SelectedTagIndex, key);
     OnSelchangeTag();
-    if (TagSort::Instance.IsVisible())
-        TagSort::Instance.LoadAllTriggers();
 }
 
 void CNewTag::OnClickTurnToTrigger(HWND& hWnd)
@@ -1054,7 +957,7 @@ void CNewTag::OnClickTurnToTrigger(HWND& hWnd)
     auto& editor = CNewTrigger::GetFirstValidInstance();
     if (editor.GetHandle() == NULL)
         editor.Create(m_parent);
-    for (const auto& [ID, trigger] : CMapDataExt::Triggers)
+    for (const auto& [ID, trigger] : CMapDataExt::Triggers())
     {
         if (trigger->Tag == text)
         {

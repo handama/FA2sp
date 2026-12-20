@@ -45,20 +45,14 @@ bool TargetHighlighter::class_registered_ = false;
 
 FString ExtraWindow::GetTeamDisplayName(const char* id)
 {
-    FString name;
-    name.Format("%s (%s)", id, map.GetString(id, "Name"));
-    return name;
+    if (auto object = Logic::Current().ByID(id)) return object->DisplayName;
+    return FormatTriggerDisplayName(id, map.GetString(id, "Name"));
 }
 
 FString ExtraWindow::GetAITriggerDisplayName(const char* id)
 {
-    FString name = "";
-    auto atoms = FString::SplitString(map.GetString("AITriggerTypes", id));
-    if (atoms.size() < 1)
-        return name;
-
-    name.Format("%s (%s)", id, atoms[0]);
-    return name;
+    if (auto item = Logic::Get<AITrigger>(id)) return item->DisplayName;
+    return {};
 }
 
 void ExtraWindow::SetEditControlFontSize(HWND hWnd, float nFontSizeMultiplier, bool richEdit, const char* newFont)
@@ -111,39 +105,40 @@ FString ExtraWindow::GetTriggerDisplayName(const char* id)
 {
     if (strcmp(id, "<none>") == 0)
         return id;
-    auto name = FString::GetParam(map.GetString("Triggers", id, "Americans,<none>,MISSING,0,1,1,1,0"), 2);
-    name.Format("%s (%s)", id, name);
-    return name;
+    if (auto item = Logic::Get<Trigger>(id)) return item->DisplayName;
+    return FormatTriggerDisplayName(id, "MISSING");
 }
 
 FString ExtraWindow::GetTriggerName(const char* id)
 {
     if (strcmp(id, "<none>") == 0)
         return id;
-    return FString::GetParam(map.GetString("Triggers", id, "Americans,<none>,MISSING,0,1,1,1,0"), 2);
+    if (auto item = Logic::Get<Trigger>(id)) return item->Name;
+    return "MISSING";
 }
 
 FString ExtraWindow::GetAITriggerName(const char* id)
 {
     if (strcmp(id, "<none>") == 0)
         return id;
-    return FString::GetParam(map.GetString("AITriggerTypes", id, "MISSING"), 0);
+    if (auto item = Logic::Get<AITrigger>(id)) return item->Name;
+    return "MISSING";
 }
 
 FString ExtraWindow::GetTagName(const char* id)
 {
     if (strcmp(id, "<none>") == 0)
         return id;
-    return FString::GetParam(map.GetString("Tags", id, "0,MISSING,01000000"), 1);
+    if (auto item = Logic::Get<Logic::Tag>(id)) return item->Name;
+    return "MISSING";
 }
 
 FString ExtraWindow::GetTagDisplayName(const char* id)
 {
     if (strcmp(id, "<none>") == 0 || strcmp(id, "None") == 0 )
         return id;
-    FString name;
-    name.Format("%s (%s)", id, FString::GetParam(map.GetString("Tags", id, "0,MISSING,01000000"), 1));
-    return name;
+    if (auto item = Logic::Get<Logic::Tag>(id)) return item->DisplayName;
+    return FormatTriggerDisplayName(id, "MISSING");
 }
 
 FString ExtraWindow::GetEventDisplayName(const char* id, int index, bool addIndex)
@@ -381,6 +376,16 @@ void ExtraWindow::LoadParams(VirtualComboBoxEx& vcb, FString idx, CNewTrigger* i
                 auto& strictOrder = atoms3[2];
                 auto& showUIName = atoms3[3];
                 auto& useValue = atoms3[4];
+                // Only map IDs can use the shared model. Literal values,
+                // positional indices and mixed AI/map lists keep their formats.
+                const auto kind = Logic::SectionKind(sectionName);
+                if ((loadFrom == "3" || loadFrom == "map") && kind != Logic::Kind::Count &&
+                    sectionName == Logic::Section(kind) && showUIName != "1" &&
+                    (Logic::Listed(kind) ? useValue == "1" : useValue != "1" && strictOrder != "1"))
+                {
+                    LoadMapLabelChoices(vcb, sectionName, false, true);
+                    return;
+                }
                 MultimapHelper mmh;
                 
                 LoadFrom(mmh, loadFrom);
@@ -647,46 +652,12 @@ void ExtraWindow::LoadParam_HouseAddon_MultiAres(VirtualComboBoxEx& vcb)
 
 void ExtraWindow::LoadParam_Triggers(VirtualComboBoxEx& vcb, CNewTrigger* instance)
 {
-    auto& editor = instance ? *instance : CNewTrigger::GetFirstValidInstance();
-    if (editor.GetHandle())
-    {
-        vcb.CopyFrom(editor.vcbSelectedTrigger);
-        return;
-    }
-
-    if (auto* triggers = map.GetSection("Triggers"))
-    {
-        auto& entries = triggers->GetEntities();
-        vcb.AddBatch(entries.size(), [&] {
-            for (const auto& [id, value] : entries)
-                vcb.AddString(GetTriggerDisplayName(id), GetTriggerColor(id));
-        });
-    }
+    LoadMapLabelChoices(vcb, "Triggers");
 }
 
 void ExtraWindow::LoadParam_Tags(VirtualComboBoxEx& vcb)
 {
-    std::vector<std::pair<FString, FString>> labels;
-    FString text;
-    if (auto pSection = map.GetSection("Tags")) {
-        for (auto& pair : pSection->GetEntities()) {
-            auto tagAtoms = FString::SplitString(pair.second);
-            if (tagAtoms.size() < 2)
-            {
-                text = pair.first;
-            }
-            else
-            {
-                text.Format("%s - %s", pair.first, tagAtoms[1]);
-            }
-            labels.push_back(std::make_pair(pair.first, text));
-        }
-    }
-
-    for (auto& [id, name] : labels)
-    {
-		vcb.AddString(name, ExtraWindow::GetTriggerColor(id));		
-    }
+    LoadMapLabelChoices(vcb, "Tags", false, true);
 }
 
 void ExtraWindow::LoadParam_Teamtypes(VirtualComboBoxEx& vcb)
@@ -755,7 +726,8 @@ void ExtraWindow::LoadParam_Stringtables(VirtualComboBoxEx& vcb)
     }
 }
 
-void ExtraWindow::LoadParams_Houses(VirtualComboBoxEx& vcb, bool multiOnly, bool countries, bool players)
+void ExtraWindow::LoadParams_Houses(VirtualComboBoxEx& vcb, bool multiOnly, bool countries, bool players,
+    const char* current)
 {
     const char* playersAtX[8]
     {
@@ -832,14 +804,24 @@ void ExtraWindow::LoadParams_Houses(VirtualComboBoxEx& vcb, bool multiOnly, bool
             addColoredHouse(playersAtX[i]);
         }
     }
+    // A map can already contain an owner hidden by SafeHouses. Keep just
+    // this object's current owner available while editing other fields.
+    if (current && *current)
+    {
+        const auto name = Translations::ParseHouseName(current, true);
+        int index = vcb.FindStringExact(name);
+        if (index == CB_ERR)
+        {
+            index = vcb.GetCount();
+            vcb.AddString(name);
+        }
+        vcb.SetCurSel(index);
+    }
 }
 
 void ExtraWindow::LoadParams_Tags(VirtualComboBoxEx& vcb, bool addNone)
 {
-    if (addNone)
-        vcb.AddString("None");
-
-    ExtraWindow::LoadParam_Tags(vcb);
+    LoadMapLabelChoices(vcb, "Tags", addNone, true);
 }
 
 struct SortLabelParts
@@ -1109,7 +1091,7 @@ void ExtraWindow::SortTeams(VirtualComboBoxEx& vcb, FString section, int& select
     LoadMapLabelChoices(vcb, section);
     if (!id.IsEmpty())
     {
-        selectedIndex = vcb.FindStringExactStart(id + " ");
+        selectedIndex = vcb.FindObject(id);
         vcb.SetCurSel(selectedIndex);
     }
     else if (vcb.GetCurSel() != CB_ERR)
@@ -1800,7 +1782,8 @@ void ExtraWindow::UpdateListBoxHScroll(HWND hListBox)
 
 COLORREF ExtraWindow::GetTriggerColor(const FString& trigger)
 {
-    auto color = map.GetColor("FA2spColors", trigger, CLR_INVALID);
+    auto item = Logic::Current().ByID(trigger);
+    auto color = item ? item->Color : map.GetColor("FA2spColors", trigger, CLR_INVALID);
     if (color == CLR_INVALID)
     {
         auto itr = CMapDataExt::WAETriggerColors.find(trigger);
@@ -1814,6 +1797,11 @@ COLORREF ExtraWindow::GetTriggerColor(const FString& trigger)
 
 void ExtraWindow::SetTriggerColor(const FString& trigger, COLORREF color)
 {
+    if (Logic::Current().ByID(trigger))
+    {
+        Logic::Current().SetColor(trigger, color);
+        return;
+    }
     if (color == CLR_INVALID)
     {
         map.DeleteKey("FA2spColors", trigger);
@@ -2545,45 +2533,153 @@ namespace VCBColorHelpers
 struct VirtualComboBoxEx::SharedItems
 {
     std::vector<VCBItemEntry> entries;
+    Logic::Kind kind = Logic::Kind::Count;
+    uint64_t document = 0, version = 0;
+    bool dash = false;
+    FHashMap<int> byID;
     std::array<std::vector<int>, 4> sortedRows;
     DashIdSort dashIdSort = DashIdSort::Unchecked;
 };
 
-void ExtraWindow::LoadMapLabelChoices(VirtualComboBoxEx& vcb, const char* section, bool includeNone)
+namespace
 {
-    const int offset = includeNone ? 0 : 1;
-    static std::map<FString, std::weak_ptr<VirtualComboBoxEx::SharedItems>> cache;
-    auto& cached = cache[section];
-    auto shared = cached.lock();
-
-    std::vector<FString> ids;
-    if (auto* entries = map.GetSection(section))
+    void BindEntry(VCBItemEntry& entry, const Logic::Ptr& p, bool dash)
     {
-        for (const auto& entry : entries->GetEntities())
-            ids.push_back(entry.second);
+        entry.Bind(p, dash);
+        if (p->Id.Type == Logic::Kind::Trigger)
+            entry.subtextSegments = CNewTrigger::GetTriggerEnableText(static_cast<const Trigger*>(p.get()));
+        auto color = ExtraWindow::GetTriggerColor(p->ID);
+        entry.textColor = color == CLR_INVALID ? color : VCBColorHelpers::EnsureContrast(color,
+            ExtConfigs::EnableDarkMode ? RGB(32, 32, 32) : GetSysColor(COLOR_WINDOW), 3.0);
     }
-    std::sort(ids.begin(), ids.end());
+}
 
-    std::vector<FString> labels;
-    labels.reserve(ids.size());
-    for (const auto& id : ids)
-        labels.push_back(GetTeamDisplayName(id));
-
-    if (!shared || shared->entries.size() != labels.size() + 1 ||
-        !std::equal(labels.begin(), labels.end(), shared->entries.begin() + 1,
-            [](const FString& label, const VCBItemEntry& entry) { return label == entry.text; }))
+void ExtraWindow::LoadMapLabelChoices(VirtualComboBoxEx& vcb, const char* section, bool includeNone, bool dash)
+{
+    const auto kind = Logic::SectionKind(section);
+    if (kind == Logic::Kind::Count) return;
+    auto& store = Logic::Current();
+    using Model = VirtualComboBoxEx::SharedItems;
+    static std::weak_ptr<Model> cache[Logic::KindCount][2];
+    auto& slot = cache[Logic::Index(kind)][dash];
+    auto model = slot.lock();
+    if (!model || model->document != store.Document() || model->version != store.ListVersion(kind))
     {
-        VirtualComboBoxEx builder;
-        builder.AddBatch(labels.size(), [&] {
-            for (size_t i = 0; i < labels.size(); ++i)
-                builder.AddString(labels[i], GetTriggerColor(ids[i]));
-        });
-        builder.ShareItemsWithNone();
-        shared = builder.m_sharedItems;
-        cached = shared;
+        model = std::make_shared<Model>();
+        model->kind = kind;
+        model->document = store.Document();
+        model->version = store.ListVersion(kind);
+        model->dash = dash;
+        const auto& choices = store.Sorted(kind);
+        model->entries.reserve(choices.size() + 1);
+        model->entries.emplace_back(kind == Logic::Kind::Tag ? "None" : "<none>");
+        for (const auto& p : choices)
+        {
+            model->byID.emplace(p->ID, static_cast<int>(model->entries.size()));
+            BindEntry(model->entries.emplace_back(), p, dash);
+        }
+        slot = model;
     }
+    vcb.UseSharedItems(std::move(model), includeNone ? 0 : 1);
+}
 
-    vcb.UseSharedItems(std::move(shared), offset);
+Logic::Handle VirtualComboBoxEx::ObjectAt(int index) const
+{
+    const auto entries = Items();
+    if (index < 0 || index >= entries.size() || !entries[index].object) return {};
+    return entries[index].object->Id;
+}
+
+int VirtualComboBoxEx::FindObject(const FString& id) const
+{
+    if (!m_sharedItems) return CB_ERR;
+    auto it = m_sharedItems->byID.find(id);
+    return it == m_sharedItems->byID.end() ? CB_ERR : it->second - m_sharedOffset;
+}
+
+void VirtualComboBoxEx::SelectReference(Logic::Handle source, Logic::Field field, const FString& fallback)
+{
+    const auto target = Logic::Current().Related(source, field);
+    int row = target ? FindObject(target->ID) : CB_ERR;
+    if (row < 0 && m_sharedItems && !m_sharedOffset &&
+        (fallback.empty() || fallback == "<none>" || fallback == "None")) row = 0;
+    SetCurSel(row);
+    if (row < 0) SetEditText(fallback);
+}
+
+void VirtualComboBoxEx::LogicChanged(const Logic::Changes& changes)
+{
+    // Group by candidate model so renaming a team updates one row even with
+    // several trigger dialogs open. Selection and filter stay local to a combo.
+    std::map<std::shared_ptr<SharedItems>, std::vector<VirtualComboBoxEx*>> groups;
+    for (const auto& [hwnd, combo] : VirtualComboBoxExMap)
+        if (auto model = combo->m_sharedItems; model && model->kind != Logic::Kind::Count)
+            groups[model].push_back(combo);
+    auto& store = Logic::Current();
+    std::vector<HWND> refresh;
+    for (const auto& [model, controls] : groups)
+    {
+        const auto kind = model->kind;
+        const auto first = changes.lower_bound({kind, {}});
+        if (first == changes.end() || first->first.first != kind) continue;
+        bool rebuild = model->document != store.Document();
+        std::vector<int> changed;
+        for (auto it = first; it != changes.end() && it->first.first == kind; ++it)
+        {
+            if (it->second.Structure) { rebuild = true; break; }
+            if (!it->second.Display) continue;
+            auto row = model->byID.find(it->first.second);
+            if (row == model->byID.end()) continue;
+            if (auto p = store.Resolve(it->second.Id))
+            {
+                BindEntry(model->entries[row->second], p, model->dash);
+                changed.push_back(row->second);
+            }
+        }
+        for (auto* combo : controls)
+        {
+            if (!combo->m_editorIndex || GetParent(combo->hCombo) == EditingWindow) continue;
+            auto item = store.Resolve(combo->ObjectAt(combo->curSel));
+            if (!item ? rebuild : changes.contains({kind, item->ID})) refresh.push_back(combo->hCombo);
+        }
+        if (rebuild)
+        {
+            for (auto* combo : controls)
+                ExtraWindow::LoadMapLabelChoices(*combo, Logic::Section(kind), combo->m_sharedOffset == 0, model->dash);
+            continue;
+        }
+        if (changed.empty()) continue;
+        model->version = store.ListVersion(kind);
+        for (auto& order : model->sortedRows) order.clear();
+        model->dashIdSort = DashIdSort::Unchecked;
+        for (auto* combo : controls)
+        {
+            combo->m_listDirty = true;
+            combo->m_cachedMaxWidth = 0;
+            const int selected = combo->curSel + combo->m_sharedOffset;
+            if (combo->curSel >= 0 && std::find(changed.begin(), changed.end(), selected) != changed.end())
+            {
+                if (!combo->m_filterActive && !(combo->m_allowFreeText && GetFocus() == combo->hEdit))
+                    SetWindowTextA(combo->hEdit, model->entries[selected].Text());
+                combo->UpdateItemAppearance(combo->curSel, nullptr);
+            }
+            else if (IsWindowVisible(combo->hList))
+                combo->RefreshList();
+        }
+    }
+    // Rebind after all candidate models are current, since displaying an
+    // editor can itself change which parameter controls are attached.
+    for (auto hwnd : refresh)
+    {
+        auto it = VirtualComboBoxExMap.find(hwnd);
+        if (it == VirtualComboBoxExMap.end()) continue;
+        auto* combo = it->second;
+        if (!combo->m_refreshEditor || !IsWindow(hwnd)) continue;
+        if (combo->curSel < 0 && combo->GetCount() > 0)
+            combo->SetCurSel(combo->GetAdjacentItemIndex(-1));
+        TempValueHolder<HWND> origin(EditingWindow, GetParent(hwnd));
+        combo->m_refreshEditor();
+    }
 }
 
 std::span<const VCBItemEntry> VirtualComboBoxEx::Items() const
@@ -2685,6 +2781,8 @@ void VirtualComboBoxEx::SetWindowHeight(HWND hwnd, LPARAM lParam)
 
 void VirtualComboBoxEx::Detach()
 {
+    m_editorIndex = nullptr;
+    m_refreshEditor = {};
     if (m_hCurBrush)
     {
         DeleteObject(m_hCurBrush);
@@ -2752,11 +2850,19 @@ void VirtualComboBoxEx::UseSharedItems(std::shared_ptr<SharedItems> shared, int 
 
     const char* text = GetItemText(curSel);
     const FString selected = text ? text : "";
+    const auto old = ObjectAt(curSel);
     m_sharedItems = std::move(shared);
     m_sharedOffset = offset;
     m_cachedMaxWidth = maxWidth;
     items.clear();
-    curSel = selected.IsEmpty() ? -1 : FindStringExact(selected);
+    if (old && m_sharedItems->kind != Logic::Kind::Count)
+    {
+        auto item = Logic::Current().Resolve(old);
+        curSel = item ? FindObject(item->ID) : -1;
+        if (!m_filterActive && hEdit) SetWindowTextA(hEdit, curSel < 0 ? "" : GetItemText(curSel));
+    }
+    else curSel = selected.IsEmpty() ? -1 : FindStringExact(selected);
+    if (m_editorIndex) *m_editorIndex = curSel;
     pendingSelect = -1;
     m_listDirty = true;
     if (IsWindowVisible(hList))
@@ -2769,9 +2875,7 @@ void VirtualComboBoxEx::ShareItemsWithNone()
         return;
 
     auto shared = std::make_shared<SharedItems>();
-    VCBItemEntry none;
-    none.text = "<none>";
-    items.insert(items.begin(), std::move(none));
+    items.emplace(items.begin(), "<none>");
     shared->entries = std::move(items);
     m_sharedOffset = 1;
     m_sharedItems = std::move(shared);
@@ -2799,7 +2903,7 @@ VirtualComboBoxEx::DashIdSort VirtualComboBoxEx::GetDashIdSort()
     mode = DashIdSort::NoDashLabels;
     for (const auto& entry : Items())
     {
-        const auto parts = SplitSortLabel(entry.text);
+        const auto parts = SplitSortLabel(entry.Text());
         if (!parts.dashSeparated)
             continue;
         if (!IsDecimalSortId(parts.id))
@@ -2827,8 +2931,7 @@ void VirtualComboBoxEx::InvalidateSharedOrder()
 void VirtualComboBoxEx::AddString(const char* str, COLORREF textColor, COLORREF backgroundColor, bool leftSideBackground)
 {
     EnsureOwnedItems();
-    VCBItemEntry e;
-    e.text = str;
+    VCBItemEntry e(str);
 
     COLORREF bgColorForContrast = backgroundColor;
     if (bgColorForContrast == CLR_INVALID)
@@ -2851,7 +2954,7 @@ void VirtualComboBoxEx::AddString(const char* str, COLORREF textColor, COLORREF 
     e.backgroundColor = backgroundColor;
     e.leftSideBackground = leftSideBackground;
     if (!m_sortKey.empty())
-        e.key = BuildKey(e.text);
+        e.key = BuildKey(e.Text());
     items.push_back(std::move(e));
 
     if (!m_deferringDropWidth && m_dropWidthMode == DropWidth_AutoMax)
@@ -2873,8 +2976,7 @@ void VirtualComboBoxEx::AddString(const char* str, COLORREF textColor, COLORREF 
 void VirtualComboBoxEx::AddSubtextString(const char* text, const std::vector<SubtextSegment>& segments, COLORREF textColor, COLORREF backgroundColor)
 {
     EnsureOwnedItems();
-    VCBItemEntry e;
-    e.text = text;
+    VCBItemEntry e(text);
     e.subtextSegments = segments;
 
     COLORREF bgColorForContrast = backgroundColor;
@@ -2897,7 +2999,7 @@ void VirtualComboBoxEx::AddSubtextString(const char* text, const std::vector<Sub
 
     e.backgroundColor = backgroundColor;
     if (!m_sortKey.empty())
-        e.key = BuildKey(e.text);
+        e.key = BuildKey(e.Text());
     items.push_back(std::move(e));
 
     if (!m_deferringDropWidth && m_dropWidthMode == DropWidth_AutoMax)
@@ -2935,10 +3037,9 @@ void VirtualComboBoxEx::AddStrings(const std::vector<FString>& ret, const char* 
             if (ret[i] == oriText)
                 index = base + (int)i;
 
-            VCBItemEntry e;
-            e.text = ret[i];
+            VCBItemEntry e(ret[i]);
             if (!m_sortKey.empty())
-                e.key = BuildKey(e.text);
+                e.key = BuildKey(e.Text());
 
             items.push_back(std::move(e));
         }
@@ -2947,10 +3048,9 @@ void VirtualComboBoxEx::AddStrings(const std::vector<FString>& ret, const char* 
     {
         for (size_t i = 0; i < ret.size(); ++i)
         {
-            VCBItemEntry e;
-            e.text = ret[i];
+            VCBItemEntry e(ret[i]);
             if (!m_sortKey.empty())
-                e.key = BuildKey(e.text);
+                e.key = BuildKey(e.Text());
 
             items.push_back(std::move(e));
         }
@@ -2994,8 +3094,7 @@ int VirtualComboBoxEx::InsertString(int index, const char* str, COLORREF textCol
     if (index < 0 || index >(int)Items().size())
         index = (int)Items().size();
 
-    VCBItemEntry e;
-    e.text = str;
+    VCBItemEntry e(str);
 
     COLORREF bgColorForContrast = backgroundColor;
     if (bgColorForContrast == CLR_INVALID)
@@ -3018,7 +3117,7 @@ int VirtualComboBoxEx::InsertString(int index, const char* str, COLORREF textCol
     e.backgroundColor = backgroundColor;
     e.leftSideBackground = leftSideBackground;
     if (!m_sortKey.empty())
-        e.key = BuildKey(e.text);
+        e.key = BuildKey(e.Text());
 
     items.insert(items.begin() + index, std::move(e));
 
@@ -3049,9 +3148,9 @@ int VirtualComboBoxEx::ReplaceString(int index, const char* str, COLORREF textCo
         return -1;
 
     auto& oldItem = MutableItems()[index];
-    const FString previousText = oldItem.text;
-    VCBItemEntry e;
-    e.text = str;
+    if (oldItem.object) return index;
+    const FString previousText = oldItem.Text();
+    VCBItemEntry e(str);
 
     COLORREF bgColorForContrast = backgroundColor;
     if (bgColorForContrast == CLR_INVALID)
@@ -3075,7 +3174,7 @@ int VirtualComboBoxEx::ReplaceString(int index, const char* str, COLORREF textCo
     e.leftSideBackground = leftSideBackground;
     e.subtextSegments = oldItem.subtextSegments;
     if (!m_sortKey.empty())
-        e.key = BuildKey(e.text);
+        e.key = BuildKey(e.Text());
 
     oldItem = std::move(e);
     if (m_sharedItems)
@@ -3158,7 +3257,7 @@ void VirtualComboBoxEx::UpdateItemAppearance(int index, const FString* previousT
         if (index == curSel || (!m_filterActive && *previousText == GetEditText()))
         {
             if (!m_filterActive)
-                SetWindowTextA(hEdit, item.text);
+                SetWindowTextA(hEdit, item.Text());
         }
     }
 
@@ -3247,8 +3346,8 @@ static void SortLabelRows(std::span<VCBItemEntry> entries, std::vector<int>& row
         for (int index : rows)
         {
             auto& item = entries[index];
-            if (item.key.original != item.text)
-                item.key = BuildKey(item.text);
+            if (item.key.original != item.Text())
+                item.key = BuildKey(item.Text());
         }
     }
     else
@@ -3256,7 +3355,7 @@ static void SortLabelRows(std::span<VCBItemEntry> entries, std::vector<int>& row
         ids.resize(entries.size());
         for (int index : rows)
         {
-            const auto id = SplitSortLabel(entries[index].text).id;
+            const auto id = SplitSortLabel(entries[index].Text()).id;
             ids[index] = { id, numericIds && IsDecimalSortId(id) };
         }
     }
@@ -3267,8 +3366,8 @@ static void SortLabelRows(std::span<VCBItemEntry> entries, std::vector<int>& row
     std::stable_sort(rows.begin(), rows.end(), [&](int left, int right) {
         const auto& a = entries[left];
         const auto& b = entries[right];
-        const bool aPlaceholder = isPlaceholder(a.text);
-        const bool bPlaceholder = isPlaceholder(b.text);
+        const bool aPlaceholder = isPlaceholder(a.Text());
+        const bool bPlaceholder = isPlaceholder(b.Text());
         if (aPlaceholder || bPlaceholder)
             return aPlaceholder && !bPlaceholder;
 
@@ -3292,7 +3391,7 @@ static void SortLabelRows(std::span<VCBItemEntry> entries, std::vector<int>& row
             return firstId.text < secondId.text;
         }
 
-        return entries[first].text < entries[second].text;
+        return entries[first].Text() < entries[second].Text();
     });
 }
 
@@ -3343,14 +3442,14 @@ void VirtualComboBoxEx::RebuildRows()
         for (int row : rows)
         {
             const int index = row - m_sharedOffset;
-            if (index >= 0 && (!matcher || matcher->Match(entries[index].text)))
+            if (index >= 0 && (!matcher || matcher->Match(entries[index].Text())))
                 filtered.push_back(index);
         }
     }
     else
     {
         for (int index = 0; index < (int)entries.size(); ++index)
-            if (!matcher || matcher->Match(entries[index].text))
+            if (!matcher || matcher->Match(entries[index].Text()))
                 filtered.push_back(index);
 
         if (canSort)
@@ -3467,7 +3566,7 @@ const char* VirtualComboBoxEx::GetItemText(int index) const
     if (index < 0 || index >= (int)Items().size())
         return nullptr;
 
-    return Items()[index].text;
+    return Items()[index].Text();
 }
 
 const char* VirtualComboBoxEx::GetEditText() const
@@ -3488,7 +3587,7 @@ const char* VirtualComboBoxEx::GetFilteredText(int index) const
     if (index < 0 || index >= (int)filtered.size())
         return nullptr;
 
-    return Items()[filtered[index]].text;
+    return Items()[filtered[index]].Text();
 }
 
 const char* VirtualComboBoxEx::GetSelectedText(bool allowEdit) const
@@ -3503,16 +3602,26 @@ const char* VirtualComboBoxEx::GetSelectedText(bool allowEdit) const
         return "";
     }    
 
-    return Items()[curSel].text;
+    return Items()[curSel].Text();
 }
 
 int VirtualComboBoxEx::FindStringExact(const char* str) const
 {
     if (!str) return CB_ERR;
 
+    if (m_sharedItems)
+    {
+        // Native CB_FINDSTRINGEXACT callers still pass a full label.
+        // Resolve the ID prefix before falling back to a literal search.
+        const auto key = std::string_view(str);
+        const int row = FindObject(FString(key.substr(0, key.find(' '))));
+        if (row >= 0 && row < Items().size() && Items()[row].Text() == str)
+            return row;
+    }
+
     for (int i = 0; i < (int)Items().size(); ++i)
     {
-        if (strcmp(Items()[i].text, str) == 0)
+        if (strcmp(Items()[i].Text(), str) == 0)
             return i;
     }
     return CB_ERR;
@@ -3524,7 +3633,7 @@ int VirtualComboBoxEx::FindStringExactStart(const char* str) const
 
     for (int i = 0; i < (int)Items().size(); ++i)
     {
-        if (Items()[i].text.starts_with(str))
+        if (Items()[i].Text().starts_with(str))
             return i;
     }
     return CB_ERR;
@@ -3537,7 +3646,7 @@ int VirtualComboBoxEx::FindString(const char* str) const
     LabelMatcher matcher(str);
     for (int i = 0; i < (int)Items().size(); ++i)
     {
-        if (matcher.Match(Items()[i].text))
+        if (matcher.Match(Items()[i].Text()))
             return i;
     }
     return CB_ERR;
@@ -3617,7 +3726,7 @@ int VirtualComboBoxEx::CalcMaxItemWidth()
 
     for (const auto& s : Items())
     {
-        GetTextExtentPoint32A(hdc, s.text, (int)s.text.length(), &sz);
+        GetTextExtentPoint32A(hdc, s.Text(), (int)s.Text().length(), &sz);
         int itemW = sz.cx;
 
         if (m_showSubtext && !s.subtextSegments.empty())
@@ -3667,7 +3776,7 @@ int VirtualComboBoxEx::CalcItemWidth(int index)
     float scale = CFinalSunAppExt::ProgramScaleFactor;
 
     SIZE sz = {};
-    GetTextExtentPoint32A(hdc, Items()[index].text, (int)Items()[index].text.length(), &sz);
+    GetTextExtentPoint32A(hdc, Items()[index].Text(), (int)Items()[index].Text().length(), &sz);
     int maxW = sz.cx;
 
     static const std::vector<SubtextSegment> noSegments;
@@ -3794,7 +3903,7 @@ LRESULT VirtualComboBoxEx::OnComboMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
         if (idx < 0 || idx >= (int)Items().size())
             return CB_ERR;
 
-        const auto& s = Items()[idx].text;
+        const auto& s = Items()[idx].Text();
 
         return (LRESULT)s.length();
     }
@@ -3808,9 +3917,9 @@ LRESULT VirtualComboBoxEx::OnComboMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
 
         const auto& s = Items()[idx];
 
-        strcpy(buf, s.text);
+        strcpy(buf, s.Text());
 
-        return (LRESULT)s.text.length();
+        return (LRESULT)s.Text().length();
     }
     case CB_FINDSTRING:
     {
@@ -3923,7 +4032,7 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
             const auto& entry = entries[pThis->curSel];
             if (entry.backgroundColor != CLR_INVALID && !entry.leftSideBackground)
                 pThis->m_hCurBrush = CreateSolidBrush(entry.backgroundColor);
-            SetWindowTextA(pThis->hEdit, entry.text);
+            SetWindowTextA(pThis->hEdit, entry.Text());
         }
         else
         {
@@ -4029,33 +4138,21 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
     }
     case WM_DRAWITEM:
     {
-        LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lParam;
-        auto* pThis = (VirtualComboBoxEx*)GetWindowLongPtr(hwnd, GWLP_USERDATA);
+        const auto* dis = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+        if (!pThis || !dis) break;
 
-        if (!pThis) break;
-
-        const FString* text = nullptr;
-        const VCBItemEntry* item = nullptr;
-
-        if (dis->itemID == (UINT)-1)
+        // The collapsed field holds an item index, the popup a filtered row.
+        // Resolve both to the same entry before looking up its live label.
+        int index = pThis->curSel;
+        if (dis->itemID != static_cast<UINT>(-1))
         {
-            if (pThis->curSel >= 0 && pThis->curSel < (int)pThis->Items().size())
-            {
-                text = &pThis->Items()[pThis->curSel].text;
-                item = &pThis->Items()[pThis->curSel];
-            }
+            if (dis->itemID >= pThis->filtered.size()) break;
+            index = pThis->filtered[dis->itemID];
         }
-        else if (dis->itemID < pThis->filtered.size())
-        {
-            const int realIdx = pThis->filtered[dis->itemID];
-            if (realIdx >= 0 && realIdx < (int)pThis->Items().size())
-            {
-                item = &pThis->Items()[realIdx];
-                text = &item->text;
-            }
-        }
-
-        if (!text) break;
+        const auto entries = pThis->Items();
+        if (static_cast<size_t>(index) >= entries.size()) break;
+        const auto& item = entries[index];
+        const auto& text = item.Text();
 
         HDC hdc = dis->hDC;
         RECT rc = dis->rcItem;
@@ -4074,9 +4171,9 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
         }
         else
         {
-            if (item && item->backgroundColor != CLR_INVALID && !item->leftSideBackground)
+            if (item.backgroundColor != CLR_INVALID && !item.leftSideBackground)
             {
-                HBRUSH brush = CreateSolidBrush(item->backgroundColor);
+                HBRUSH brush = CreateSolidBrush(item.backgroundColor);
                 FillRect(hdc, &rc, brush);
                 DeleteObject(brush);
             }
@@ -4087,8 +4184,8 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
                     (HBRUSH)(COLOR_WINDOW + 1));
             }
 
-            if (item && item->textColor != CLR_INVALID)
-                SetTextColor(hdc, item->textColor);
+            if (item.textColor != CLR_INVALID)
+                SetTextColor(hdc, item.textColor);
             else
                 SetTextColor(hdc, ExtConfigs::EnableDarkMode ?
                     DarkTheme::MyGetSysColor(COLOR_WINDOWTEXT) :
@@ -4096,7 +4193,7 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
         }
 
         static const std::vector<SubtextSegment> noSegments;
-        const auto& segments = item && pThis->m_showSubtext ? item->subtextSegments : noSegments;
+        const auto& segments = pThis->m_showSubtext ? item.subtextSegments : noSegments;
         if (dis->itemID != (UINT)-1 && !segments.empty())
         {
             TEXTMETRIC tm;
@@ -4117,16 +4214,16 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
 
             RECT rcText = rc;
             rcText.left += (int)(4 * scale);
-            if (item->leftSideBackground)
+            if (item.leftSideBackground)
                 rcText.left += m_itemHeight;
             rcText.right = rc.right - totalSubWidth - (int)(10 * scale);
-            DrawTextA(hdc, *text, -1, &rcText,
+            DrawTextA(hdc, text, -1, &rcText,
                 DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
 
-            if (item && item->backgroundColor != CLR_INVALID && item->leftSideBackground)
+            if (item.backgroundColor != CLR_INVALID && item.leftSideBackground)
             {                     
-                HPEN hollowPen = CreatePen(PS_SOLID, 1, item->backgroundColor);
-                HBRUSH solidBrush = CreateSolidBrush(item->backgroundColor);
+                HPEN hollowPen = CreatePen(PS_SOLID, 1, item.backgroundColor);
+                HBRUSH solidBrush = CreateSolidBrush(item.backgroundColor);
                 HPEN oldPen = (HPEN)SelectObject(hdc, hollowPen);
                 HBRUSH oldBrush = (HBRUSH)SelectObject(hdc, solidBrush);
         
@@ -4304,16 +4401,16 @@ LRESULT CALLBACK VirtualComboBoxEx::ComboProc(HWND hwnd, UINT msg, WPARAM wParam
         {
             float scale = CFinalSunAppExt::ProgramScaleFactor;
             rc.left += (int)(4 * scale);
-            if (item->leftSideBackground)
+            if (item.leftSideBackground)
                 rc.left += m_itemHeight;
 
-            DrawTextA(hdc, *text, -1, &rc,
+            DrawTextA(hdc, text, -1, &rc,
                 DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
-            if (item && item->backgroundColor != CLR_INVALID && item->leftSideBackground)
+            if (item.backgroundColor != CLR_INVALID && item.leftSideBackground)
             {                     
-                HPEN hollowPen = CreatePen(PS_SOLID, 1, item->backgroundColor);
-                HBRUSH solidBrush = CreateSolidBrush(item->backgroundColor);
+                HPEN hollowPen = CreatePen(PS_SOLID, 1, item.backgroundColor);
+                HBRUSH solidBrush = CreateSolidBrush(item.backgroundColor);
                 HPEN oldPen = (HPEN)SelectObject(hdc, hollowPen);
                 HBRUSH oldBrush = (HBRUSH)SelectObject(hdc, solidBrush);
         
@@ -4579,7 +4676,7 @@ LRESULT CALLBACK VirtualComboBoxEx::ListProc(HWND hwnd, UINT msg, WPARAM wParam,
                     int match = -1;
                     for (int i = 0; i < (int)pThis->Items().size(); ++i)
                     {
-                        if (strcmp(pThis->Items()[i].text, buf) == 0)
+                        if (strcmp(pThis->Items()[i].Text(), buf) == 0)
                         {
                             match = i;
                             break;
@@ -4681,7 +4778,7 @@ LRESULT CALLBACK VirtualComboBoxEx::ListProc(HWND hwnd, UINT msg, WPARAM wParam,
             {
                 for (int i : pThis->filtered)
                 {
-                    const auto& s = pThis->Items()[i].text;
+                    const auto& s = pThis->Items()[i].Text();
 
                     if (_strnicmp(s.c_str(), buf, strlen(buf)) == 0)
                     {

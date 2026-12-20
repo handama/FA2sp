@@ -59,12 +59,12 @@ const UINT DEBOUNCE_MS = 250;
 
 namespace
 {
-    uint64_t displayedVersion = 0;
+    uint64_t displayedVersion = 0, displayedSections = 0, displayedDocument = 0;
 
     uint64_t SectionVersion(const FString& name)
     {
         const auto kind = MapObjects::SectionKind(name);
-        return kind == MapObjects::Kind::Count ? 0 : MapObjects::Objects(kind).Version();
+        return kind == MapObjects::Kind::Count ? Logic::Active().SectionVersion(name) : MapObjects::Objects(kind).Version();
     }
 }
 
@@ -171,15 +171,22 @@ void CNewINIEditor::Update(HWND& hWnd)
     CommitPendingEdit();
     ShowWindow(m_hwnd, SW_SHOW);
     SetWindowPos(m_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    RefreshSections(true);
+}
+
+void CNewINIEditor::RefreshSections(bool reloadText)
+{
     const auto prevSection = CurrentSection;
+    const auto& logic = Logic::Current();
+    displayedSections = logic.SectionListVersion();
+    displayedDocument = logic.Document();
 
     AllSections.clear();
-    while (SendMessage(hSectionList, LB_DELETESTRING, 0, NULL) != CB_ERR);
     auto itr = map.Dict.begin();
     for (size_t i = 0, sz = map.Dict.size(); i < sz; ++i, ++itr)
     {
         auto& sectionName = itr->first;
-        if (IsMapPack(sectionName)) continue;
+        if (IsMapPack(sectionName) || logic.RemovedSection(sectionName)) continue;
         if (ExtConfigs::INIEditor_IgnoreTeams && IsTeam(sectionName)) continue;
         AllSections.push_back(sectionName);
     }
@@ -192,9 +199,20 @@ void CNewINIEditor::Update(HWND& hWnd)
         if (map.Dict.find(name) == map.Dict.end())
             AllSections.insert(std::lower_bound(AllSections.begin(), AllSections.end(), FString(name)), name);
     }
+    for (const auto& name : logic.Names())
+    {
+        if (ExtConfigs::INIEditor_IgnoreTeams && IsTeam(name)) continue;
+        if (map.Dict.find(name) == map.Dict.end())
+            AllSections.insert(std::lower_bound(AllSections.begin(), AllSections.end(), name), name);
+    }
     OnEditchangeSearch();
     const int selected = prevSection.empty() ? LB_ERR : FindLBTextCaseSensitive(hSectionList, prevSection);
-    OnSelchangeListbox(selected);
+    // A new team can change the list without changing the current text.
+    // Keep Scintilla selection and undo state in that case.
+    if (reloadText || selected == LB_ERR || SectionVersion(prevSection) != displayedVersion)
+        OnSelchangeListbox(selected);
+    else
+        SendMessage(hSectionList, LB_SETCURSEL, selected, 0);
 }
 
 void CNewINIEditor::CloseImporter(HWND& hWnd)
@@ -278,8 +296,15 @@ BOOL CALLBACK CNewINIEditor::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
     case WM_ACTIVATE:
         if (LOWORD(wParam) == WA_INACTIVE)
             CommitPendingEdit();
-        else if (m_hwnd && SectionVersion(CurrentSection) != displayedVersion)
-            OnSelchangeListbox();
+        else if (m_hwnd && hSectionList)
+        {
+            const auto& logic = Logic::Current();
+            const bool switched = displayedDocument != logic.Document();
+            if (switched || displayedSections != logic.SectionListVersion())
+                RefreshSections(switched);
+            else if (SectionVersion(CurrentSection) != displayedVersion)
+                OnSelchangeListbox();
+        }
         break;
     case WM_GETMINMAXINFO: {
         if (!minSizeSet) {   
@@ -1147,11 +1172,11 @@ void CNewINIEditor::UpdateGameObject(const char* lpSectionName)
 
 void CNewINIEditor::UpdateAllGameObject()
 {
-    CMapDataExt::RebuildObjectFields();
-    CMapData::Instance->UpdateFieldTerrainData(false);
-    CMapData::Instance->UpdateFieldWaypointData(false);
+    // LoadINIExt already projects the changed rows, including removals and
+    // newly occupied subcells. Keep all untouched slots and list rows intact.
+    // A change to Basic can also change how starting locations are displayed.
+    CMapDataExt::RedrawPlayerWaypoints();
     CMapData::Instance->UpdateFieldSmudgeData(false);
-    CMapData::Instance->UpdateFieldCelltagData(false);
     CMapData::Instance->UpdateFieldBasenodeData(false);
     CMapDataExt::UpdateAnnotation();
     CMapDataExt::UpdateGeometricAnnotation();
@@ -1200,26 +1225,9 @@ bool CNewINIEditor::IsHouse(const char* lpSectionName)
 
 bool CNewINIEditor::IsTeam(const char* lpSectionName)
 {
-    FString str(lpSectionName);
-
-    if (auto pSection = map.GetSection("TeamTypes")) {
-        for (auto& pair : pSection->GetEntities()) {
-            if (pair.second == lpSectionName)
-                return true;
-        }
-    }
-    if (auto pSection = map.GetSection("TaskForces")) {
-        for (auto& pair : pSection->GetEntities()) {
-            if (pair.second == lpSectionName)
-                return true;
-        }
-    }
-    if (auto pSection = map.GetSection("ScriptTypes")) {
-        for (auto& pair : pSection->GetEntities()) {
-            if (pair.second == lpSectionName)
-                return true;
-        }
-    }
+    const auto& store = Logic::Current();
+    for (auto kind : {Logic::Kind::Team, Logic::Kind::Script, Logic::Kind::TaskForce})
+        if (store.All(kind).contains(lpSectionName)) return true;
     return false;
 }
 
@@ -1230,6 +1238,15 @@ bool CNewINIEditor::OnEnterKeyDown(HWND& hWnd)
     else
         return false;
     return true;
+}
+
+// The native selective import dialog filters out terrain and all four
+// techno sections. Allow our sections only here, before the 4C8050 call
+// argument is pushed. Leave the host's map/pack/preview restrictions alone.
+DEFINE_HOOK(4514BB, CImportINI_ListMapObjectSections, 5)
+{
+    GET(const char*, name, EAX);
+    return name && MapObjects::SectionKind(name) != MapObjects::Kind::Count ? 0x4514CA : 0;
 }
 
 DEFINE_HOOK(40B826, OnClickImportINI, 5)

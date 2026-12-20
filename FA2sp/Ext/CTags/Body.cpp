@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "../../LogicObjects/Store.h"
 #include "../../ExtraWindow/CTriggerAnnotation/CTriggerAnnotation.h"
 #include "../../Helpers/STDHelpers.h"
 #include "../../ExtraWindow/CNewTeamTypes/CNewTeamTypes.h"
@@ -23,6 +24,8 @@ BOOL CTagsExt::PreTranslateMessageExt(MSG* pMsg)
 
 BOOL CTagsExt::OnInitDialogExt()
 {
+    Logic::Active().Flush("Tags");
+    Logic::Active().Flush("Triggers");
 	auto result = this->ppmfc::CDialog::OnInitDialog();
 
     this->CCBRepeat.DeleteAllStrings();
@@ -54,18 +57,18 @@ DEFINE_HOOK(4DEF80, CTags_OnCBCurrentTagSelectedChanged_Annotation, 6)
 
 DEFINE_HOOK(4E117C, CTags_OnDelete_Notify, 5)
 {
-    CNewTeamTypes::TagListChanged = true;
+    Logic::Active().Import("Tags", nullptr);
     return 0;
 }
 
 DEFINE_HOOK(4E1461, CTags_OnNew_Notify, 6)
 {
-    CNewTeamTypes::TagListChanged = true;
+    Logic::Active().Import("Tags", nullptr);
     return 0;
 }
 
 DEFINE_HOOK(4DF567, CTags_OnEditName_Notify, 6)
 {
-    CNewTeamTypes::TagListChanged = true;
+    Logic::Active().Import("Tags", nullptr);
     return 0;
 }

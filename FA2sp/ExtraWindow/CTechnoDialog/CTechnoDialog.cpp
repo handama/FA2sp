@@ -287,7 +287,7 @@ BOOL CTechnoDialog::OnInitDialog(HWND hDlg)
             {
                 FString name;
                 name.Format("%s - %s", m_strTag,
-                    FString::GetParam(CINIExt::CurrentDocument->GetString("Tags", m_strTag, "0,MISSING,01000000"), 1));
+                    ExtraWindow::GetTagName(m_strTag));
                 index = m_comboBoxes[hTag]->FindStringExact(name);
             }
             else

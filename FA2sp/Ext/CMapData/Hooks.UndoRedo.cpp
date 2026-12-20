@@ -1,9 +1,12 @@
 #include "Body.h"
+#include "../../LogicObjects/Store.h"
+#include "../../LogicObjects/LogicHost.h"
 #include "../CFinalSunDlg/Body.h"
 
 DEFINE_HOOK(4BBEC0, CMapData_DoUndo, 5)
 {
 	GET(CMapDataExt*, pThis, ECX);
+    Logic::Active().Publish();
 
 	// If an AutoConnect preview is currently applied to the real map, revert it
 	// before the native undo mutates the map. Otherwise the preview backup would
@@ -44,6 +47,7 @@ DEFINE_HOOK(4BBEC0, CMapData_DoUndo, 5)
 			mr->object.recordFlags, mr->object.exactObjectSections);
 		mr->recover();
 	}
+    else Logic::Recover(data, true);
 
 	return 0x4BC170;
 }
@@ -51,6 +55,7 @@ DEFINE_HOOK(4BBEC0, CMapData_DoUndo, 5)
 DEFINE_HOOK(4BC1C0, CMapData_DoRedo, 5)
 {
 	GET(CMapDataExt*, pThis, ECX);
+    Logic::Active().Publish();
 
 	if (pThis->UndoRedoDatas.size() <= pThis->UndoRedoDataIndex + 1 || !pThis->UndoRedoDatas.size() || CIsoViewExt::HistoryRecord_IsHoldingLButton)
 		return 0x4BC486;
@@ -70,6 +75,7 @@ DEFINE_HOOK(4BC1C0, CMapData_DoRedo, 5)
 	else if (auto* mr = dynamic_cast<MixedRecord*>(data)) {
 		mr->recover();
 	}
+    else Logic::Recover(data, false);
 	pThis->UndoRedoDatas.erase(pThis->UndoRedoDataIndex + 1);
 
 	return 0x4BC486;

@@ -38,7 +38,6 @@ public:
 	void ValidateStructureOverlapping(BOOL& result);
 	void ValidateMissingParams(BOOL& result);
 	void ValidateLoopTrigger(BOOL& result);
-	void ValidateLoopTrigger_loop(ppmfc::CString attachedTrigger);
 	void ValidateRepeatingTaskforce(BOOL& result);
 	void ValidateBaseNode(BOOL& result);
 	void ValidateValueLength(BOOL& result);
@@ -54,8 +53,6 @@ public:
 	void InsertString(const char* String, bool IsWarning, LPARAM lParam = NULL);
 
 	static std::unordered_set<std::string> StructureOverlappingIgnores;
-	static std::vector<FString> AttachedTriggers;
-	static std::vector<FString> LoopedTriggers;
 	static std::list<ValidatorJumpTarget> JumpTargets;
 
 	static void ProgramStartupInit();

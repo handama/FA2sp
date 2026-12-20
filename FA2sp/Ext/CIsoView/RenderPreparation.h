@@ -7,6 +7,73 @@
 
 namespace RenderPreparation
 {
+    // The host routines at 45E880 and 476240 normally fetch the cell a second
+    // time, via a hook, to project it. The visible pass already has its height.
+    struct CellProjection
+    {
+        int Stride, OffsetX, OffsetY;
+        bool Flat, Skip;
+
+        struct Point { int X, Y; };
+        constexpr Point Project(int x, int y, int height) const
+        {
+            if (Skip) return {x - OffsetX, y - OffsetY};
+            return {30 * (Stride + y - x) - OffsetX,
+                    15 * (x + y - (Flat ? 0 : height)) - OffsetY};
+        }
+    };
+
+    template<class Cell>
+    bool HasMobiles(const Cell& cell)
+    {
+        return cell.Aircraft >= 0 || cell.Unit >= 0 || cell.Infantry[0] >= 0 ||
+            cell.Infantry[1] >= 0 || cell.Infantry[2] >= 0;
+    }
+
+    // A preview can send a strip to an empty cell after the visible pass.
+    // Bind the newly allocated record to that same frame's draw pass.
+    template<class Cells, class Cold, class Allocate>
+    Cold* ResolvePartCell(Cells& visible, int index, Cold& empty, Allocate allocate)
+    {
+        if (index < 0) return nullptr;
+        auto& target = visible[index];
+        if (target.pCold == &empty)
+            target.pCold = &allocate(target.pos);
+        return target.pCold;
+    }
+
+    // Clips from overlapping foundations must be composited together. Otherwise
+    // a rear building's final strip can be drawn over a newer, smaller one.
+    // The nodes live in stable render slots and are reset on first use each frame.
+    template<class Cell>
+    class BuildingGroup
+    {
+    public:
+        void Join(BuildingGroup& other, Cell& intersection)
+        {
+            auto* a = Root();
+            auto* b = other.Root();
+            if (a == b) return;
+            if (!a->cell_) a->cell_ = b->cell_ ? b->cell_ : &intersection;
+            b->parent_ = a;
+        }
+        Cell* DrawCell() { return Root()->cell_; }
+
+    private:
+        BuildingGroup* parent_ = nullptr;
+        Cell* cell_ = nullptr;
+        BuildingGroup* Root()
+        {
+            auto* node = this;
+            while (node->parent_)
+            {
+                if (node->parent_->parent_) node->parent_ = node->parent_->parent_;
+                node = node->parent_;
+            }
+            return node;
+        }
+    };
+
     // Traverse the same padded isometric bounds as terrain. Keep row order
     // for overlays whose outlines touch, including cells outside the diamond.
     template<class Bounds, class Visit>
@@ -64,8 +131,7 @@ namespace RenderPreparation
     {
         auto occupied = [&](int dx, int dy) {
             const auto* cell = map.TryGetCellAt(x + dx, y + dy);
-            return cell->Aircraft >= 0 || cell->Unit >= 0 || cell->Infantry[0] >= 0 ||
-                cell->Infantry[1] >= 0 || cell->Infantry[2] >= 0;
+            return HasMobiles(*cell);
         };
         // The editor swaps foundation axes when mapping them to cells.
         if (foundation.IsCustomFoundation())

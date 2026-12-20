@@ -3,6 +3,7 @@
 #include "../CLoading/Body.h"
 #include "../CMapData/Body.h"
 #include "CTileTypeClass.h"
+#include "RenderPreparation.h"
 
 namespace Renderer
 {
@@ -215,7 +216,10 @@ namespace Renderer
     {
     public:
         void Reload(short index);
-        void InitOnPaste(CBuildingDataFS& data, BuildingRenderData& render);
+        void InitOnPaste(const CBuildingDataFS& data, BuildingRenderData& render);
+        short Slot = -1; // paste preview has no document slot
+        uint64_t Placement = UINT64_MAX;
+        RenderPreparation::BuildingGroup<CellDataExtColdData> Group;
         const CBuildingDataFS* GetData();
         BuildingType* GetType();
         BuildingRenderData* GetRender();

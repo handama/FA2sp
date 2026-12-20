@@ -345,6 +345,11 @@
     <ClCompile Include="FA2sp\Helpers\FString.cpp" />
     <ClCompile Include="FA2sp\Helpers\InstructionSet.cpp" />
     <ClCompile Include="FA2sp\Helpers\MultimapHelper.cpp" />
+    <ClCompile Include="FA2sp\LogicObjects\Codec.cpp" />
+    <ClCompile Include="FA2sp\LogicObjects\Store.cpp" />
+    <ClCompile Include="FA2sp\LogicObjects\Document.cpp" />
+    <ClCompile Include="FA2sp\LogicObjects\LogicHost.cpp" />
+    <ClInclude Include="FA2sp\LogicObjects\LogicHost.h" />
     <ClCompile Include="FA2sp\MapObjects\ObjectStore.cpp" />
     <ClCompile Include="FA2sp\MapObjects\ObjectIni.cpp" />
     <ClCompile Include="FA2sp\MapObjects\Host.cpp" />
@@ -459,6 +464,7 @@
     <ClInclude Include="FA2sp\ExtraWindow\CNewTrigger\CNewTrigger.h" />
     <ClInclude Include="FA2sp\ExtraWindow\CObjectSearch\CObjectSearch.h" />
     <ClInclude Include="FA2sp\ExtraWindow\Common.h" />
+    <ClInclude Include="FA2sp\ExtraWindow\LogicRowList.h" />
     <ClInclude Include="FA2sp\ExtraWindow\CFA2spOptions\CFA2spOptions.h" />
     <ClInclude Include="FA2sp\ExtraWindow\CSearhReference\CSearhReference.h" />
     <ClInclude Include="FA2sp\ExtraWindow\CSelectAutoShore\CSelectAutoShore.h" />
@@ -525,6 +531,8 @@
     <ClInclude Include="FA2sp\Helpers\ReferenceIndex.h" />
     <ClInclude Include="FA2sp\Helpers\IniOutput.h" />
     <ClInclude Include="FA2sp\Helpers\WinVer.h" />
+    <ClInclude Include="FA2sp\Miscs\ClipboardRows.h" />
+    <ClInclude Include="FA2sp\Miscs\ClipboardUnits.h" />
     <ClInclude Include="FA2sp\Miscs\CopyPaste.h" />
     <ClInclude Include="FA2sp\Miscs\DialogStyle.h" />
     <ClInclude Include="FA2sp\Miscs\FileWatcher.h" />
@@ -532,9 +540,13 @@
     <ClInclude Include="FA2sp\Helpers\InstructionSet.h" />
     <ClInclude Include="FA2sp\Helpers\MultimapHelper.h" />
     <ClInclude Include="FA2sp\Helpers\Parser.h" />
+    <ClInclude Include="FA2sp\LogicObjects\GameTypes.h" />
+    <ClInclude Include="FA2sp\LogicObjects\Store.h" />
+    <ClInclude Include="FA2sp\LogicObjects\References.h" />
     <ClInclude Include="FA2sp\MapObjects\ObjectStore.h" />
     <ClInclude Include="FA2sp\MapObjects\ObjectIni.h" />
     <ClInclude Include="FA2sp\MapObjects\Host.h" />
+    <ClInclude Include="FA2sp\MapObjects\CellLayers.h" />
     <ClInclude Include="FA2sp\Helpers\CINIOrderTracker.h" />
     <ClInclude Include="FA2sp\Helpers\SequencedKeyList.h" />
     <ClInclude Include="FA2sp\Helpers\STDHelpers.h" />

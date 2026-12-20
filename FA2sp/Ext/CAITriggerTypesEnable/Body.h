@@ -18,6 +18,7 @@ public:
 	BOOL OnInitDialogExt();
 
 	static void ProgramStartupInit();
+    static void RefreshIfVisible();
 
 	CAITriggerTypesEnableExt() {};
 	~CAITriggerTypesEnableExt() {};

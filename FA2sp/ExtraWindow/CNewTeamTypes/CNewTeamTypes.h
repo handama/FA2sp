@@ -79,12 +79,6 @@ public:
     static void OnSelchangeScript(bool edited = false);
     static void OnSelchangeTag(bool edited = false);
     static void OnClickNewTeam();
-    static void OnDropdownTaskForce();
-    static void OnDropdownScript();
-    static void OnDropdownTag();
-    static void RebuildTaskforceList();
-    static void RebuildScriptList();
-    static void RebuildTagList();
 
 protected:
     static void Initialize(HWND& hWnd);
@@ -170,9 +164,6 @@ public:
     static HWND hTurnToWaypoint;
     static HWND hDragPoint;
 
-    static bool TaskforceListChanged;
-    static bool ScriptListChanged;
-    static bool TagListChanged;
     static FString CurrentTeamID;
 private:
     static int SelectedTeamIndex;

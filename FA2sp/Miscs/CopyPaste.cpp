@@ -1,5 +1,7 @@
 #include "MultiSelection.h"
 #include "CopyPaste.h"
+#include "ClipboardUnits.h"
+#include "../MapObjects/CellLayers.h"
 #include <CFinalSunDlg.h>
 #include <CIsoView.h>
 #include <Helpers/Macro.h>
@@ -11,6 +13,12 @@
 #include "../Ext/CMapData/Body.h"
 #include <span>
 #include "../Helpers/TheaterHelpers.h"
+
+namespace
+{
+    ClipboardUnits::ExternalTargets externalUnitTargets;
+    DWORD unitClipboardSequence = 0;
+}
 
 std::set<MapCoord> CopyPaste::PastedCoords;
 bool CopyPaste::CopyWholeMap = false;
@@ -26,8 +34,9 @@ const char* CopyPaste::GetString(const MyClipboardData& cell, const StringField&
     return (const char*)((char*)pBufferBase + field.Offset);
 }
 
-void CopyPaste::Copy(const std::set<MapCoord>& coords)
+void CopyPaste::Copy(const std::set<MapCoord>& selection)
 {
+    ClipboardUnits::ExternalTargets outside;
     std::vector<MyClipboardData> data;
     std::vector<std::string> extraStrings;
 
@@ -35,19 +44,15 @@ void CopyPaste::Copy(const std::set<MapCoord>& coords)
     int lowest = 14;
     int highest = 0;
 
-    auto pushString = [&](const char* str, StringField& field) {
-        if (!str || !*str) {
-            field.Offset = 0;
-            field.Length = 0;
-            return;
-        }
-        field.Offset = 0xFFFFFFFF; // place holder
-        field.Length = (uint16_t)strlen(str);
-        extraStrings.push_back(str);
-        };
+    auto pushString = [&](std::string text, StringField& field) {
+        if (text.empty()) return;
+        field.Offset = UINT32_MAX; // assigned when the cell table is complete
+        extraStrings.push_back(std::move(text));
+    };
 
     int objectMask = 0;
-    for (const auto& coords : coords)
+    const bool multipleCells = selection.size() > 1;
+    for (const auto& coords : selection)
     {
         if (!ExtConfigs::DisplayObjectsOutside && !CMapData::Instance->IsCoordInMap(coords.X, coords.Y)
             || ExtConfigs::DisplayObjectsOutside && !CMapDataExt::IsCoordInFullMap(coords.X, coords.Y))
@@ -56,9 +61,6 @@ void CopyPaste::Copy(const std::set<MapCoord>& coords)
         auto pos = CMapData::Instance->GetCoordIndex(coords.X, coords.Y);
         auto pCell = CMapData::Instance->GetCellAt(pos);
         auto& pCellExt = CMapDataExt::CellDataExts[pos];
-        auto pColdExt = CMapDataExt::GetColdOrNull(pos);
-        const auto& structures = pColdExt ? pColdExt->Structures : CMapDataExt::EmptyCold.Structures;
-
         MyClipboardData item = {};
         auto tileIndex = pCell->TileIndex == 0xFFFF ? 0 : pCell->TileIndex;
         item.X = coords.X;
@@ -90,53 +92,51 @@ void CopyPaste::Copy(const std::set<MapCoord>& coords)
             auto& smudge = CMapData::Instance->SmudgeDatas[pCell->Smudge];
             if (smudge.X == coords.Y && smudge.Y == coords.X)
             {
-                pushString(smudge.TypeID, item.SmudgeData);
+                pushString(static_cast<const char*>(smudge.TypeID), item.SmudgeData);
                 objectMask |= ObjectRecord::RecordType::Smudge;
             }
         }
 
-        const auto& buildings = MapObjects::Objects(MapObjects::Kind::Building);
-        StringField* fields[] = { &item.BuildingData, &item.BuildingData_2, &item.BuildingData_3 };
-        size_t count = 0;
-        for (const auto& [slot, type] : structures)
-        {
-            const auto* building = buildings.At(slot);
-            if (!building || building->X != coords.X || building->Y != coords.Y) continue;
-            pushString(buildings.Value(slot), *fields[count++]);
-            objectMask |= ObjectRecord::RecordType::Building;
-            if (count == std::size(fields)) break;
-        }
-
-        if (pCell->Aircraft > -1) {
-            ppmfc::CString value = MapObjects::Objects(MapObjects::Kind::Aircraft).Value(pCell->Aircraft);
-            pushString(value.GetString(), item.AircraftData);
-            objectMask |= ObjectRecord::RecordType::Aircraft;
-        }
-
-        if (pCell->Infantry[0] > -1) {
-            ppmfc::CString value = MapObjects::Objects(MapObjects::Kind::Infantry).Value(pCell->Infantry[0]);
-            pushString(value.GetString(), item.InfantryData_1);
-            objectMask |= ObjectRecord::RecordType::Infantry;
-        }
-        if (pCell->Infantry[1] > -1) {
-            ppmfc::CString value = MapObjects::Objects(MapObjects::Kind::Infantry).Value(pCell->Infantry[1]);
-            pushString(value.GetString(), item.InfantryData_2);
-            objectMask |= ObjectRecord::RecordType::Infantry;
-        }
-        if (pCell->Infantry[2] > -1) {
-            ppmfc::CString value = MapObjects::Objects(MapObjects::Kind::Infantry).Value(pCell->Infantry[2]);
-            pushString(value.GetString(), item.InfantryData_3);
-            objectMask |= ObjectRecord::RecordType::Infantry;
-        }
-
-        if (pCell->Unit > -1) {
-            ppmfc::CString value = MapObjects::Objects(MapObjects::Kind::Unit).Value(pCell->Unit);
-            pushString(value.GetString(), item.UnitData);
-            objectMask |= ObjectRecord::RecordType::Unit;
-        }
+        // Copy each structure once at its anchor, including foundations with a hole there.
+        using namespace MapObjects;
+        auto copyStack = [&](Kind kind, StringField& first, StringField* second = nullptr,
+                             StringField* third = nullptr) {
+            const auto& pool = Objects(kind);
+            std::string rows[3];
+            int index = 0;
+            for (int slot : pool.AtCell(coords.X, coords.Y))
+            {
+                if (slot > SHRT_MAX) continue;
+                if (kind == Kind::Infantry)
+                {
+                    index = InfantrySlot(pool.At(slot)->SubCell);
+                    if (index < 0) continue;
+                }
+                // A later building can cover an earlier one whose anchor sorts after it.
+                uint64_t metadata = 0;
+                if (multipleCells && kind == Kind::Building)
+                    metadata = pool.At(slot)->Placement;
+                else if (kind == Kind::Unit)
+                    metadata = ClipboardUnits::SourceId(pool, slot, outside, [&](const auto& leader) {
+                        return selection.contains({leader.X, leader.Y});
+                    });
+                ClipboardRows::Append(rows[index], pool.Value(slot), metadata);
+                if (kind == Kind::Building && index < 2) ++index;
+                objectMask |= HistoryFlags[Index(kind)];
+            }
+            pushString(std::move(rows[0]), first);
+            if (second) pushString(std::move(rows[1]), *second);
+            if (third) pushString(std::move(rows[2]), *third);
+        };
+        copyStack(Kind::Building, item.BuildingData, &item.BuildingData_2, &item.BuildingData_3);
+        if (pCell->Aircraft >= 0) copyStack(Kind::Aircraft, item.AircraftData);
+        if (pCell->Infantry[0] >= 0 || pCell->Infantry[1] >= 0 || pCell->Infantry[2] >= 0)
+            copyStack(Kind::Infantry, item.InfantryData_1, &item.InfantryData_2, &item.InfantryData_3);
+        if (pCell->Unit >= 0) copyStack(Kind::Unit, item.UnitData);
         data.push_back(item);
     }
 
+    if (data.empty()) return;
     int realLowest = lowest;
     lowest -= relativeHeight;
     highest -= relativeHeight;
@@ -156,11 +156,13 @@ void CopyPaste::Copy(const std::set<MapCoord>& coords)
 
     size_t headerSize = 16;
     size_t structSize = sizeof(MyClipboardData) * data.size();
-    size_t stringsSize = 0;
-    for (auto& s : extraStrings) {
-        stringsSize += s.size() + 1; // \0
+    size_t totalSize = headerSize + structSize;
+    for (const auto& str : extraStrings)
+    {
+        const size_t bytes = ClipboardRows::Bytes(str);
+        if (bytes > SIZE_MAX - totalSize) return;
+        totalSize += bytes;
     }
-    size_t totalSize = headerSize + structSize + stringsSize;
 
     HGLOBAL hGlobal = GlobalAlloc(GMEM_SHARE | GMEM_MOVEABLE, totalSize);
     if (!hGlobal) {
@@ -187,13 +189,9 @@ void CopyPaste::Copy(const std::set<MapCoord>& coords)
 
     size_t strIndex = 0;
     auto fixOffset = [&](StringField& field) {
-        if (field.Length > 0 && field.Offset == 0xFFFFFFFF) {
-            const std::string& s = extraStrings[strIndex++];
-            field.Offset = (uint32_t)(pWrite - pBuffer - headerSize);
-            memcpy(pWrite, s.c_str(), s.size() + 1);
-            pWrite += s.size() + 1;
-        }
-        };
+        if (field.Offset == UINT32_MAX)
+            ClipboardRows::Write(pBuffer + headerSize, pWrite, field, extraStrings[strIndex++]);
+    };
 
     for (size_t i = 0; i < data.size(); ++i) {
         auto& item = arr[i];
@@ -211,12 +209,20 @@ void CopyPaste::Copy(const std::set<MapCoord>& coords)
 
     GlobalUnlock(hGlobal);
 
-    OpenClipboard(CFinalSunApp::Instance->m_pMainWnd->m_hWnd);
-    EmptyClipboard();
-    if (!SetClipboardData(CFinalSunApp::Instance->ClipboardFormat, hGlobal)) {
+    const bool opened = OpenClipboard(CFinalSunApp::Instance->m_pMainWnd->m_hWnd);
+    const bool copied = opened && EmptyClipboard() && SetClipboardData(CFinalSunApp::Instance->ClipboardFormat, hGlobal);
+    if (opened) CloseClipboard();
+    if (!copied)
+    {
+        GlobalFree(hGlobal);
         MessageBox(NULL, "Failed to set clipboard data", "Error", 0);
+        return; // do not remove the source objects on a failed cut
     }
-    CloseClipboard();
+
+    // Keep live handles out of the shared clipboard. Replacing its contents
+    // invalidates these references even if the next copy uses the same ordinals.
+    externalUnitTargets = std::move(outside);
+    unitClipboardSequence = externalUnitTargets.empty() ? 0 : GetClipboardSequenceNumber();
 
     if (IsCutting)
     {
@@ -227,7 +233,7 @@ void CopyPaste::Copy(const std::set<MapCoord>& coords)
             std::numeric_limits<LONG>::min(),
             std::numeric_limits<LONG>::min()
         };
-        for (const auto& cell : coords)
+        for (const auto& cell : selection)
         {
             bounds.left = std::min<LONG>(bounds.left, cell.X);
             bounds.right = std::max<LONG>(bounds.right, cell.X);
@@ -242,21 +248,28 @@ void CopyPaste::Copy(const std::set<MapCoord>& coords)
         CMapDataExt::MakeMixedRecord(bounds.left, bounds.top,
             bounds.right + 2, bounds.bottom + 2, all);
 
-        for (const auto& cell : coords)
+        for (const auto& cell : data)
         {
             auto nIndex = CMapData::Instance->GetCoordIndex(cell.X, cell.Y);
             auto pCell = CMapData::Instance->GetCellAt(nIndex);
 
-            if (CIsoViewExt::PasteInfantries)
-                for (int subpos = 0; subpos < 3; subpos++)
-                    if (pCell->Infantry[subpos] != -1)
-                        CMapData::Instance->DeleteInfantryData(pCell->Infantry[subpos]);
-            if (CIsoViewExt::PasteUnits && pCell->Unit != -1)
-                CMapData::Instance->DeleteUnitData(pCell->Unit);
-            if (CIsoViewExt::PasteAircrafts && pCell->Aircraft != -1)
-                CMapData::Instance->DeleteAircraftData(pCell->Aircraft);
-            if (CIsoViewExt::PasteStructures && pCell->Structure != -1)
-                CMapData::Instance->DeleteBuildingData(pCell->Structure);
+            // Only remove copied anchors. A selected edge of a neighbouring
+            // building must not remove that building.
+            auto cut = [&](MapObjects::Kind kind) {
+                auto& pool = MapObjects::Objects(kind);
+                const auto slots = pool.AtCell(cell.X, cell.Y);
+                for (auto it = slots.rbegin(); it != slots.rend(); ++it)
+                {
+                    if (*it > SHRT_MAX) continue;
+                    if (kind == MapObjects::Kind::Infantry && MapObjects::InfantrySlot(pool.At(*it)->SubCell) < 0)
+                        continue;
+                    pool.Remove(*it);
+                }
+            };
+            if (CIsoViewExt::PasteInfantries) cut(MapObjects::Kind::Infantry);
+            if (CIsoViewExt::PasteUnits) cut(MapObjects::Kind::Unit);
+            if (CIsoViewExt::PasteAircrafts) cut(MapObjects::Kind::Aircraft);
+            if (CIsoViewExt::PasteStructures) cut(MapObjects::Kind::Building);
             if (CIsoViewExt::PasteTerrains && pCell->Terrain != -1)
                 CMapData::Instance->DeleteTerrainData(pCell->Terrain);
             if (CIsoViewExt::PasteSmudges && pCell->Smudge != -1)
@@ -275,9 +288,9 @@ void CopyPaste::Copy(const std::set<MapCoord>& coords)
 }
 
 void CopyPaste::Paste(int X, int Y, int nBaseHeight, MyClipboardData* data, size_t length,
-     int recordType, std::set<MapCoord>* validCoords, bool bPasteArea)
+     int recordType, const std::set<MapCoord>* validCoords, ClipboardUnits::Links* areaLinks)
 {
-    if (!bPasteArea)
+    if (!areaLinks)
         CopyPaste::PastedCoords.clear();
     if (X < 0 || Y < 0 || X > CMapData::Instance().MapWidthPlusHeight || Y > CMapData::Instance().MapWidthPlusHeight)
         return;
@@ -345,6 +358,7 @@ void CopyPaste::Paste(int X, int Y, int nBaseHeight, MyClipboardData* data, size
 
     if (OnLButtonDownPasted && CIsoViewExt::PasteOverriding)
     {
+        MapObjects::LayerSelection remove;
         for (const auto& cell : cells)
         {
             int offset_x = cell.X - center.X;
@@ -363,21 +377,18 @@ void CopyPaste::Paste(int X, int Y, int nBaseHeight, MyClipboardData* data, size
             if (ExtConfigs::PlaceTileSkipHide && CMapDataExt::IsHiddenCell(pCell))
                 continue;
 
-            if (CIsoViewExt::PasteInfantries)
-                for (int subpos = 0; subpos < 3; subpos++)
-                    if (pCell->Infantry[subpos] != -1)
-                        CMapData::Instance->DeleteInfantryData(pCell->Infantry[subpos]);
-            if (CIsoViewExt::PasteUnits && pCell->Unit != -1)
-                CMapData::Instance->DeleteUnitData(pCell->Unit);
-            if (CIsoViewExt::PasteAircrafts && pCell->Aircraft != -1)
-                CMapData::Instance->DeleteAircraftData(pCell->Aircraft);
-            if (CIsoViewExt::PasteStructures && pCell->Structure != -1)
-                CMapData::Instance->DeleteBuildingData(pCell->Structure);
+            using namespace MapObjects;
+            const auto layers = CellLayers::At(X + offset_x, Y + offset_y);
+            if (CIsoViewExt::PasteInfantries) remove.Add(layers, Kind::Infantry, Layers::All);
+            if (CIsoViewExt::PasteUnits) remove.Add(layers, Kind::Unit, Layers::All);
+            if (CIsoViewExt::PasteAircrafts) remove.Add(layers, Kind::Aircraft, Layers::All);
+            if (CIsoViewExt::PasteStructures) remove.Add(layers, Kind::Building, Layers::All);
             if (CIsoViewExt::PasteTerrains && pCell->Terrain != -1)
                 CMapData::Instance->DeleteTerrainData(pCell->Terrain);
             if (CIsoViewExt::PasteSmudges && pCell->Smudge != -1)
                 CMapData::Instance->DeleteSmudgeData(pCell->Smudge);
         }
+        remove.Erase();
     }
 
     auto lowest_height = 14;
@@ -397,6 +408,36 @@ void CopyPaste::Paste(int X, int Y, int nBaseHeight, MyClipboardData* data, size
         if (pCell->Height < lowest_height)
             lowest_height = pCell->Height;
     }
+
+    // The cell table is spatially sorted. Keep the order between buildings at
+    // different anchors, including interleaved layers and partial foundations.
+    // Views into the locked clipboard last until this call returns.
+    struct BuildingRow
+    {
+        std::string_view Text;
+        int X, Y;
+        uint64_t Placement;
+    };
+    std::vector<BuildingRow> buildings;
+    const auto* buffer = reinterpret_cast<const char*>(data);
+    std::optional<ClipboardUnits::Batch> vehicles;
+    auto place = [&](MapObjects::Kind kind, MapObjects::Data&& obj, std::string_view row,
+                     int x, int y, uint64_t metadata) {
+        obj.X = x;
+        obj.Y = y;
+        if (!OnLButtonDownPasted)
+        {
+            auto& preview = CMapDataExt::GetCold(CMapData::Instance->GetCoordIndex(x, y)).PasteObjects;
+            preview.push_back({kind, std::move(obj), kind == MapObjects::Kind::Building ? metadata : 0});
+        }
+        else if (kind == MapObjects::Kind::Unit)
+        {
+            if (!vehicles) vehicles.emplace();
+            vehicles->Add(MapObjects::Objects(kind), obj, row, metadata);
+        }
+        else
+            MapObjects::Objects(kind).Add(obj, {}, -1, FString(row));
+    };
 
     nBaseHeight += lowest_height;
     for (const auto& cell : cells)
@@ -464,42 +505,41 @@ void CopyPaste::Paste(int X, int Y, int nBaseHeight, MyClipboardData* data, size
             //pCell->Flag = cell.Flag;
         }
 
-        for (int i = 0; i < 3; ++i)
-        {
-            const char* buildingStr = (i == 0) ? GetString(cell, cell.BuildingData, data) :
-                (i == 1) ? GetString(cell, cell.BuildingData_2, data) :
-                GetString(cell, cell.BuildingData_3, data);
-            if (CIsoViewExt::PasteStructures && *buildingStr)
-            {
-                if (OnLButtonDownPasted)
+        using namespace MapObjects;
+        auto paste = [&](Kind kind, const StringField& field, InfantryPositions* positions = nullptr) {
+            // One field contains all rows sharing one source subcell. Move
+            // the stack together, but never put it on an occupied position.
+            std::optional<int> destination;
+            ClipboardRows::VisitWithMetadata(buffer, field, [&](std::string_view row, uint64_t metadata) {
+                auto obj = Parse(kind, {}, row);
+                if (positions)
                 {
-                    FString_view value(buildingStr);
-                    auto atoms = FString::SplitString(value, 16);
-                    CBuildingData data;
-                    data.House = atoms[0];
-                    data.TypeID = atoms[1];
-                    data.Health = atoms[2];
-                    data.Y.Format("%d", Y + offset_y);
-                    data.X.Format("%d", X + offset_x);
-                    data.Facing = atoms[5];
-                    data.Tag = atoms[6];
-                    data.AISellable = atoms[7];
-                    data.AIRebuildable = atoms[8];
-                    data.PoweredOn = atoms[9];
-                    data.Upgrades = atoms[10];
-                    data.SpotLight = atoms[11];
-                    data.Upgrade1 = atoms[12];
-                    data.Upgrade2 = atoms[13];
-                    data.Upgrade3 = atoms[14];
-                    data.AIRepairable = atoms[15];
-                    data.Nominal = atoms[16];
-                    CMapData::Instance->SetBuildingData(&data, NULL, NULL, 0, "");
+                    if (!destination)
+                        destination = positions->Reserve(obj.SubCell, ExtConfigs::InfantrySubCell_GameDefault);
+                    if (*destination < 0) return;
+                    if (InfantrySlot(obj.SubCell) != InfantrySlot(*destination))
+                        obj.SubCell = *destination;
                 }
-                else if (buildingStr)
-                {
-					CMapDataExt::GetCold(nCellIndex).PasteBuilding = buildingStr;
-				}
-            }
+                place(kind, std::move(obj), row, X + offset_x, Y + offset_y, metadata);
+            });
+        };
+        if (CIsoViewExt::PasteStructures)
+        {
+            for (auto field : {cell.BuildingData, cell.BuildingData_2, cell.BuildingData_3})
+                ClipboardRows::VisitWithMetadata(buffer, field, [&](std::string_view row, uint64_t placement) {
+                    buildings.push_back({row, X + offset_x, Y + offset_y, placement});
+                });
+        }
+        if (CIsoViewExt::PasteUnits) paste(Kind::Unit, cell.UnitData);
+        if (CIsoViewExt::PasteAircrafts) paste(Kind::Aircraft, cell.AircraftData);
+        if (CIsoViewExt::PasteInfantries &&
+            (cell.InfantryData_1.Length || cell.InfantryData_2.Length || cell.InfantryData_3.Length))
+        {
+            auto positions = InfantryPositions::At(X + offset_x, Y + offset_y, -1,
+                CIsoViewExt::PasteOverriding, CIsoViewExt::PasteOverriding && CIsoViewExt::PasteTerrains);
+            paste(Kind::Infantry, cell.InfantryData_1, &positions);
+            paste(Kind::Infantry, cell.InfantryData_2, &positions);
+            paste(Kind::Infantry, cell.InfantryData_3, &positions);
         }
 
         const char* smudgeStr = GetString(cell, cell.SmudgeData, data);
@@ -532,103 +572,33 @@ void CopyPaste::Paste(int X, int Y, int nBaseHeight, MyClipboardData* data, size
             }
         }
 
-        const char* unitStr = GetString(cell, cell.UnitData, data);
-        if (CIsoViewExt::PasteUnits && *unitStr)
-        {
-            if (OnLButtonDownPasted)
-            {
-                FString_view value(unitStr);
-                auto atoms = FString::SplitString(value, 13);
-                CUnitData data;
-                data.House = atoms[0];
-                data.TypeID = atoms[1];
-                data.Health = atoms[2];
-                data.Y.Format("%d", Y + offset_y);
-                data.X.Format("%d", X + offset_x);
-                data.Facing = atoms[5];
-                data.Status = atoms[6];
-                data.Tag = atoms[7];
-                data.VeterancyPercentage = atoms[8];
-                data.Group = atoms[9];
-                data.IsAboveGround = atoms[10];
-                data.FollowsIndex = atoms[11];
-                data.AutoNORecruitType = atoms[12];
-                data.AutoYESRecruitType = atoms[13];
-                CMapData::Instance->SetUnitData(&data, NULL, NULL, 0, "");
-            }
-            else
-            {
-                CMapDataExt::GetCold(nCellIndex).PasteUnit = unitStr;
-            }
-        }
-
-        const char* aircraftStr = GetString(cell, cell.AircraftData, data);
-        if (CIsoViewExt::PasteAircrafts && *aircraftStr)
-        {
-            if (OnLButtonDownPasted)
-            {
-                FString_view value(aircraftStr);
-                auto atoms = FString::SplitString(value, 11);
-                CAircraftData data;
-                data.House = atoms[0];
-                data.TypeID = atoms[1];
-                data.Health = atoms[2];
-                data.Y.Format("%d", Y + offset_y);
-                data.X.Format("%d", X + offset_x);
-                data.Facing = atoms[5];
-                data.Status = atoms[6];
-                data.Tag = atoms[7];
-                data.VeterancyPercentage = atoms[8];
-                data.Group = atoms[9];
-                data.AutoNORecruitType = atoms[10];
-                data.AutoYESRecruitType = atoms[11];
-                CMapData::Instance->SetAircraftData(&data, NULL, NULL, 0, "");
-            }
-            else
-            {
-                CMapDataExt::GetCold(nCellIndex).PasteAircraft = aircraftStr;
-            }
-        }
-
-        for (int i = 0; i < 3; ++i)
-        {
-            const char* inf = (i == 0) ? GetString(cell, cell.InfantryData_1, data) :
-                (i == 1) ? GetString(cell, cell.InfantryData_2, data) :
-                GetString(cell, cell.InfantryData_3, data);
-            if (CIsoViewExt::PasteInfantries && *inf)
-            {            
-                if (OnLButtonDownPasted)
-                {
-                    FString_view value(inf);
-                    auto atoms = FString::SplitString(value, 13);
-                    CInfantryData data;
-                    data.House = atoms[0];
-                    data.TypeID = atoms[1];
-                    data.Health = atoms[2];
-                    data.Y.Format("%d", Y + offset_y);
-                    data.X.Format("%d", X + offset_x);
-                    data.SubCell = atoms[5];
-                    data.Status = atoms[6];
-                    data.Facing = atoms[7];
-                    data.Tag = atoms[8];
-                    data.VeterancyPercentage = atoms[9];
-                    data.Group = atoms[10];
-                    data.IsAboveGround = atoms[11];
-                    data.AutoNORecruitType = atoms[12];
-                    data.AutoYESRecruitType = atoms[13];
-                    CMapData::Instance->SetInfantryData(&data, NULL, NULL, 0, -1);
-                }
-                else
-                {
-                    CMapDataExt::GetCold(nCellIndex).PasteInfantry[i] = inf;
-                }
-            }
-        }
-
         CMapData::Instance->UpdateMapPreviewAt(X + offset_x, Y + offset_y);
         CopyPaste::PastedCoords.insert(MapCoord{ X + offset_x, Y + offset_y });
-		pCellExt.IsPasteCell = true;
-	}
+        // Overwrite previews hide the old occupants. A committed paste has
+        // already replaced them and must draw the new occupants immediately.
+        pCellExt.IsPasteCell = !OnLButtonDownPasted;
+    }
+
+    if (vehicles)
+    {
+        const bool sameCopy = unitClipboardSequence && unitClipboardSequence == GetClipboardSequenceNumber();
+        ClipboardUnits::Links links;
+        vehicles->Collect(areaLinks ? *areaLinks : links, sameCopy ? &externalUnitTargets : nullptr);
+        if (!areaLinks) links.Apply(MapObjects::Objects(MapObjects::Kind::Unit));
+    }
+
+    if (!buildings.empty())
+    {
+        auto earlier = [](const auto& a, const auto& b) { return a.Placement < b.Placement; };
+        if (!std::is_sorted(buildings.begin(), buildings.end(), earlier))
+            std::stable_sort(buildings.begin(), buildings.end(), earlier);
+        // Preview layers follow existing buildings in exactly the order in
+        // which the pool will assign fresh placement numbers on commit.
+        auto order = MapObjects::Objects(MapObjects::Kind::Building).Version();
+        for (const auto& item : buildings)
+            place(MapObjects::Kind::Building, MapObjects::Parse(MapObjects::Kind::Building, {}, item.Text),
+                item.Text, item.X, item.Y, ++order);
+    }
 }
 
 void CopyPaste::PasteArea(int X, int Y, int nBaseHeight, MyClipboardData* data, size_t length, int recordType)
@@ -716,11 +686,10 @@ void CopyPaste::PasteArea(int X, int Y, int nBaseHeight, MyClipboardData* data, 
                 placementsExpanded.insert({ coord.X + dx[i], coord.Y + dy[j] });
     }
 
+    ClipboardUnits::Links links;
     for (auto& coord : placementsExpanded)
-    {
-        Paste(coord.X, coord.Y, nBaseHeight, data, length, recordType, recordCoords.get(), true);
-    }
-    recordCoords.get()->clear();
+        Paste(coord.X, coord.Y, nBaseHeight, data, length, recordType, recordCoords.get(), &links);
+    links.Apply(MapObjects::Objects(MapObjects::Kind::Unit));
 }
 
 void CopyPaste::LoadTileConvertRule(char sourceTheater, char currentTheater)
@@ -935,8 +904,9 @@ DEFINE_HOOK(4C3850, CMapData_PasteAt, 8)
     OpenClipboard(CFinalSunApp::Instance->m_pMainWnd->m_hWnd);
     HANDLE hData = GetClipboardData(CFinalSunApp::Instance->ClipboardFormat);
     auto ptr = GlobalLock(hData);
+    const size_t bytes = GlobalSize(hData);
 
-    if (ptr)
+    if (ptr && bytes >= 16)
     {
         if (reinterpret_cast<int*>(ptr)[0] == 0) // New paste
         {
@@ -945,6 +915,25 @@ DEFINE_HOOK(4C3850, CMapData_PasteAt, 8)
             const int recordType = reinterpret_cast<int*>(ptr)[3];
             CopyPaste::LoadTileConvertRule(identifier, CLoading::Instance->TheaterIdentifier);
             const auto p = reinterpret_cast<MyClipboardData*>(reinterpret_cast<char*>(ptr) + 16);
+            const std::span<const char> buffer(reinterpret_cast<const char*>(p), bytes - 16);
+            auto valid = [&] {
+                if (!length || length > buffer.size() / sizeof(MyClipboardData)) return false;
+                for (const auto& cell : std::span(p, length))
+                {
+                    for (auto field : {cell.TerrainData, cell.SmudgeData, cell.BuildingData, cell.BuildingData_2,
+                        cell.BuildingData_3, cell.UnitData, cell.AircraftData, cell.InfantryData_1,
+                        cell.InfantryData_2, cell.InfantryData_3})
+                        if (!ClipboardRows::Valid(buffer, field, length * sizeof(MyClipboardData))) return false;
+                }
+                return true;
+            };
+            if (!valid())
+            {
+                pasteSuccess = CopyPaste::OnLButtonDownPasted = false;
+                GlobalUnlock(hData);
+                CloseClipboard();
+                return 0x4C388B;
+            }
             if (GetAsyncKeyState(VK_CONTROL) & 0x8000)
                 CopyPaste::PasteArea(X, Y, nBaseHeight, p, length, recordType);
             else

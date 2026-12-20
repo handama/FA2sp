@@ -203,6 +203,20 @@ struct BuildingDataExt
         return Foundations != nullptr;
     }
 
+    template<class Visit>
+    void VisitFoundation(Visit&& visit) const
+    {
+        if (Foundations)
+        {
+            for (const auto& block : *Foundations) visit(block.Y, block.X);
+        }
+        else
+        {
+            for (int y = 0; y < Width; ++y)
+                for (int x = 0; x < Height; ++x) visit(x, y);
+        }
+    }
+
     int Width{ 0 };
     int Height{ 0 };
     int RealWidth{ 0 };
@@ -215,6 +229,21 @@ struct BuildingDataExt
 
 struct BuildingRenderData
 {
+    void Load(const MapObjects::Data& obj, RemapColor color)
+    {
+        ID = obj.TypeID;
+        HouseColor = color;
+        X = obj.X;
+        Y = obj.Y;
+        Strength = std::clamp(obj.Health, 0, 256);
+        Facing = obj.Facing;
+        PowerUpCount = std::clamp(obj.Upgrades, 0, 3);
+        PowerUp1 = obj.Upgrade1;
+        PowerUp2 = obj.Upgrade2;
+        PowerUp3 = obj.Upgrade3;
+        poweredOn = obj.PoweredOn;
+    }
+
     RemapColor HouseColor;
     FString ID;
     short X;
@@ -319,10 +348,13 @@ struct CellDataExtColdData
     std::vector<BaseNodeRenderPart> BaseNodeRenderParts;
 
     // paste preview, only valid while a paste operation is previewed
-    const char* PasteInfantry[3] = { nullptr, nullptr, nullptr };
-    const char* PasteBuilding = nullptr;
-    const char* PasteUnit = nullptr;
-    const char* PasteAircraft = nullptr;
+    struct PasteObject
+    {
+        MapObjects::Kind Kind;
+        MapObjects::Data Data;
+        uint64_t Placement;
+    };
+    std::vector<PasteObject> PasteObjects;
     const char* PasteSmudge = nullptr;
     const char* PasteTerrain = nullptr;
 
@@ -332,9 +364,7 @@ struct CellDataExtColdData
         return BaseNodes.empty() && Structures.empty() && Terrains.empty()
             && Smudges.empty() && SmudgeParts.empty()
             && BuildingRenderParts.empty() && BaseNodeRenderParts.empty()
-            && PasteInfantry[0] == nullptr && PasteInfantry[1] == nullptr
-            && PasteInfantry[2] == nullptr && PasteBuilding == nullptr
-            && PasteUnit == nullptr && PasteAircraft == nullptr
+            && PasteObjects.empty()
             && PasteSmudge == nullptr && PasteTerrain == nullptr;
     }
 
@@ -360,6 +390,11 @@ struct CellDataExtColdData
 
     void Structures_erase(short key)
     {
+        if (!Structures.empty() && Structures.back().first == key)
+        {
+            Structures.pop_back();
+            return;
+        }
         for (auto it = Structures.begin(); it != Structures.end(); ++it) {
             if (it->first == key) {
                 Structures.erase(it);
@@ -390,6 +425,11 @@ struct CellDataExtColdData
 
     void Terrains_erase(short key)
     {
+        if (!Terrains.empty() && Terrains.back().first == key)
+        {
+            Terrains.pop_back();
+            return;
+        }
         for (auto it = Terrains.begin(); it != Terrains.end(); ++it) {
             if (it->first == key) {
                 Terrains.erase(it);
@@ -780,11 +820,7 @@ public:
     static void InitializeTileData();
     static void InitializeTileDataInfo();
     static void UpdateTriggers();
-    static FString AddTrigger(std::shared_ptr<Trigger> trigger);
-    static FString AddTrigger(FString id);
     static std::shared_ptr<Trigger> GetTrigger(FString id);
-    static void DeleteTrigger(FString id);
-    static void ReloadTrigger(const FString& id);
     static void CreateRandomGround(int TopX, int TopY, int BottomX, int BottomY, 
         int scale, std::vector<std::pair<std::vector<int>, float>> tiles,
         bool override, bool multiSelection, bool onlyClear = false, bool ignoreLandType = false);
@@ -920,7 +956,8 @@ public:
     std::unique_ptr<TerrainRecord> MakeTerrainRecord(int left, int top, int right, int bottom);
     static ObjectRecord* MakeObjectRecord(int recordType, bool recordOnce = false);
     static void MakeMixedRecord(int left, int top, int right, int bottom, int recordType);
-    static void CommitMixedRecord(std::unique_ptr<MixedRecord> record);
+    static void CommitHistory(std::unique_ptr<HistoryRecord> record);
+    static void CommitMixedRecord(std::unique_ptr<MixedRecord> record) { CommitHistory(std::move(record)); }
     static void MakePreviewRecord(int left, int top, int right, int bottom);
     static void RestorePreviewRecord();
 
@@ -1020,7 +1057,7 @@ public:
     static int BitmapImporterHeight;
     static float ConditionYellow;
     static float ConditionRed;
-    static FHashMap<std::shared_ptr<Trigger>> Triggers;
+    static const Logic::TriggerTable& Triggers() { return Logic::Current().Triggers(); }
     static std::vector<TubeData> Tubes;
     static RemapColor GetHouseRemapColor(const char* house, const char* colorName = nullptr);
     static void LoadHouseColors();

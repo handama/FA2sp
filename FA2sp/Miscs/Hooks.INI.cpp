@@ -1,5 +1,6 @@
 #include "Hooks.INI.h"
 #include "../MapObjects/ObjectIni.h"
+#include "../LogicObjects/Store.h"
 #include "../Ext/CMapData/Body.h"
 #include "../Ext/CLoading/Body.h"
 #include "../Helpers/Helper.h"
@@ -112,7 +113,8 @@ namespace
         auto [it, inserted] = ini.InsertPair(section->GetEntities(), key, value);
         if (!inserted)
             it->second = value;
-        else if (&ini == &CINIExt::CurrentDocument && MapObjects::SectionKind(name.GetString()) != MapObjects::Kind::Count)
+        else if (&ini == &CINIExt::CurrentDocument && (MapObjects::SectionKind(name.GetString()) != MapObjects::Kind::Count ||
+            Logic::Active().Manages(name)))
             RecordSourceIndex(section, key);
         return !inserted;
     }
@@ -168,8 +170,7 @@ ppmfc::CString* CINIExt::TryGetString(ppmfc::CString name, ppmfc::CString key)
 
 ppmfc::CString* CINIExt::TryGetString(INISection* section, ppmfc::CString key)
 {
-    if (!section) return nullptr;
-    MapObjects::BeforeAccess(this, section);
+    if (!MapObjects::BeforeAccess(this, section)) return nullptr;
     return CINI::TryGetString(section, key);
 }
 
@@ -181,8 +182,7 @@ ppmfc::CString CINIExt::GetString(ppmfc::CString name, ppmfc::CString key, ppmfc
 
 ppmfc::CString CINIExt::GetString(INISection* section, ppmfc::CString key, ppmfc::CString fallback)
 {
-    if (!section) return fallback;
-    MapObjects::BeforeAccess(this, section);
+    if (!MapObjects::BeforeAccess(this, section)) return fallback;
     return CINI::GetString(section, key, fallback);
 }
 
@@ -194,8 +194,7 @@ int CINIExt::GetInteger(ppmfc::CString name, ppmfc::CString key, int fallback)
 
 int CINIExt::GetInteger(INISection* section, ppmfc::CString key, int fallback)
 {
-    if (!section) return fallback;
-    MapObjects::BeforeAccess(this, section);
+    if (!MapObjects::BeforeAccess(this, section)) return fallback;
     return CINI::GetInteger(section, key, fallback);
 }
 
@@ -207,8 +206,7 @@ bool CINIExt::GetBool(ppmfc::CString name, ppmfc::CString key, bool fallback)
 
 bool CINIExt::GetBool(INISection* section, ppmfc::CString key, bool fallback)
 {
-    if (!section) return fallback;
-    MapObjects::BeforeAccess(this, section);
+    if (!MapObjects::BeforeAccess(this, section)) return fallback;
     return CINI::GetBool(section, key, fallback);
 }
 
@@ -220,8 +218,7 @@ float CINIExt::GetSingle(ppmfc::CString name, ppmfc::CString key, float fallback
 
 float CINIExt::GetSingle(INISection* section, ppmfc::CString key, float fallback)
 {
-    if (!section) return fallback;
-    MapObjects::BeforeAccess(this, section);
+    if (!MapObjects::BeforeAccess(this, section)) return fallback;
     return CINI::GetSingle(section, key, fallback);
 }
 
@@ -233,8 +230,7 @@ double CINIExt::GetDouble(ppmfc::CString name, ppmfc::CString key, double fallba
 
 double CINIExt::GetDouble(INISection* section, ppmfc::CString key, double fallback)
 {
-    if (!section) return fallback;
-    MapObjects::BeforeAccess(this, section);
+    if (!MapObjects::BeforeAccess(this, section)) return fallback;
     return CINI::GetDouble(section, key, fallback);
 }
 
@@ -246,8 +242,7 @@ CPoint CINIExt::GetPoint(ppmfc::CString name, ppmfc::CString key, CPoint fallbac
 
 CPoint CINIExt::GetPoint(INISection* section, ppmfc::CString key, CPoint fallback)
 {
-    if (!section) return fallback;
-    MapObjects::BeforeAccess(this, section);
+    if (!MapObjects::BeforeAccess(this, section)) return fallback;
     return CINI::GetPoint(section, key, fallback);
 }
 
@@ -259,8 +254,7 @@ COLORREF CINIExt::GetColor(ppmfc::CString name, ppmfc::CString key, COLORREF fal
 
 COLORREF CINIExt::GetColor(INISection* section, ppmfc::CString key, COLORREF fallback)
 {
-    if (!section) return fallback;
-    MapObjects::BeforeAccess(this, section);
+    if (!MapObjects::BeforeAccess(this, section)) return fallback;
     return CINI::GetColor(section, key, fallback);
 }
 
@@ -290,11 +284,11 @@ bool CINIExt::WriteString(INISection* pSection, ppmfc::CString pKey, ppmfc::CStr
         return false;
     const bool activeMap = this == &CurrentDocument;
     const auto name = activeMap || FnRecordKey != &NoOpRecordKey ? SectionName(*this, pSection) : ppmfc::CString{};
-    if (activeMap) MapObjects::BeforeAccess(this, name);
+    // Synchronization can delete a retired [ID] body. Resolve the
+    // destination again by name before writing to the active map.
+    if (activeMap) return !name.IsEmpty() && WriteString(name, pKey, pValue);
     if (!name.IsEmpty()) FnRecordKey(this, name, pKey);
-    const bool replaced = SetValue(*this, pSection, name, pKey, pValue);
-    if (activeMap) MapObjects::AfterAccess(this, name, pKey, pValue);
-    return replaced;
+    return SetValue(*this, pSection, name, pKey, pValue);
 }
 
 bool CINIExt::DeleteKey(ppmfc::CString pSection, ppmfc::CString pKey)
@@ -314,10 +308,9 @@ bool CINIExt::DeleteKey(INISection* pSection, ppmfc::CString pKey)
     if (!pSection || pKey.IsEmpty()) return false;
     const bool activeMap = this == &CurrentDocument;
     const auto name = activeMap || FnRemoveKey != &NoOpRemoveKey ? SectionName(*this, pSection) : ppmfc::CString{};
-    if (activeMap) MapObjects::BeforeAccess(this, name);
+    if (activeMap) return !name.IsEmpty() && DeleteKey(name, pKey);
     if (!CINI::DeleteKey(pSection, pKey)) return false;
     if (!name.IsEmpty()) FnRemoveKey(this, name, pKey);
-    if (activeMap) MapObjects::AfterAccess(this, name, pKey);
     return true;
 }
 
@@ -417,7 +410,10 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
     if (bClear)
     {
         if (this == &CurrentDocument)
+        {
             for (const char* name : MapObjects::Sections) MapObjects::AfterAccess(this, name);
+            Logic::Active().ImportAll();
+        }
         CINIOrderTracker::Clear(this);
         auto itr = Dict.end();
         for (size_t i = 0, sz = Dict.size(); i < sz && itr != Dict.begin(); ++i) {
@@ -1024,6 +1020,14 @@ DEFINE_HOOK(4536B0, CINI_WriteToFile, 8)
     }
     R->EAX(1);
     return 0x453A10;
+}
+
+// GetAvailableKey is a static host function. Lua and the legacy script
+// VM can ask for a free list key while a new object is still only in memory.
+DEFINE_HOOK(499E80, CINI_SyncBeforeAvailableKey, 7)
+{
+    MapObjects::BeforeAccess(&CINIExt::CurrentDocument, R->Stack<const char*>(8));
+    return 0;
 }
 
 DEFINE_HOOK(446520, CINI_GetAvailableIndex, 7)

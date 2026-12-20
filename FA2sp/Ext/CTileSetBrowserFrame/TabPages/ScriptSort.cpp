@@ -16,17 +16,9 @@ void ScriptSort::LoadAllTriggers()
 {
     ExtConfigs::InitializeMap = false;
     this->Clear();
-    // TODO : 
-    // Optimisze the efficiency
     SendMessage(this->GetHwnd(), WM_SETREDRAW, FALSE, 0);
-    if (auto pSection = CINIExt::CurrentDocument->GetSection("ScriptTypes"))
-    {
-        for (auto& pair : pSection->GetEntities())
-        {
-            this->AddTrigger(pair.second);
-        }
-    }
-    
+    for (const auto& item : Logic::Current().ListedRows(Logic::Kind::Script))
+        this->AddTrigger(item->ID);
     SendMessage(this->GetHwnd(), WM_SETREDRAW, TRUE, 0);
     InvalidateRect(this->GetHwnd(), NULL, TRUE);
     ExtConfigs::InitializeMap = true;
@@ -52,11 +44,7 @@ BOOL ScriptSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
                 bool Success = false;
                 if (IsWindowVisible(CNewScript::GetHandle()))
                 {
-                    auto pStr = CINIExt::CurrentDocument->GetString(pID, "Name");
-                    FString space1 = " (";
-                    FString space2 = ")";
-
-                    int idx = SendMessage(CNewScript::hSelectedScript, CB_FINDSTRINGEXACT, 0, (LPARAM)(pID + space1 + pStr + space2));
+                    int idx = SendMessage(CNewScript::hSelectedScript, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(pID));
                     if (idx != CB_ERR)
                     {
                         SendMessage(CNewScript::hSelectedScript, CB_SETCURSEL, idx, NULL);
@@ -64,21 +52,6 @@ BOOL ScriptSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
                         Success = true;
                     }
                 }
-                //else if (IsWindowVisible(CNewTeamTypes::GetHandle()))
-                //{
-                //    auto pStr = CINIExt::CurrentDocument->GetString(pID, "Name");
-                //    FString space1 = " (";
-                //    FString space2 = ")";
-                //
-                //    int idx = SendMessage(CNewTeamTypes::hScript, CB_FINDSTRINGEXACT, 0, (LPARAM)(pID + space1 + pStr + space2).GetString());
-                //    if (idx != CB_ERR)
-                //    {
-                //        SendMessage(CNewTeamTypes::hScript, CB_SETCURSEL, idx, NULL);
-                //        CNewTeamTypes::OnSelchangeScript();
-                //        Success = true;
-                //    }
-                //    Success = true;
-                //}
                 return Success;
             }
         }
@@ -271,9 +244,9 @@ HTREEITEM ScriptSort::FindLabel(HTREEITEM hItemParent, LPCSTR pszLabel) const
 
 std::vector<FString> ScriptSort::GetGroup(FString triggerId, FString& name) const
 {
-    FString pSrc = CINIExt::CurrentDocument->GetString(triggerId, "Name", "");
-
-    auto ret = std::vector<FString>{};
+    const auto object = Logic::Current().Find(Logic::Kind::Script, triggerId);
+    FString pSrc = object ? object->Name : FString{};
+    std::vector<FString> ret;
     int nStart = pSrc.Find('[');
     int nEnd = pSrc.Find(']');
     if (nStart < nEnd && nStart == 0)

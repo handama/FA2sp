@@ -13,6 +13,7 @@
 #include "STDHelpers.h"
 #include "IndexedIniEntries.h"
 #include "../MapObjects/ObjectIni.h"
+#include "../LogicObjects/Store.h"
 
 #include <set>
 
@@ -124,7 +125,8 @@ namespace
     // two Lua statements. Materialize them before reading through a base CINI*.
     bool PrepareSection(const std::vector<CINI*>& sources, const char* name)
     {
-        if (MapObjects::SectionKind(name) == MapObjects::Kind::Count) return false;
+        if (MapObjects::SectionKind(name) == MapObjects::Kind::Count &&
+            !Logic::Active().Manages(name) && !Logic::Active().SectionVersion(name)) return false;
         for (auto* ini : sources)
             if (ini == &CINI::CurrentDocument)
             {

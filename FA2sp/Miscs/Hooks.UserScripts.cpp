@@ -8,6 +8,7 @@
 #include "../Source/CIsoView.h"
 #include "MultiSelection.h"
 #include "UserScripts.h"
+#include "../LogicObjects/Store.h"
 
 enum UserScriptType {
     ID_REQUIRE_FA2SPHE = 71,
@@ -64,11 +65,139 @@ DEFINE_HOOK(511F0D, CUserScripts_WriteMapKey, 7)
     return 0x511F33;
 }
 
-DEFINE_HOOK(5120C8, CUserScripts_ReadMapKey, 11)
+// Syringe length tokens are hexadecimal. The two complete instructions
+// span 5120C8..5120D2 (4 + 7 bytes), just before the push at 5120D3.
+DEFINE_HOOK(5120C8, CUserScripts_ReadMapKey, B)
 {
     GET(ppmfc::CString*, params, ESI);
     MapObjects::BeforeAccess(R->Stack<CINI*>(0x58), params[1]);
     return 0;
+}
+
+// In addition to WriteMapKey, the interpreter has three built-ins that
+// assign directly to the native dictionary. Let it keep its own substitution,
+// optional tag construction and logging. Import only the completed new row.
+// At each site ESP+58 is the CINI*, and the stack ID is still a live CString.
+DEFINE_HOOK(511AF1, CUserScripts_BeforeNewTrigger, 5)
+{
+    if (R->Stack<CINI*>(0x58) == &CINIExt::CurrentDocument)
+        for (auto name : {"Triggers", "Events", "Actions", "Tags"}) Logic::Active().Flush(name);
+    return 0;
+}
+
+DEFINE_HOOK(511C03, CUserScripts_AfterNewTrigger, 5)
+{
+    if (R->Stack<CINI*>(0x58) == &CINIExt::CurrentDocument)
+        Logic::Active().Import("Triggers", R->Stack<ppmfc::CString>(0x80));
+    return 0;
+}
+
+DEFINE_HOOK(511DED, CUserScripts_AfterNewTriggerTag, 7)
+{
+    if (R->Stack<CINI*>(0x58) == &CINIExt::CurrentDocument)
+        Logic::Active().Import("Tags", R->Stack<ppmfc::CString>(0x84));
+    return 0;
+}
+
+DEFINE_HOOK(512E43, CUserScripts_BeforeNewAITrigger, 5)
+{
+    MapObjects::BeforeAccess(R->Stack<CINI*>(0x58), "AITriggerTypes");
+    return 0;
+}
+
+DEFINE_HOOK(512EA1, CUserScripts_AfterNewAITrigger, 5)
+{
+    if (R->Stack<CINI*>(0x58) == &CINIExt::CurrentDocument)
+        Logic::Active().Import("AITriggerTypes", R->Stack<ppmfc::CString>(0xD8));
+    return 0;
+}
+
+DEFINE_HOOK(512FFB, CUserScripts_BeforeNewTag, 5)
+{
+    MapObjects::BeforeAccess(R->Stack<CINI*>(0x58), "Tags");
+    return 0;
+}
+
+DEFINE_HOOK(513061, CUserScripts_AfterNewTag, 5)
+{
+    if (R->Stack<CINI*>(0x58) == &CINIExt::CurrentDocument)
+        Logic::Active().Import("Tags", R->Stack<ppmfc::CString>(0x12C));
+    return 0;
+}
+
+// GetVehicle/GetStructure/GetAircraft read a value by ordinal. Their
+// Delete* counterparts save the original key so the next Add* can reuse
+// it. These six sites are after the bounds check, with the ordinal in EDI
+// and an initialized CString destination. Skip just the INI lookup and
+// its temporary section-name CString. Native add/delete and logs stay intact.
+DEFINE_HOOK_AGAIN(51477A, CUserScripts_ObjectRow, 5)
+DEFINE_HOOK_AGAIN(514874, CUserScripts_ObjectRow, 5)
+DEFINE_HOOK_AGAIN(51496E, CUserScripts_ObjectRow, 5)
+DEFINE_HOOK_AGAIN(516423, CUserScripts_ObjectRow, 5)
+DEFINE_HOOK_AGAIN(51651E, CUserScripts_ObjectRow, 5)
+DEFINE_HOOK(516619, CUserScripts_ObjectRow, 5)
+{
+    using MapObjects::Kind;
+    GET(int, ordinal, EDI);
+    auto read = [&](Kind kind, bool key, int offset, DWORD resume) {
+        const auto& pool = MapObjects::Objects(kind);
+        const int slot = pool.SlotAt(ordinal);
+        if (const auto* item = pool.At(slot))
+            R->ref_Stack<ppmfc::CString>(offset) = key ? item->Key.c_str() :
+                UserScriptExt::Edit(kind).Read(pool, slot).c_str();
+        return resume;
+    };
+    switch (R->Origin())
+    {
+    case 0x51477A: return read(Kind::Building, true, 0xBC, 0x5147D0);
+    case 0x514874: return read(Kind::Unit, true, 0xA4, 0x5148CA);
+    case 0x51496E: return read(Kind::Aircraft, true, 0xB4, 0x5149C4);
+    case 0x516423: return read(Kind::Aircraft, false, 0xE8, 0x516479);
+    case 0x51651E: return read(Kind::Building, false, 0xD0, 0x516574);
+    case 0x516619: return read(Kind::Unit, false, 0xF8, 0x51666F);
+    default: return 0;
+    }
+}
+
+// FA2 rejects both truncated rows and *longer* mod rows before Add*.
+// Keep the original error path for missing fields. For extra fields, parse
+// the standard prefix and let the object codec retain the complete row.
+DEFINE_HOOK_AGAIN(514C64, CUserScripts_ExtendedObjectRow, 5)
+DEFINE_HOOK_AGAIN(51517E, CUserScripts_ExtendedObjectRow, 5)
+DEFINE_HOOK_AGAIN(51574E, CUserScripts_ExtendedObjectRow, 5)
+DEFINE_HOOK(515C86, CUserScripts_ExtendedObjectRow, 5)
+{
+    GET(int, fields, EBX);
+    switch (R->Origin())
+    {
+    case 0x514C64: return fields > 14 ? 0x514C77 : 0; // Infantry
+    case 0x51517E: return fields > 14 ? 0x515191 : 0; // Units
+    case 0x51574E: return fields > 12 ? 0x515761 : 0; // Aircraft
+    case 0x515C86: return fields > 17 ? 0x515C99 : 0; // Structures
+    default: return 0;
+    }
+}
+
+// The interpreter has parsed the row but has not yet queried the cell.
+// Finish a matching Get/Delete/SetParam/Add edit before the occupancy
+// check can mistake an existing layer for a new placement. Rejoin the
+// native success path, including its log, redraw and stack destructors.
+DEFINE_HOOK_AGAIN(51561A, CUserScripts_ApplyPropertyEdit, 5)
+DEFINE_HOOK_AGAIN(515B52, CUserScripts_ApplyPropertyEdit, 5)
+DEFINE_HOOK(516206, CUserScripts_ApplyPropertyEdit, 5)
+{
+    using MapObjects::Kind;
+    auto apply = [&](Kind kind, DWORD success) {
+        const FString row = *R->ESI<ppmfc::CString*>();
+        return UserScriptExt::Edit(kind).TryApply(MapObjects::Objects(kind), row) ? success : 0u;
+    };
+    switch (R->Origin())
+    {
+    case 0x51561A: return apply(Kind::Unit, 0x51569C);
+    case 0x515B52: return apply(Kind::Aircraft, 0x515BD4);
+    case 0x516206: return apply(Kind::Building, 0x516288);
+    default: return 0;
+    }
 }
 
 // Two built-in waypoint expressions bypass the generic script INI reader.
@@ -1105,6 +1234,9 @@ DEFINE_HOOK(51213B, CUserScripts_ReadINI, 6)
 
 DEFINE_HOOK(516ABD, CUserScripts_End_ClearData, 7)
 {
+    UserScriptExt::Edits = {};
+    UserScriptExt::InfantrySlot = -1;
+    UserScriptExt::InfantryKey.clear();
     UserScriptExt::ParamCount = -1;
     UserScriptExt::EditVaribale = false;
     UserScriptExt::EditParams = false;

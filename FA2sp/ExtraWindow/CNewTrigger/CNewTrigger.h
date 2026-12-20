@@ -25,304 +25,13 @@ struct ParamAffectedParams
     FMap<FString> ParamMap;
 };
 
-struct EventParams
-{
-    FString EventNum;
-    bool P3Enabled;
-    FString Params[3];
-};
-
-struct ActionParams
-{
-    FString ActionNum;
-    FString Params[7];
-    bool Param7isWP;
-};
-
-class Trigger
-{
-public:
-    FString ID;
-    FString Name;
-    FString House;
-    FString Tag;
-    FString TagName;
-    FString RepeatType;
-    FString AttachedTrigger;
-    FString Obsolete;
-    bool Disabled;
-    bool EasyEnabled;
-    bool MediumEnabled;
-    bool HardEnabled;
-    int EventCount;
-    std::vector<EventParams> Events;
-    int ActionCount;
-    std::vector<ActionParams> Actions;
-
-    static Trigger* create(const char* id, FMap<FString>* pTagMap = nullptr)
-    {
-        auto atoms = FString::SplitString(CINIExt::CurrentDocument().GetString("Triggers", id));
-        if (atoms.size() < 8)
-            return nullptr;
-        return new Trigger(id, atoms, pTagMap);
-    }
-
-    // Param7 is a waypoint unless the action number is listed in [DontSaveAsWP].
-    static bool IsParam7Waypoint(const FString& param0);
-
-    void Save() {
-        FString trigger;
-        trigger.Format("%s,%s,%s,%s,%s,%s,%s,%s", House, AttachedTrigger, Name,
-            Disabled ? "1" : "0", EasyEnabled ? "1" : "0", MediumEnabled ? "1" : "0", HardEnabled ? "1" : "0", Obsolete);
-        CINIExt::CurrentDocument().WriteString("Triggers", ID, trigger);
-        auto tag = CINIExt::CurrentDocument().GetString("Tags", Tag, "");
-        if (tag != "")
-        {
-            auto triggerId = FString::GetParam(tag, 2);
-            if (triggerId == ID)
-            {
-                tag.Format("%s,%s,%s", RepeatType, TagName, triggerId);
-                CINIExt::CurrentDocument().WriteString("Tags", Tag, tag);
-            }
-        }
-        FString cEvent;
-        cEvent.Format("%d", EventCount);
-        for (auto& thisEvent : Events)
-        {
-            FString tmp;
-            if (thisEvent.P3Enabled)
-                tmp.Format(",%s,%s,%s,%s", thisEvent.EventNum, thisEvent.Params[0], thisEvent.Params[1], thisEvent.Params[2]);
-            else
-                tmp.Format(",%s,%s,%s", thisEvent.EventNum, thisEvent.Params[0], thisEvent.Params[1]);
-            cEvent += tmp;
-        }
-        CINIExt::CurrentDocument().WriteString("Events", ID, cEvent);
-
-        FString cAction;
-        cAction.Format("%d", ActionCount);
-        for (auto& thisAction : Actions)
-        {
-            FString tmp;
-            tmp.Format(",%s,%s,%s,%s,%s,%s,%s,%s", thisAction.ActionNum,
-                thisAction.Params[0], thisAction.Params[1], thisAction.Params[2], thisAction.Params[3]
-                , thisAction.Params[4], thisAction.Params[5], thisAction.Params[6]);
-            cAction += tmp;
-        }
-        CINIExt::CurrentDocument().WriteString("Actions", ID, cAction);
-    }
-
-    void LoadFromMap(const char* id, std::vector<FString>& atoms, FMap<FString>* pTagMap = nullptr)
-    {
-        if (atoms.size() < 8)
-            return;
-            
-        auto& doc = CINIExt::CurrentDocument();
-
-        ID = id;
-        House = atoms[0];
-        AttachedTrigger = atoms[1];
-        Name = atoms[2];
-        Disabled = atoms[3] == "1";
-        EasyEnabled = atoms[4] == "1";
-        MediumEnabled = atoms[5] == "1";
-        HardEnabled = atoms[6] == "1";
-        Obsolete = atoms[7];
-
-        Tag = "<none>";
-        TagName = "";
-        RepeatType = "-1";
-
-        Events.clear();
-        Actions.clear();
-        EventCount = 0;
-        ActionCount = 0;
-
-        if (pTagMap)
-        {
-            auto& tagMap = *pTagMap;
-            auto itr = tagMap.find(ID);
-            if (itr != tagMap.end())
-            {
-                Tag = itr->second;
-
-                FString tagStr = doc.GetString("Tags", Tag);
-                auto tagAtoms = FString::SplitString(tagStr, 2);
-
-                RepeatType = tagAtoms[0];
-                TagName = tagAtoms[1];
-            }
-        }
-        else
-        {
-            int assumeIdx = atoi(ID) + 1;
-            FString assumeIdxTag;
-            assumeIdxTag.Format("%08d", assumeIdx);
-
-            FString assumeTagValue = doc.GetString("Tags", assumeIdxTag);
-            bool scanTag = true;
-
-            if (!assumeTagValue.empty())
-            {
-                auto assumeTagAtoms = FString::SplitString(assumeTagValue, 2);
-                if (assumeTagAtoms[2] == ID)
-                {
-                    Tag = assumeIdxTag;
-                    RepeatType = assumeTagAtoms[0];
-                    TagName = assumeTagAtoms[1];
-                    scanTag = false;
-                }
-            }
-
-            if (scanTag)
-            {
-                if (auto pSection = doc.GetSection("Tags"))
-                {
-                    for (auto& kvp : pSection->GetEntities())
-                    {
-                        if (kvp.second.Find(ID) == -1)
-                            continue;
-
-                        auto tagAtoms = FString::SplitString(kvp.second);
-                        if (tagAtoms.size() < 3) continue;
-
-                        if (tagAtoms[2] == ID)
-                        {
-                            Tag = kvp.first;
-                            RepeatType = tagAtoms[0];
-                            TagName = tagAtoms[1];
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        FString eventsStr = doc.GetString("Events", ID);
-        auto eventAtoms = FString::SplitString(eventsStr);
-
-        if (!eventAtoms.empty())
-        {
-            EventCount = atoi(eventAtoms[0]);
-            if (EventCount != 0)
-            {
-                Events.reserve(EventCount);
-
-                int readIdx = 1;
-
-                bool p0 = true;
-                bool p1 = false;
-                bool p2 = false;
-                bool p3 = false;
-
-                EventParams thisEvent;
-
-                static const FString zero = "0";
-
-                while (true)
-                {
-                    const FString& atom =
-                        (readIdx < (int)eventAtoms.size())
-                        ? eventAtoms[readIdx]
-                        : zero;
-
-                    if (p0)
-                    {
-                        p0 = false; p1 = true;
-                        thisEvent.EventNum = atom;
-                    }
-                    else if (p1)
-                    {
-                        p1 = false; p2 = true;
-                        thisEvent.Params[0] = atom;
-                        thisEvent.P3Enabled = (atoi(atom) == 2);
-                    }
-                    else if (p2)
-                    {
-                        p2 = false;
-                        thisEvent.Params[1] = atom;
-
-                        if (thisEvent.P3Enabled)
-                        {
-                            p3 = true;
-                        }
-                        else
-                        {
-                            p0 = true;
-                            Events.push_back(thisEvent);
-                        }
-                    }
-                    else if (p3)
-                    {
-                        p3 = false;
-                        p0 = true;
-                        thisEvent.Params[2] = atom;
-                        Events.push_back(thisEvent);
-                    }
-
-                    if ((int)Events.size() == EventCount)
-                        break;
-
-                    ++readIdx;
-                }
-            }
-        }
-        else
-        {
-            EventCount = 0;
-        }
-
-        FString actionsStr = doc.GetString("Actions", ID);
-        auto actionAtoms = FString::SplitString(actionsStr);
-
-        if (!actionAtoms.empty())
-        {
-            ActionCount = atoi(actionAtoms[0]);
-
-            if (ActionCount != 0)
-            {
-                Actions.reserve(ActionCount);
-
-                actionAtoms = FString::SplitStringAction(actionsStr, ActionCount * 8);
-
-                for (int i = 0; i < ActionCount; i++)
-                {
-                    ActionParams thisAction;
-
-                    int base = 1 + i * 8;
-
-                    thisAction.ActionNum = actionAtoms[base + 0];
-                    thisAction.Params[0] = actionAtoms[base + 1];
-                    thisAction.Params[1] = actionAtoms[base + 2];
-                    thisAction.Params[2] = actionAtoms[base + 3];
-                    thisAction.Params[3] = actionAtoms[base + 4];
-                    thisAction.Params[4] = actionAtoms[base + 5];
-                    thisAction.Params[5] = actionAtoms[base + 6];
-                    thisAction.Params[6] = actionAtoms[base + 7];
-
-                    thisAction.Param7isWP = IsParam7Waypoint(thisAction.Params[0]);
-
-                    Actions.push_back(std::move(thisAction));
-                }
-            }
-        }
-        else
-        {
-            ActionCount = 0;
-        }
-    }
-
-private:
-    Trigger(const char* id, std::vector<FString>& value, FMap<FString>* pTagMap = nullptr)
-    {
-        LoadFromMap(id, value, pTagMap);
-    }
-
-};
+#include "../../LogicObjects/Store.h"
 
 // A window class
 class CNewTrigger
 {
 public:
+    static std::vector<SubtextSegment> GetTriggerEnableText(const Trigger* trigger);
     enum Controls {
         SelectedTrigger = 50903,
         NewTrigger = 50904,
@@ -391,13 +100,12 @@ public:
         return m_hwnd;
     }
     static CNewTrigger& GetFirstValidInstance();
-    static void UpdateTriggerChoiceName(const Trigger& trigger, CNewTrigger* source = nullptr);
     // Handles Alt+X / Alt+C / Alt+V when one of the trigger editors is the active
     // window, no matter which of its controls currently owns the keyboard focus.
     static bool HandleClipboardShortcut(WPARAM vk);
 
     bool OnEnterKeyDown(HWND& hWnd);
-    void OnSelchangeTrigger(bool edited = false, int eventListCur = 0, int actionListCur = 0, bool reloadTrigger = true);
+    void OnSelchangeTrigger(bool edited = false, int eventListCur = -1, int actionListCur = -1, bool reloadTrigger = true);
     void OnSelchangeAttachedTrigger(bool edited = false);
     void OnSelchangeEventType(bool edited = false);
     void OnSelchangeActionType(bool edited = false);
@@ -554,7 +262,7 @@ protected:
     void RebuildEventListBox();
     void RebuildActionListBox();
 
-    void SortTriggers(FString id = "", bool onlySelf = false);
+    void SortTriggers(FString id = "");
 
     void Close(HWND& hWnd);
 
@@ -580,7 +288,6 @@ protected:
 
 	std::map<int, CNewTrigger*> GetOtherInstances();
     bool HasOtherInstances();
-    void RefreshOtherInstances();
     int GetCurrentInstanceIndex();
     bool IsMainInstance();
 
@@ -648,7 +355,6 @@ public:
     static std::vector<ParamAffectedParams> ActionParamAffectedParams;
     static std::vector<ParamAffectedParams> EventParamAffectedParams;
     bool ActionParamUsesFloat;
-    bool TeamListChanged;
     bool m_suppressEditChange = false;
 
     static CNewTrigger Instance[TRIGGER_EDITOR_MAX_COUNT];
@@ -656,14 +362,13 @@ public:
     FString CurrentTriggerID;
     std::shared_ptr<Trigger> CurrentTrigger;
     int SelectedTriggerIndex;
-    int SelectedEventIndex;
-    int SelectedActionIndex;
+    int SelectedEventIndex = -1;
+    int SelectedActionIndex = -1;
+    uint64_t SelectedEventSerial = 0, SelectedActionSerial = 0;
     static bool IsMultiPlay;
 
 private:
     void LoadEditorParameter(int index, bool isEvent, const FString& type);
-    void ForEachTriggerParameter(const std::function<void(VirtualComboBoxEx&)>& apply);
-    void RefreshTriggerSubtext();
 
     bool m_eventUsesTriggerList[EVENT_PARAM_COUNT]{};
     bool m_actionUsesTriggerList[ACTION_PARAM_COUNT]{};
@@ -685,8 +390,6 @@ private:
     HWND hComboLBox;
     POINT windowPos{};
 
-    static bool AvoidInfiLoop;
-    static bool SortTriggersExecuted;
     static bool AutoChangeName;
 
     bool m_pressed = false;

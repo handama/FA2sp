@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "../../MapObjects/CellLayers.h"
 #include "../../Miscs/Hooks.INI.h"
 #include "../../FA2sp.h"
 
@@ -29,6 +30,7 @@
 #include "../../Miscs/StringtableLoader.h"
 #include "../CTileSetBrowserFrame/Body.h"
 #include "../CTileSetBrowserFrame/TabPages/GridObjectViewer.h"
+#include "../CTileSetBrowserFrame/TabPages/MapObjectList.h"
 #include "RendererTypes.h"
 #include "../../ExtraWindow/CLuaConsole/CLuaConsole.h"
 #include "../CFinalSunApp/Body.h"
@@ -105,20 +107,12 @@ DEFINE_HOOK(46BDFA, CIsoView_DrawMouseAttachedStuff_Structure, 5)
 	GET_STACK(const int, X, STACK_OFFS(0x94, -0x4));
 	GET_STACK(const int, Y, STACK_OFFS(0x94, -0x8));
 
+	if (!CMapDataExt::IsCoordInFullMap(X, Y)) return 0x46BF98;
 	const int nMapCoord = CMapData::Instance->GetCoordIndex(X, Y);
-	const auto &cell = CMapData::Instance->CellDatas[nMapCoord];
-	if (ExtConfigs::PlaceStructurePlaceUpgrade)
-	{
-		bool isPowerUp = CMapDataExt::PowersUpBuildingSet.find(CIsoView::CurrentCommand->ObjectID) != CMapDataExt::PowersUpBuildingSet.end();
-		if (cell.Structure < 0 || isPowerUp)
-			CMapData::Instance->SetBuildingData(nullptr, CIsoView::CurrentCommand->ObjectID, CIsoView::CurrentHouse(), nMapCoord, "");
-	}
-	else
-	{
-		if (cell.Structure < 0)
-			CMapData::Instance->SetBuildingData(nullptr, CIsoView::CurrentCommand->ObjectID, CIsoView::CurrentHouse(), nMapCoord, "");
-	}
-
+	const auto& cell = CMapData::Instance->CellDatas[nMapCoord];
+	const auto& type = CIsoView::CurrentCommand->ObjectID;
+	if (cell.Structure < 0 || (ExtConfigs::PlaceStructurePlaceUpgrade && CMapDataExt::PowersUpBuildingSet.contains(type)))
+		CMapData::Instance->SetBuildingData(nullptr, type, CIsoView::CurrentHouse(), nMapCoord, "");
 	return 0x46BF98;
 }
 
@@ -237,6 +231,41 @@ DEFINE_HOOK(469410, CIsoView_ReInitializeDDraw_ReloadFA2SPHESettings, 6)
 	return 0;
 }
 
+// FA2 keeps only a signed slot between mouse messages. Bind its generation
+// at mouse-down so a reloaded or newly inserted occupant cannot inherit a drag.
+static constexpr MapObjects::Kind dragKinds[] = {
+    MapObjects::Kind::Infantry, MapObjects::Kind::Building, MapObjects::Kind::Aircraft,
+    MapObjects::Kind::Unit, MapObjects::Kind::Terrain, MapObjects::Kind::CellTag, MapObjects::Kind::Waypoint
+};
+static MapObjects::Kind dragKind = MapObjects::Kind::Count;
+static MapObjects::Handle dragSource;
+
+static bool IsVisibleTechno(MapObjects::Kind kind, short slot)
+{
+	using MapObjects::Kind;
+	switch (kind)
+	{
+	case Kind::Building: return CIsoViewExt::DrawStructures && Renderer::Buildings[slot].IsVisible();
+	case Kind::Unit: return CIsoViewExt::DrawUnits && Renderer::Vehicles[slot].IsVisible();
+	case Kind::Aircraft: return CIsoViewExt::DrawAircrafts && Renderer::Aircrafts[slot].IsVisible();
+	case Kind::Infantry: return CIsoViewExt::DrawInfantries && Renderer::Infantries[slot].IsVisible();
+	default: return false;
+	}
+}
+
+MapObjects::TechnoHit MapObjects::PickTechno(int x, int y, int mask)
+{
+	if (!CMapDataExt::IsCoordInFullMap(x, y)) return {};
+	int sub = -1;
+	if (ExtConfigs::InfantrySubCell_Edit && (mask & ObjectRecord::Infantry))
+	{
+		const int slot = CIsoViewExt::GetSelectedSubcellInfantryIdx(x, y);
+		if (const auto* obj = Objects(Kind::Infantry).At(slot)) sub = InfantrySlot(obj->SubCell);
+		else mask &= ~ObjectRecord::Infantry;
+	}
+	return CellLayers::At(x, y).Pick(mask, sub, IsVisibleTechno);
+}
+
 DEFINE_HOOK(461766, CIsoView_OnLButtonDown_DragObjects, 5)
 {
 	auto pThis = CIsoViewExt::GetExtension();
@@ -250,48 +279,14 @@ DEFINE_HOOK(461766, CIsoView_OnLButtonDown_DragObjects, 5)
 	}
 	int pos = CMapData::Instance->GetCoordIndex(pThis->DragCell.X, pThis->DragCell.Y);
 	auto cell = CMapData::Instance->TryGetCellAt(pos);
-	pThis->CurrentCellObjectIndex = -1;
-	pThis->CurrentCellObjectType = -1;
-	if (CIsoViewExt::DrawInfantries)
+	const auto hit = MapObjects::PickTechno(pThis->DragCell.X, pThis->DragCell.Y);
+	pThis->CurrentCellObjectIndex = hit.Slot;
+	pThis->CurrentCellObjectType = hit.HostType();
+	if (hit.Type == MapObjects::Kind::Building)
 	{
-		if (!ExtConfigs::InfantrySubCell_Edit)
-		{
-			pThis->CurrentCellObjectIndex = CMapDataExt::GetInfantryAt(pos);
-		}
-		else
-		{
-			pThis->CurrentCellObjectIndex = CIsoViewExt::GetSelectedSubcellInfantryIdx(pThis->DragCell.X, pThis->DragCell.Y);
-		}
-		if (pThis->CurrentCellObjectIndex != -1 && !Renderer::Infantries[pThis->CurrentCellObjectIndex].IsVisible())
-			pThis->CurrentCellObjectIndex = -1;
-		pThis->CurrentCellObjectType = 0;
-	}
-	if (CIsoViewExt::DrawAircrafts && pThis->CurrentCellObjectIndex < 0 && cell->Aircraft > -1)
-	{
-		pThis->CurrentCellObjectIndex = cell->Aircraft;
-		if (!Renderer::Aircrafts[cell->Aircraft].IsVisible())
-			pThis->CurrentCellObjectIndex = -1;
-		pThis->CurrentCellObjectType = 2;
-	}
-	if (CIsoViewExt::DrawUnits && pThis->CurrentCellObjectIndex < 0 && cell->Unit > -1)
-	{
-		pThis->CurrentCellObjectIndex = cell->Unit;
-		if (!Renderer::Vehicles[cell->Unit].IsVisible())
-			pThis->CurrentCellObjectIndex = -1;
-		pThis->CurrentCellObjectType = 3;
-	}
-	if (CIsoViewExt::DrawStructures && pThis->CurrentCellObjectIndex < 0)
-	{
-		pThis->CurrentCellObjectIndex = cell->Structure;
-		pThis->CurrentCellObjectType = 1;
-		const auto* obj = MapObjects::Objects(MapObjects::Kind::Building).At(cell->Structure);
-		if (obj && Renderer::Buildings[cell->Structure].IsVisible())
-		{
-			pThis->DragCell.X = obj->X;
-			pThis->DragCell.Y = obj->Y;
-		}
-		else
-			pThis->CurrentCellObjectIndex = -1;
+		const auto& obj = *MapObjects::Objects(hit.Type).At(hit.Slot);
+		pThis->DragCell.X = obj.X;
+		pThis->DragCell.Y = obj.Y;
 	}
 	if (CIsoViewExt::DrawTerrains && pThis->CurrentCellObjectIndex < 0)
 	{
@@ -361,6 +356,16 @@ DEFINE_HOOK(461766, CIsoView_OnLButtonDown_DragObjects, 5)
 	if (pThis->CurrentCellObjectIndex < 0)
 	{
 		return 0x461964;
+	}
+	dragKind = MapObjects::Kind::Count;
+	dragSource = {};
+	if (static_cast<size_t>(pThis->CurrentCellObjectType) < std::size(dragKinds))
+	{
+		dragKind = dragKinds[pThis->CurrentCellObjectType];
+		const auto& pool = MapObjects::Objects(dragKind);
+		const auto* obj = pool.At(pThis->CurrentCellObjectIndex);
+		if (!obj) return 0x461964;
+		dragSource = obj->Id;
 	}
 	pThis->Drag = TRUE;
 	pThis->Moved = FALSE;
@@ -610,14 +615,12 @@ DEFINE_HOOK(466E00, CIsoView_OnLButtonUp_DragObject, 7)
 {
     using MapObjects::Kind;
     auto* view = CIsoViewExt::GetExtension();
-    constexpr Kind kinds[] = {Kind::Infantry, Kind::Building, Kind::Aircraft, Kind::Unit,
-        Kind::Terrain, Kind::CellTag, Kind::Waypoint};
     const auto type = view->CurrentCellObjectType;
-    if (static_cast<size_t>(type) >= std::size(kinds)) return 0;
-    const auto kind = kinds[type];
+    if (static_cast<size_t>(type) >= std::size(dragKinds)) return 0;
+    const auto kind = dragKinds[type];
     auto& pool = MapObjects::Objects(kind);
-    const auto* source = pool.At(view->CurrentCellObjectIndex);
-    if (!source) return 0x467682;
+    const auto* source = pool.Resolve(dragSource);
+    if (kind != dragKind || !source || source->Id.Slot != view->CurrentCellObjectIndex) return 0x467682;
     const auto id = source->Id;
     MapObjects::Data edit = pool.Editable(*source);
     const bool copy = nLButtonUpFlags == MK_SHIFT;
@@ -651,16 +654,15 @@ DEFINE_HOOK(466E00, CIsoView_OnLButtonUp_DragObject, 7)
     {
         if (ExtConfigs::InfantrySubCell_Edit && ExtConfigs::InfantrySubCell_Edit_Drag)
             edit.SubCell = CIsoViewExt::GetSelectedSubcellInfantryIdx(x, y, true);
-        CInfantryData infantry;
-        MapObjects::ToHost(*source, infantry);
-        infantry.X.Format("%d", x);
-        infantry.Y.Format("%d", y);
-        infantry.SubCell.Format("%d", edit.SubCell);
-        CMapDataExt::MakeObjectRecord(flags);
-        // Route moves through the same occupation and subcell checks as placement.
-        TempValueHolder<int> moving(MapObjects::MovingInfantrySlot, copy ? -1 : id.Slot);
-        map.SetInfantryData(&infantry, nullptr, nullptr, 0, -1);
-        return 0x467682;
+        if (!MapObjects::PrepareInfantry(edit, copy ? -1 : id.Slot)) return 0x467682;
+    }
+    if (kind == Kind::Building)
+    {
+        if (!copy && x == source->X && y == source->Y) return 0x467682;
+        if (!MapObjects::CanPlaceBuilding(edit.TypeID, x, y, true, copy ? -1 : id.Slot)) return 0x467682;
+        // A modal overlap warning pumps window messages.
+        source = pool.Resolve(id);
+        if (!source) return 0x467682;
     }
     CMapDataExt::MakeObjectRecord(flags);
     if (kind == Kind::CellTag)
@@ -672,7 +674,7 @@ DEFINE_HOOK(466E00, CIsoView_OnLButtonUp_DragObject, 7)
     {
         const FString key = kind == Kind::Waypoint && map.IsMultiOnly()
             ? pool.AvailableKey(CMapDataExt::FirstOrdinaryWaypoint()) : FString{};
-        pool.Add(edit, key);
+        pool.Add(edit, key, -1, source->Original);
     }
     else pool.Edit(id, edit);
     return 0x467682;
@@ -707,9 +709,12 @@ DEFINE_HOOK(45C850, CIsoView_OnMouseMove_Delete, 5)
 			ObjectRecord::ObjectRecord_HoldingPtr->appendRecord(recordType);
 	};
 
-	for (int gx = point.X - pIsoView->BrushSizeX / 2; gx <= point.X + pIsoView->BrushSizeX / 2; gx++)
+	using namespace MapObjects;
+	LayerSelection targets;
+	const BrushBounds brush(point.X, point.Y, pIsoView->BrushSizeX, pIsoView->BrushSizeY);
+	for (int gx = brush.Left; gx < brush.Right; ++gx)
 	{
-		for (int gy = point.Y - pIsoView->BrushSizeY / 2; gy <= point.Y + pIsoView->BrushSizeY / 2; gy++)
+		for (int gy = brush.Top; gy < brush.Bottom; ++gy)
 		{
 			if (!CMapDataExt::IsCoordInFullMap(gx, gy))
 				continue;
@@ -717,57 +722,11 @@ DEFINE_HOOK(45C850, CIsoView_OnMouseMove_Delete, 5)
 			int nIndex = CMapData::Instance->GetCoordIndex(gx, gy);
 			const auto &CellData = CMapData::Instance->CellDatas[nIndex];
 
-			if (CellData.Structure != -1)
-			{
-				const bool validStructure =
-					MapObjects::Objects(MapObjects::Kind::Building).At(CellData.Structure) != nullptr;
-
-				if (CIsoViewExt::DrawStructures
-					&& (!validStructure || Renderer::Buildings[CellData.Structure].IsVisible()))
-				{
-					makeOrAppendRecord(ObjectRecord::RecordType::Building);
-					CMapData::Instance->DeleteBuildingData(CellData.Structure);
-				}
-			}
-
-			if (CIsoViewExt::DrawInfantries)
-			{
-				if (ExtConfigs::InfantrySubCell_Edit &&
-					pIsoView->BrushSizeX == 1 && pIsoView->BrushSizeY == 1)
-				{
-					int idx = CIsoViewExt::GetSelectedSubcellInfantryIdx(point.X, point.Y);
-					if (idx != -1 && Renderer::Infantries[idx].IsVisible())
-					{
-						makeOrAppendRecord(ObjectRecord::RecordType::Infantry);
-						CMapData::Instance->DeleteInfantryData(idx);
-					}
-				}
-				else
-				{
-					for (int i = 0; i < 3; ++i)
-					{
-						const int idx = CellData.Infantry[i];
-						if (idx != -1 && Renderer::Infantries[idx].IsVisible())
-						{
-							makeOrAppendRecord(ObjectRecord::RecordType::Infantry);
-							CMapData::Instance->DeleteInfantryData(idx);
-						}
-					}
-				}
-			}
-			if (CIsoViewExt::DrawUnits && CellData.Unit != -1
-				&& Renderer::Vehicles[CellData.Unit].IsVisible())
-			{
-				makeOrAppendRecord(ObjectRecord::RecordType::Unit);
-				CMapData::Instance->DeleteUnitData(CellData.Unit);
-			}
-
-			if (CIsoViewExt::DrawAircrafts && CellData.Aircraft != -1
-				&& Renderer::Aircrafts[CellData.Aircraft].IsVisible())
-			{
-				makeOrAppendRecord(ObjectRecord::RecordType::Aircraft);
-				CMapData::Instance->DeleteAircraftData(CellData.Aircraft);
-			}
+			const auto layers = CellLayers::At(gx, gy);
+			targets.Add(layers, Kind::Building, Layers::All, -1, IsVisibleTechno);
+			targets.Add(layers, Kind::Infantry, Layers::All, -1, IsVisibleTechno);
+			targets.Add(layers, Kind::Unit, Layers::All, -1, IsVisibleTechno);
+			targets.Add(layers, Kind::Aircraft, Layers::All, -1, IsVisibleTechno);
 
 			if (CIsoViewExt::DrawTerrains && CellData.Terrain != -1)
 			{
@@ -782,6 +741,11 @@ DEFINE_HOOK(45C850, CIsoView_OnMouseMove_Delete, 5)
 			}
 		}
 	}
+	if (targets.Flags())
+	{
+		makeOrAppendRecord(targets.Flags());
+		targets.Erase();
+	}
 	::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
 
 	return 0x45C961;
@@ -791,65 +755,16 @@ DEFINE_HOOK(45EC1A, CIsoView_OnCommand_HandleProperty, A)
 {
 	auto pIsoView = CIsoView::GetInstance();
 	auto &coord = pIsoView->StartCell;
-	auto cell = CMapData::Instance->TryGetCellAt(coord.X, coord.Y);
 	int pos = CMapData::Instance->GetCoordIndex(coord.X, coord.Y);
-
-	int index = -1;
-	int type = -1;
-	if (CIsoViewExt::DrawInfantries)
+	const auto hit = MapObjects::PickTechno(coord.X, coord.Y);
+	if (hit.Type == MapObjects::Kind::Building)
 	{
-		if (!ExtConfigs::InfantrySubCell_Edit)
-		{
-			index = CMapDataExt::GetInfantryAt(pos);
-		}
-		else
-		{
-			index = CIsoViewExt::GetSelectedSubcellInfantryIdx(pIsoView->StartCell.X, pIsoView->StartCell.Y);
-		}
-		if (index != -1 && !Renderer::Infantries[index].IsVisible())
-			index = -1;
-		type = 0;
+		const auto& obj = *MapObjects::Objects(hit.Type).At(hit.Slot);
+		coord.X = obj.X;
+		coord.Y = obj.Y;
 	}
-	if (CIsoViewExt::DrawAircrafts && index < 0 && cell->Aircraft > -1)
-	{
-		index = cell->Aircraft;
-		if (!Renderer::Aircrafts[cell->Aircraft].IsVisible())
-			index = -1;
-		type = 2;
-	}
-	if (CIsoViewExt::DrawUnits && index < 0 && cell->Unit > -1)
-	{
-		index = cell->Unit;
-		if (!Renderer::Vehicles[cell->Unit].IsVisible())
-			index = -1;
-		type = 3;
-	}
-	if (CIsoViewExt::DrawStructures && index < 0 && cell->Structure > -1)
-	{
-		index = cell->Structure;
-		type = 1;
-		const auto* obj = MapObjects::Objects(MapObjects::Kind::Building).At(index);
-		if (obj && Renderer::Buildings[index].IsVisible())
-		{
-			pIsoView->StartCell.X = obj->X;
-			pIsoView->StartCell.Y = obj->Y;
-		}
-		else
-			index = -1;
-	}
-	if (index > -1 && type > -1)
-	{
-		if (type == 0 && !ExtConfigs::InfantrySubCell_Edit)
-		{
-			for (int i = 0; i < 3; ++i)
-			{
-				if (cell->Infantry[i] > -1)
-					pIsoView->HandleProperties(cell->Infantry[i], 0);
-			}
-		}
-		else
-			pIsoView->HandleProperties(index, type);
-	}
+	if (hit.Slot >= 0)
+		pIsoView->HandleProperties(hit.Slot, hit.HostType());
 
 	if (pos < CMapData::Instance->CellDataCount)
 	{
@@ -1865,11 +1780,13 @@ DEFINE_HOOK(466970, CIsoView_OnLButtonUp_ResetRecordStatus, 6)
 {
 	CIsoViewExt::HistoryRecord_IsHoldingLButton = false;
 	ObjectRecord::ObjectRecord_HoldingPtr = nullptr;
+	MapObjectList::Instance.EndPlacement();
 	return 0;
 }
 
 DEFINE_HOOK(45C37D, CIsoView_OnMouseMove_Basenode_Add_Del_Building, 6)
 {
+	MapObjectList::Instance.BeginPlacement();
 	CMapDataExt::MakeObjectRecord(ObjectRecord::RecordType::Basenode | ObjectRecord::RecordType::Building, true);
 	return 0;
 }
@@ -2132,13 +2049,7 @@ DEFINE_HOOK(469E70, CIsoView_UpdateStatusBar, 7)
             id = tag->Tag;
         if (id != "")
 		{
-			FString name = "MISSING";
-			auto tag = CINIExt::CurrentDocument->GetString("Tags", id);
-			auto atoms = FString::SplitString(tag);
-			if (atoms.size() > 1)
-			{
-				name = atoms[1];
-			}
+			const auto name = ExtraWindow::GetTagName(id);
 			statusbar += " ";
 			FString plus;
 			plus.Format(Translations::TranslateOrDefault("StatusBarText7", "CellTag: %s (%s) /"),

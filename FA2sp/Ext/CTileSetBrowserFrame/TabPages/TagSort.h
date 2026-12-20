@@ -39,15 +39,9 @@ public:
     operator HWND() const;
 
     static FHashSet attachedTriggers;
-    static FHashMap<std::vector<MapObjects::Handle>> BuildingTags;
-    static FHashMap<std::vector<MapObjects::Handle>> AircraftTags;
-    static FHashMap<std::vector<MapObjects::Handle>> UnitTags;
-    static FHashMap<std::vector<MapObjects::Handle>> InfantryTags;
     static FHashMap<FString> TagTriggers;  
     static FHashMap<FString> TriggerTags;  
     static FHashMap<std::vector<FString>> TriggerTagsParent;
-    static FHashMap<std::vector<MapObjects::Handle>> CellTagTags;
-    static FHashMap<std::vector<FString>> TeamTags;
 
     static bool CreateFromTagSort;
 

@@ -53,13 +53,12 @@ HWND CNewAITrigger::hTurnToTeam2;
 WNDPROC CNewAITrigger::OrigDragDotProc;
 
 int CNewAITrigger::SelectedAITriggerIndex = -1;
-std::unique_ptr<AITrigger> CNewAITrigger::CurrentAITrigger;
+std::shared_ptr<AITrigger> CNewAITrigger::CurrentAITrigger;
 TransparencyHelper CNewAITrigger::m_transparency;
 VirtualComboBoxEx CNewAITrigger::vcbSelectedAITrigger;
 VirtualComboBoxEx CNewAITrigger::vcbTeam[2];
 VirtualComboBoxEx CNewAITrigger::vcbComparisonObject;
 VirtualComboBoxEx CNewAITrigger::vcbCountry;
-bool CNewAITrigger::TeamListChanged = false;
 
 void CNewAITrigger::Create(CFinalSunDlg* pWnd)
 {
@@ -154,13 +153,12 @@ void CNewAITrigger::Initialize(HWND& hWnd)
     }
 
     vcbSelectedAITrigger.Attach(hSelectedAITrigger, false);
+    vcbSelectedAITrigger.BindEditor(SelectedAITriggerIndex, [] { OnSelchangeAITrigger(); });
     vcbSelectedAITrigger.EnableSortMenu("ComboSort.AITriggerEditor.SelectedAITrigger", "SortByLabelName.AITrigger");
     vcbTeam[0].Attach(hTeam1);
     vcbTeam[0].EnableSortMenu("ComboSort.AITriggerEditor.Team1", "SortByLabelName.Team");
-    vcbTeam[0].SetPreFilterCallback([]() { RebuildTeamList(); });
     vcbTeam[1].Attach(hTeam2);
     vcbTeam[1].EnableSortMenu("ComboSort.AITriggerEditor.Team2", "SortByLabelName.Team");
-    vcbTeam[1].SetPreFilterCallback([]() { RebuildTeamList(); });
     vcbComparisonObject.Attach(hComparisonObject);
     vcbCountry.Attach(hCountry);
 
@@ -285,6 +283,7 @@ void CNewAITrigger::Close(HWND& hWnd)
 
 BOOL CALLBACK CNewAITrigger::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
+    TempValueHolder<HWND> origin(VirtualComboBoxEx::EditingWindow, hWnd);
     switch (Msg)
     {
     case WM_ACTIVATE:
@@ -337,11 +336,6 @@ BOOL CALLBACK CNewAITrigger::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
 
                 CurrentAITrigger->Name = name;
                 CurrentAITrigger->Save();
-  
-                auto newName = ExtraWindow::FormatTriggerDisplayName(CurrentAITrigger->ID, CurrentAITrigger->Name);
-
-                vcbSelectedAITrigger.ReplaceString(SelectedAITriggerIndex, newName, ExtraWindow::GetTriggerColor(CurrentAITrigger->ID));
-                vcbSelectedAITrigger.SetCurSel(SelectedAITriggerIndex);
             }
             break;
         case Controls::Enabled:
@@ -387,7 +381,7 @@ BOOL CALLBACK CNewAITrigger::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
             }
             break;
         case Controls::InitialWeight:
-            if (CODE == EN_CHANGE && CurrentAITrigger)
+            if (CODE == EN_CHANGE && CurrentAITrigger && !AutoChangeName)
             {
                 char buffer[512]{ 0 };
                 GetWindowText(hInitialWeight, buffer, 511);
@@ -396,7 +390,7 @@ BOOL CALLBACK CNewAITrigger::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
             }
             break;
         case Controls::MinWeight:
-            if (CODE == EN_CHANGE && CurrentAITrigger)
+            if (CODE == EN_CHANGE && CurrentAITrigger && !AutoChangeName)
             {
                 char buffer[512]{ 0 };
                 GetWindowText(hMinWeight, buffer, 511);
@@ -405,7 +399,7 @@ BOOL CALLBACK CNewAITrigger::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
             } 
             break;
         case Controls::MaxWeight:
-            if (CODE == EN_CHANGE && CurrentAITrigger)
+            if (CODE == EN_CHANGE && CurrentAITrigger && !AutoChangeName)
             {
                 char buffer[512]{ 0 };
                 GetWindowText(hMaxWeight, buffer, 511);
@@ -414,7 +408,7 @@ BOOL CALLBACK CNewAITrigger::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
             }
             break;
         case Controls::Amount:
-            if (CODE == EN_CHANGE && CurrentAITrigger)
+            if (CODE == EN_CHANGE && CurrentAITrigger && !AutoChangeName)
             {
                 char buffer[512]{ 0 };
                 GetWindowText(hAmount, buffer, 511);
@@ -453,16 +447,12 @@ BOOL CALLBACK CNewAITrigger::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
                 OnSelchangeTeam(0);
             else if (CODE == CBN_EDITCHANGE)
                 OnSelchangeTeam(0, true);
-            else if (CODE == CBN_DROPDOWN && TeamListChanged && !vcbTeam[0].IsProgrammaticDropdown())
-                OnDropdownTeam();
             break;
         case Controls::Team2:
             if (CODE == CBN_SELCHANGE)
                 OnSelchangeTeam(1);
             else if (CODE == CBN_EDITCHANGE)
                 OnSelchangeTeam(1, true);
-            else if (CODE == CBN_DROPDOWN && TeamListChanged && !vcbTeam[1].IsProgrammaticDropdown())
-                OnDropdownTeam();
             break;
         case Controls::TurnToTeam1:
             if (CODE == BN_CLICKED && CurrentAITrigger)
@@ -625,10 +615,11 @@ void CNewAITrigger::OnSelchangeAITrigger(bool edited, int specificIdx)
         return;
     }
 
-    FString pID = vcbSelectedAITrigger.GetItemText(SelectedAITriggerIndex);
-    FString::TrimIndex(pID);
+    auto selectedObject = Logic::Current().Resolve(vcbSelectedAITrigger.ObjectAt(SelectedAITriggerIndex));
+    if (!selectedObject) return;
+    const FString pID = selectedObject->ID;
 
-    CurrentAITrigger = AITrigger::create(pID);
+    CurrentAITrigger = Logic::Current().Edit<AITrigger>(pID);
     if (!CurrentAITrigger) return;
 
     CTriggerAnnotation::Type = AnnoAITrigger;
@@ -661,17 +652,16 @@ void CNewAITrigger::OnSelchangeAITrigger(bool edited, int specificIdx)
         SendMessage(hCountry, WM_SETTEXT, 0, (LPARAM)CurrentAITrigger->House);
     }
 
-    setCurselOrSetText(hSide, CurrentAITrigger->Side);
-    setCurselOrSetText(hConditionType, CurrentAITrigger->ConditionType);
+    setCurselOrSetText(hSide, std::to_string(CurrentAITrigger->Side));
+    setCurselOrSetText(hConditionType, std::to_string(CurrentAITrigger->ConditionType));
     FString comparator;
     comparator.Format("%d", CurrentAITrigger->Comparator[1]);
     setCurselOrSetText(hComparator, comparator);
     setCurselOrSetText(hComparisonObject, CurrentAITrigger->ComparisonObject);
-    setCurselOrSetText(hTeam1, CurrentAITrigger->Team1);
-    setCurselOrSetText(hTeam2, CurrentAITrigger->Team2);
-    AutoChangeName = true;
+    vcbTeam[0].SelectReference(CurrentAITrigger->Id, Logic::Field::Team1, CurrentAITrigger->Team1);
+    vcbTeam[1].SelectReference(CurrentAITrigger->Id, Logic::Field::Team2, CurrentAITrigger->Team2);
+    TempValueHolder<bool> filling(AutoChangeName, true);
     SendMessage(hName, WM_SETTEXT, 0, (LPARAM)CurrentAITrigger->Name);
-    AutoChangeName = false;
     FString amount;
     amount.Format("%d", CurrentAITrigger->Comparator[0]);
     SendMessage(hAmount, WM_SETTEXT, 0, (LPARAM)amount);
@@ -692,38 +682,6 @@ void CNewAITrigger::OnSelchangeAITrigger(bool edited, int specificIdx)
     SendMessage(hInitialWeight, WM_SETTEXT, 0, (LPARAM)initial);
     SendMessage(hMinWeight, WM_SETTEXT, 0, (LPARAM)min);
     SendMessage(hMaxWeight, WM_SETTEXT, 0, (LPARAM)max);
-}
-
-void CNewAITrigger::RebuildTeamList()
-{
-    if (!TeamListChanged) return;
-    ExtraWindow::LoadMapLabelChoices(vcbTeam[0], "TeamTypes", true);
-    vcbTeam[1].CopyFrom(vcbTeam[0]);
-
-    TeamListChanged = false;
-}
-
-void CNewAITrigger::OnDropdownTeam()
-{
-    FString team1, team2;
-    if (CurrentAITrigger)
-    {
-        team1 = CurrentAITrigger->Team1 + " ";
-        team2 = CurrentAITrigger->Team2 + " ";
-    }
-
-    RebuildTeamList();
-
-    int index1 = vcbTeam[0].FindStringExactStart(team1);
-    int index2 = vcbTeam[1].FindStringExactStart(team2);
-    if (index1 > 0)
-        vcbTeam[0].SetCurSel(index1);
-    else
-        vcbTeam[0].SetCurSel(0);
-    if (index2 > 0)
-        vcbTeam[1].SetCurSel(index2);
-    else
-        vcbTeam[1].SetCurSel(0);
 }
 
 void CNewAITrigger::OnSelchangeCountry(bool edited)
@@ -780,7 +738,7 @@ void CNewAITrigger::OnSelchangeSide(bool edited)
 
     text.Replace(",", "");
 
-    CurrentAITrigger->Side = text;
+    CurrentAITrigger->Side = atoi(text);
     CurrentAITrigger->Save();
 }
 
@@ -807,7 +765,7 @@ void CNewAITrigger::OnSelchangeConditionType()
 
     text.Replace(",", "");
 
-    CurrentAITrigger->ConditionType = text;
+    CurrentAITrigger->ConditionType = atoi(text);
     CurrentAITrigger->Save();
 }
 
@@ -885,10 +843,18 @@ void CNewAITrigger::OnSelchangeTeam(int index, bool edited)
 void CNewAITrigger::OnClickNewAITrigger()
 {
     auto id = CMapDataExt::GetAvailableIndex(EIndexType::AITrigger);
-    auto value = "New AI Trigger,<none>,<all>,1,-1,<none>,0000000000000000000000000000000000000000000000000000000000000000,50.000000,30.000000,50.000000,1,0,1,0,<none>,1,1,1";
-
-    map.WriteString("AITriggerTypes", id, value);
-    map.WriteBool("AITriggerTypesEnable", id, true);
+    AITrigger a;
+    a.ID = id;
+    a.Name = "New AI Trigger";
+    a.Team1 = a.Team2 = a.ComparisonObject = "<none>";
+    a.House = "<all>";
+    a.TechLevel = a.Side = 1;
+    a.ConditionType = -1;
+    a.unused = "0";
+    a.InitialWeight = a.MaxWeight = 50;
+    a.MinWeight = 30;
+    a.Enabled = a.EnabledInE = a.EnabledInM = a.EnabledInH = a.IsForSkirmish = true;
+    a.Save();
 
     SortAITriggers(id);
     OnSelchangeAITrigger();
@@ -899,13 +865,9 @@ void CNewAITrigger::OnClickCloAITrigger()
     if (!CurrentAITrigger) return;
 
     auto id = CMapDataExt::GetAvailableIndex(EIndexType::AITrigger);
-    AITrigger trigger2;
-    trigger2 = *CurrentAITrigger;
-    trigger2.ID = id;
-    trigger2.Name = ExtraWindow::GetCloneName(CurrentAITrigger->Name);
-    trigger2.Save();
+    Logic::Current().Clone(Logic::Kind::AITrigger, CurrentAITrigger->ID, id,
+        ExtraWindow::GetCloneName(CurrentAITrigger->Name));
 
-    ExtraWindow::SetTriggerColor(id, ExtraWindow::GetTriggerColor(CurrentAITrigger->ID));
     SortAITriggers(id);
     OnSelchangeAITrigger();
 }
@@ -940,15 +902,13 @@ void CNewAITrigger::OnClickDelAITrigger()
     if (nResult == IDYES)
     {
         int idx = SelectedAITriggerIndex;
-        SendMessage(hSelectedAITrigger, CB_DELETESTRING, idx, NULL);
+        Logic::Current().Remove(CurrentAITrigger->Id);
+        ExtraWindow::LoadMapLabelChoices(vcbSelectedAITrigger, "AITriggerTypes");
         if (idx >= SendMessage(hSelectedAITrigger, CB_GETCOUNT, NULL, NULL))
             idx--;
         if (idx < 0)
             idx = 0;
         SendMessage(hSelectedAITrigger, CB_SETCURSEL, idx, NULL);
-
-        map.DeleteKey("AITriggerTypes", CurrentAITrigger->ID);
-        map.DeleteKey("AITriggerTypesEnable", CurrentAITrigger->ID);
 
         CurrentAITrigger = nullptr;
         OnSelchangeAITrigger();
@@ -957,22 +917,9 @@ void CNewAITrigger::OnClickDelAITrigger()
 
 void CNewAITrigger::SortAITriggers(FString id)
 {
-    vcbSelectedAITrigger.Clear();
-    std::vector<std::pair<FString, FString>> labels;
-    if (auto pSection = map.GetSection("AITriggerTypes")) {
-        for (auto& pair : pSection->GetEntities()) {
-            labels.push_back(std::make_pair(pair.first, ExtraWindow::GetAITriggerDisplayName(pair.first)));
-        }
-    }
-
-    std::sort(labels.begin(), labels.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    vcbSelectedAITrigger.AddBatch(labels.size(), [&] {
-        for (const auto& [labelId, name] : labels)
-            vcbSelectedAITrigger.AddString(name, ExtraWindow::GetTriggerColor(labelId));
-    });
-
+    ExtraWindow::LoadMapLabelChoices(vcbSelectedAITrigger, "AITriggerTypes");
     if (id != "") {
-        SelectedAITriggerIndex = SendMessage(hSelectedAITrigger, CB_FINDSTRINGEXACT, 0, (LPARAM)ExtraWindow::GetAITriggerDisplayName(id));
+        SelectedAITriggerIndex = vcbSelectedAITrigger.FindObject(id);
         SendMessage(hSelectedAITrigger, CB_SETCURSEL, SelectedAITriggerIndex, NULL);
     }
 }

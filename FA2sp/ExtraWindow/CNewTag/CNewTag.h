@@ -58,7 +58,6 @@ protected:
 
     static void SortTags(VirtualComboBoxEx& vcb, int& selectedIndex, FString id = "", bool clear = true);
     static void SortTriggers();
-    static void OnDropdownTrigger();
 
 private:
     static HWND m_hwnd;
@@ -76,7 +75,6 @@ public:
     static HWND hTurnToTrigger;
     static HWND hSearchReference;
     static HWND hDragPoint;
-    static bool TriggerListChanged;
     static FString CurrentTagID;
     static int SelectedTagIndex;
     static VirtualComboBoxEx vcbSelectedTag;

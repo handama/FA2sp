@@ -26,38 +26,7 @@ void TriggerSort::LoadAllTriggers()
 
     TriggerTags.clear();
     TriggerTagsParent.clear();
-    if (CMapDataExt::Triggers.empty())
-    {
-		CMapDataExt::Triggers.clear();
-		FMap<FString> TagMap;
-		if (auto pSection = CINIExt::CurrentDocument().GetSection("Tags"))
-		{
-			for (auto& kvp : pSection->GetEntities())
-			{
-				auto tagAtoms = FString::SplitString(kvp.second);
-				if (tagAtoms.size() < 3)
-					continue;
-				if (TagMap.find(tagAtoms[2]) == TagMap.end())
-					TagMap[tagAtoms[2]] = kvp.first;
-			}
-		}
-		if (auto pSection = CINIExt::CurrentDocument->GetSection("Triggers"))
-		{
-			for (const auto& pair : pSection->GetEntities())
-			{
-				std::shared_ptr<Trigger> trigger(Trigger::create(pair.first, &TagMap));
-				if (!trigger)
-				{
-					continue;
-				}
-				if (CMapDataExt::Triggers.find(pair.first) == CMapDataExt::Triggers.end())
-				{
-					CMapDataExt::Triggers[pair.first] = std::move(trigger);
-				}
-			}
-		}  
-    }
-    for (auto& triggerPair : CMapDataExt::Triggers)
+    for (auto& triggerPair : CMapDataExt::Triggers())
     {
         auto& trigger = triggerPair.second;
 
@@ -71,7 +40,7 @@ void TriggerSort::LoadAllTriggers()
         }
     }
     SendMessage(this->GetHwnd(), WM_SETREDRAW, FALSE, 0);
-    for (auto& triggerPair : CMapDataExt::Triggers)
+    for (auto& triggerPair : CMapDataExt::Triggers())
     {
         auto& trigger = triggerPair.second;
         this->AddTrigger(trigger->ID);
@@ -315,11 +284,9 @@ void TriggerSort::AddAttachedTrigger(HTREEITEM hParent, FString triggerID, FStri
     if (TriggerTags[triggerID] != "")
         if (HTREEITEM hNode = this->FindLabel(hParent, parentName))
         {        
-            FString pTrigger2 = CINIExt::CurrentDocument->GetString("Triggers", TriggerTags[triggerID], "");
-            auto RET2 = FString::SplitString(pTrigger2);
-            if (RET2.size() > 2)
+            if (auto linked = Logic::Get<Trigger>(TriggerTags[triggerID]))
             {
-                pTrigger2 = RET2[2];
+                const auto& pTrigger2 = linked->Name;
                 FString pszText = FString(Translations::TranslateOrDefault("Sort.AttachedTrigger", "Attached Trigger:")) + " " + pTrigger2 + " (" + TriggerTags[triggerID] + ")";
                 hParent = hNode;
                 auto hItem = TreeViewHelper::InsertTreeItem(this->GetHwnd(), pszText, TriggerTags[triggerID], hParent);
@@ -350,11 +317,9 @@ void TriggerSort::AddAttachedTriggerReverse(HTREEITEM hParent, FString triggerID
                     }
                 }
 
-                FString pTrigger2 = CINIExt::CurrentDocument->GetString("Triggers", parentTrigger, "");
-                auto RET2 = FString::SplitString(pTrigger2);
-                if (RET2.size() > 2)
+                if (auto linked = Logic::Get<Trigger>(parentTrigger))
                 {
-                    pTrigger2 = RET2[2];
+                    const auto& pTrigger2 = linked->Name;
                     FString pszText = FString(Translations::TranslateOrDefault("Sort.TriggerAttachedTo", "Trigger Attached To:")) + " " + pTrigger2 + " (" + parentTrigger + ")";
                     hParent = hNode;
                     auto hItem = TreeViewHelper::InsertTreeItem(this->GetHwnd(), pszText, parentTrigger, hParent);
@@ -369,10 +334,9 @@ void TriggerSort::AddAttachedTriggerReverse(HTREEITEM hParent, FString triggerID
 
 std::vector<FString> TriggerSort::GetGroup(FString triggerId, FString& name) const
 {
-    FString pSrc = CINIExt::CurrentDocument->GetString("Triggers", triggerId, "");
-
-    auto ret = FString::SplitString(pSrc, 2);
-    pSrc = ret[2];
+    const auto object = Logic::Current().Find(Logic::Kind::Trigger, triggerId);
+    FString pSrc = object ? object->Name : FString{};
+    std::vector<FString> ret;
     int nStart = pSrc.Find('[');
     int nEnd = pSrc.Find(']');
     if (nStart < nEnd && nStart == 0)

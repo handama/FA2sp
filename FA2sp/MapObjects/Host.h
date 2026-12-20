@@ -109,13 +109,18 @@ namespace MapObjects
         return obj && pool.Edit(obj->Id, FromHost(src));
     }
 
-    inline int MovingInfantrySlot = -1;
+    // Share automatic property brushes and placement rules with Lua snapshots.
+    // The returned handle identifies exactly the new occupant, even for equal rows.
+    Handle Place(CUnitData& unit, const std::optional<FString>& original, const FString& key = {});
+    Handle Place(CAircraftData& aircraft, const std::optional<FString>& original, const FString& key = {});
+    Handle Place(CInfantryData& infantry, const std::optional<FString>& original, int suggestedSlot = -1, const FString& key = {});
+    bool PrepareInfantry(Data& data, int movingSlot = -1);
     void ResetDocument();
     void UpdateFields(Kind kind, bool save);
     void Translate(int dx, int dy);
     void SetCellTag(int x, int y, const char* tag);
     void SetWaypoint(const char* key, int x, int y);
     void ChangeFacingPreview(Kind kind, int slot, int facing);
-    const Data* RenderData(Kind kind, int slot);
+    const Data* RenderData(Kind kind, const Object& object);
     void ClearFacingPreview();
 }

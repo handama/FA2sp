@@ -90,27 +90,17 @@ BOOL WaypointSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
                         }
                     }
                 }
-                if (IsWindowVisible(CNewScript::GetHandle()))
+                if (IsWindowVisible(CNewScript::Instance.GetHandle()))
                 {
-                    int idx = SendMessage(CNewScript::hSelectedScript, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(pID));
+                    int idx = SendMessage(CNewScript::Instance.hSelectedScript, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(pID));
                     if (idx != CB_ERR)
                     {
-                        SendMessage(CNewScript::hSelectedScript, CB_SETCURSEL, idx, NULL);
-                        CNewScript::OnSelchangeScript();
+                        SendMessage(CNewScript::Instance.hSelectedScript, CB_SETCURSEL, idx, NULL);
+                        CNewScript::Instance.OnSelchangeScript();
                         Success = true;
                     }
                 }
-                if (IsWindowVisible(CNewTeamTypes::GetHandle()))
-                {
-                    int idx = SendMessage(CNewTeamTypes::hSelectedTeam, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(pID));
-                    if (idx != CB_ERR)
-                    {
-                        SendMessage(CNewTeamTypes::hSelectedTeam, CB_SETCURSEL, idx, NULL);
-                        CNewTeamTypes::OnSelchangeTeamtypes();
-                        Success = true;
-                    }
-
-                }
+                if (CNewTeamTypes::Preferred().SelectTeam(pID)) Success = true;
 
             }
             return Success;

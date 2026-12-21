@@ -27,100 +27,60 @@
 #include "../CNewAITrigger/CNewAITrigger.h"
 #include "../CBatchTrigger/CBatchTrigger.h"
 
-HWND CNewTeamTypes::m_hwnd;
-CFinalSunDlg* CNewTeamTypes::m_parent;
-static bool updatingTeam = false;
+#include "../EditorWindow.h"
+#include "../../Miscs/DialogStyle.h"
+
+CNewTeamTypes CNewTeamTypes::Instance;
+CNewTeamTypes CNewTeamTypes::Combined;
 CINIExt& CNewTeamTypes::map = CINIExt::CurrentDocument;
 MultimapHelper& CNewTeamTypes::rules = Variables::RulesMap;
-HWND CNewTeamTypes::hSelectedTeam;
-HWND CNewTeamTypes::hNewTeam;
-HWND CNewTeamTypes::hDelTeam;
-HWND CNewTeamTypes::hCloTeam;
-HWND CNewTeamTypes::hName;
-HWND CNewTeamTypes::hHouse;
-HWND CNewTeamTypes::hTaskforce;
-HWND CNewTeamTypes::hScript;
-HWND CNewTeamTypes::hTag;
-HWND CNewTeamTypes::hVeteranLevel;
-HWND CNewTeamTypes::hPriority;
-HWND CNewTeamTypes::hMax;
-HWND CNewTeamTypes::hTechlevel;
-HWND CNewTeamTypes::hParaDropPlane;
-HWND CNewTeamTypes::hTransportWaypoint;
-HWND CNewTeamTypes::hGroup;
-HWND CNewTeamTypes::hWaypoint;
-HWND CNewTeamTypes::hMindControlDecision;
-HWND CNewTeamTypes::hSetRecruitOnLiber;
-HWND CNewTeamTypes::hTooltipSetRecruitOnLiber;
-HWND CNewTeamTypes::hTooltipParaDropPlane;
-HWND CNewTeamTypes::hCheckBoxLoadable;
-HWND CNewTeamTypes::hCheckBoxFull;
-HWND CNewTeamTypes::hCheckBoxAnnoyance;
-HWND CNewTeamTypes::hCheckBoxGuardSlower;
-HWND CNewTeamTypes::hCheckBoxRecruiter;
-HWND CNewTeamTypes::hCheckBoxAutoCreate;
-HWND CNewTeamTypes::hCheckBoxPrebuild;
-HWND CNewTeamTypes::hCheckBoxReinforce;
-HWND CNewTeamTypes::hCheckBoxCargoPlane;
-HWND CNewTeamTypes::hCheckBoxWhiner;
-HWND CNewTeamTypes::hCheckBoxLooseRecruit;
-HWND CNewTeamTypes::hCheckBoxAggressive;
-HWND CNewTeamTypes::hCheckBoxSuicide;
-HWND CNewTeamTypes::hCheckBoxOnTransOnly;
-HWND CNewTeamTypes::hCheckBoxAvoidThreats;
-HWND CNewTeamTypes::hCheckBoxIonImmune;
-HWND CNewTeamTypes::hCheckBoxTransportsReturnOnUnload;
-HWND CNewTeamTypes::hCheckBoxAreTeamMembersRecruitable;
-HWND CNewTeamTypes::hCheckBoxIsBaseDefense;
-HWND CNewTeamTypes::hCheckBoxOnlyTargetHouseEnemy;
-HWND CNewTeamTypes::hSearchReference;
-HWND CNewTeamTypes::hTurnToTaskforce;
-HWND CNewTeamTypes::hTurnToScript;
-HWND CNewTeamTypes::hTurnToTag;
-HWND CNewTeamTypes::hTurnToTransportWaypoint;
-HWND CNewTeamTypes::hTurnToWaypoint;
 
-int CNewTeamTypes::SelectedTeamIndex = -1;
-FString CNewTeamTypes::CurrentTeamID;
-VirtualComboBoxEx CNewTeamTypes::vcbSelectedTeam;
-VirtualComboBoxEx CNewTeamTypes::vcbTaskForce;
-VirtualComboBoxEx CNewTeamTypes::vcbScript;
-VirtualComboBoxEx CNewTeamTypes::vcbTag;
-VirtualComboBoxEx CNewTeamTypes::vcbHouse;
-VirtualComboBoxEx CNewTeamTypes::vcbWaypoint;
-VirtualComboBoxEx CNewTeamTypes::vcbParaDropPlane;
-VirtualComboBoxEx CNewTeamTypes::vcbTransportWaypoint;
-std::vector<FString> CNewTeamTypes::mindControlDecisions;
-std::vector<FString> CNewTeamTypes::setRecruitOnLiberOptions;
-TooltipHelper CNewTeamTypes::tooltipSetRecruitOnLiber;
-TooltipHelper CNewTeamTypes::tooltipParaDropPlane;
-WNDPROC CNewTeamTypes::OrigDragDotProc;
-WNDPROC CNewTeamTypes::OrigDragingDotProc;
-bool CNewTeamTypes::m_dragging = false;
-POINT CNewTeamTypes::m_dragOffset{};
-HWND CNewTeamTypes::m_hDragGhost = nullptr;
-HWND CNewTeamTypes::hDragPoint = nullptr;
-TargetHighlighter CNewTeamTypes::hl;
-TransparencyHelper CNewTeamTypes::m_transparency;
+// External navigation follows the last team editor used. Menu commands still
+// address each editor explicitly and never change the other editor's selection.
+CNewTeamTypes& CNewTeamTypes::Preferred()
+{
+    if (Combined.m_hwnd && (!Instance.m_hwnd || lastActive == &Combined))
+        return Combined;
+    return Instance;
+}
+
+bool CNewTeamTypes::SelectTeam(const FString& id)
+{
+    if (!IsWindowVisible(m_hwnd)) return false;
+    const auto text = ExtraWindow::GetTeamDisplayName(id);
+    const auto index = SendMessage(hSelectedTeam, CB_FINDSTRINGEXACT, 0, (LPARAM)text.c_str());
+    if (index == CB_ERR) return false;
+    SendMessage(hSelectedTeam, CB_SETCURSEL, index, 0);
+    OnSelchangeTeamtypes();
+    return true;
+}
+
+bool CNewTeamTypes::JumpToTeam(CFinalSunDlg* parent, const FString& id)
+{
+    auto& editor = Preferred();
+    if (!editor.m_hwnd) editor.Create(parent);
+    if (!editor.SelectTeam(id)) return false;
+    SetWindowPos(editor.m_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    return true;
+}
 
 void CNewTeamTypes::Create(CFinalSunDlg* pWnd)
 {
     m_parent = pWnd;
-    m_hwnd = CreateDialog(
+    m_hwnd = CreateDialogParam(
         static_cast<HINSTANCE>(FA2sp::hInstance),
-        MAKEINTRESOURCE(304),
+        MAKEINTRESOURCE(IsCombined() ? 7300 : 304),
         pWnd->GetSafeHwnd(),
-        CNewTeamTypes::DlgProc
+        EditorWindow::Dialog<CNewTeamTypes>, reinterpret_cast<LPARAM>(this)
     );
 
-    if (m_hwnd)
-        ShowWindow(m_hwnd, SW_SHOW);
-    else
+    if (!m_hwnd)
     {
         Logger::Error("Failed to create CNewTeamTypes.\n");
         m_parent = NULL;
         return;
     }
+    EditorWindow::ShowPopup(m_hwnd);
 }
 
 void CNewTeamTypes::Initialize(HWND& hWnd)
@@ -132,7 +92,7 @@ void CNewTeamTypes::Initialize(HWND& hWnd)
     auto Translate = [&hWnd, &buffer](int nIDDlgItem, const char* pLabelName)
         {
             HWND hTarget = GetDlgItem(hWnd, nIDDlgItem);
-            if (Translations::GetTranslationItem(pLabelName, buffer))
+            if (hTarget && Translations::GetTranslationItem(pLabelName, buffer))
                 SetWindowText(hTarget, buffer);
         };
     
@@ -264,14 +224,14 @@ void CNewTeamTypes::Initialize(HWND& hWnd)
 
     if (hDragPoint)
     {
-        OrigDragDotProc = (WNDPROC)SetWindowLongPtr(hDragPoint, GWLP_WNDPROC, (LONG_PTR)DragDotProc);
+        OrigDragDotProc = EditorWindow::Subclass<&CNewTeamTypes::DragDotProc>(hDragPoint, this);
     }
     hl.SetBorderColor(ExtConfigs::EnableDarkMode ? RGB(0, 90, 0) : RGB(0, 180, 0));
     hl.SetBorderThickness(3);
     hl.SetBorderRadius(0);
 
     vcbSelectedTeam.Attach(hSelectedTeam, false);
-    vcbSelectedTeam.BindEditor(SelectedTeamIndex, [] { OnSelchangeTeamtypes(); });
+    vcbSelectedTeam.BindEditor(SelectedTeamIndex, [this] { OnSelchangeTeamtypes(); });
     vcbSelectedTeam.EnableSortMenu("ComboSort.TeamEditor.SelectedTeam", "SortByLabelName.Team");
     vcbTaskForce.Attach(hTaskforce);
     vcbTaskForce.EnableSortMenu("ComboSort.TeamEditor.Taskforce", "SortByLabelName.Taskforce");
@@ -286,15 +246,24 @@ void CNewTeamTypes::Initialize(HWND& hWnd)
     vcbTransportWaypoint.Attach(hTransportWaypoint);
     vcbTransportWaypoint.SetAutoSearchRestriction(&ExtConfigs::SearchCombobox_Waypoint);
 
-    Update(hWnd);
+    if (IsCombined())
+    {
+        SetWindowText(hWnd, Translations::TranslateOrDefault("CombinedTeam.Title", "Combined Team Editor"));
+        CNewTaskforce::Combined.Create(m_parent, hWnd);
+        CNewScript::Combined.Create(m_parent, hWnd);
+        DarkTheme::ApplyChildDialogTheme(CNewTaskforce::Combined.GetHandle());
+        DarkTheme::ApplyChildDialogTheme(CNewScript::Combined.GetHandle());
+        RECT origin{338, 106, 0, 0};
+        MapDialogRect(hWnd, &origin);
+        constexpr auto flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        SetWindowPos(CNewTaskforce::Combined.GetHandle(), HWND_BOTTOM, origin.left, 0, 0, 0, flags);
+        SetWindowPos(CNewScript::Combined.GetHandle(), HWND_BOTTOM, origin.left, origin.top, 0, 0, flags);
+    }
+    Update();
 }
 
-void CNewTeamTypes::Update(HWND& hWnd)
+void CNewTeamTypes::Update()
 {
-    ShowWindow(m_hwnd, SW_SHOW);
-    SetWindowPos(m_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-
-
     ExtraWindow::SortTeams(vcbSelectedTeam, "TeamTypes", SelectedTeamIndex);
     int count = SendMessage(hSelectedTeam, CB_GETCOUNT, NULL, NULL);
     if (SelectedTeamIndex < 0)
@@ -403,14 +372,16 @@ void CNewTeamTypes::Update(HWND& hWnd)
 
 void CNewTeamTypes::Close(HWND& hWnd)
 {
+    if (IsCombined())
+    {
+        SendMessage(CNewScript::Combined.GetHandle(), WM_CLOSE, 0, 0);
+        SendMessage(CNewTaskforce::Combined.GetHandle(), WM_CLOSE, 0, 0);
+    }
     ExtraWindow::UnregisterDropTargetsOfWindow(hWnd);
-    EndDialog(hWnd, NULL);
-
-    CNewTeamTypes::m_hwnd = NULL;
-    CNewTeamTypes::m_parent = NULL;
+    DestroyWindow(hWnd);
 }
 
-LRESULT CALLBACK CNewTeamTypes::DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+LRESULT CNewTeamTypes::DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message)
     {
@@ -506,7 +477,7 @@ LRESULT CALLBACK CNewTeamTypes::DragDotProc(HWND hWnd, UINT message, WPARAM wPar
 
             if (m_hDragGhost)
             {
-                OrigDragingDotProc = (WNDPROC)SetWindowLongPtr(m_hDragGhost, GWLP_WNDPROC, (LONG_PTR)DragingDotProc);
+                OrigDragingDotProc = EditorWindow::Subclass<&CNewTeamTypes::DragingDotProc>(m_hDragGhost, this);
                 SetLayeredWindowAttributes(m_hDragGhost, 0, 200, LWA_ALPHA);
                 ShowWindow(m_hDragGhost, SW_SHOW);
             }
@@ -783,7 +754,7 @@ LRESULT CALLBACK CNewTeamTypes::DragDotProc(HWND hWnd, UINT message, WPARAM wPar
     );
 }
 
-LRESULT CALLBACK CNewTeamTypes::DragingDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+LRESULT CNewTeamTypes::DragingDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message)
     {
@@ -822,13 +793,16 @@ LRESULT CALLBACK CNewTeamTypes::DragingDotProc(HWND hWnd, UINT message, WPARAM w
     );
 }
 
-BOOL CALLBACK CNewTeamTypes::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
+BOOL CNewTeamTypes::HandleMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
     TempValueHolder<HWND> origin(VirtualComboBoxEx::EditingWindow, hWnd);
     switch (Msg)
     {
     case WM_ACTIVATE:
     {
+        if (LOWORD(wParam) == WA_INACTIVE) break;
+        lastActive = this;
+        if (IsCombined()) CNewScript::Combined.ActivateScriptPath();
         if (SelectedTeamIndex >= 0 && SelectedTeamIndex < SendMessage(hSelectedTeam, CB_GETCOUNT, NULL, NULL))
         {
             if (CTriggerAnnotation::GetHandle())
@@ -1103,12 +1077,13 @@ BOOL CALLBACK CNewTeamTypes::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
     }
     case 114514: // used for update
     {
-        Update(hWnd);
-        return TRUE;
-    }
-    case WM_MEASUREITEM:
-    {
-        VirtualComboBoxEx::SetWindowHeight(hWnd, lParam);
+        EditorWindow::ShowPopup(hWnd);
+        if (IsCombined())
+        {
+            SendMessage(CNewTaskforce::Combined.GetHandle(), Msg, 0, 0);
+            SendMessage(CNewScript::Combined.GetHandle(), Msg, 0, 0);
+        }
+        Update();
         return TRUE;
     }
     default:
@@ -1415,9 +1390,8 @@ void CNewTeamTypes::OnSelchangeTeamtypes(bool edited)
     TempValueHolder<bool> update(updatingTeam, true);
     SelectedTeamIndex = SendMessage(hSelectedTeam, CB_GETCURSEL, NULL, NULL);
 
-    auto clear = []()
+    auto clear = [this]()
     {
-        SendMessage(hName, WM_SETTEXT, 0, (LPARAM)"");
         SendMessage(hName, WM_SETTEXT, 0, (LPARAM)"");
         SendMessage(hHouse, WM_SETTEXT, 0, (LPARAM)"");
         SendMessage(hTaskforce, WM_SETTEXT, 0, (LPARAM)"");
@@ -1459,6 +1433,7 @@ void CNewTeamTypes::OnSelchangeTeamtypes(bool edited)
     if (SelectedTeamIndex < 0 || SelectedTeamIndex >= SendMessage(hSelectedTeam, CB_GETCOUNT, NULL, NULL))
     {
         CurrentTeamID = "";
+        if (IsCombined()) RefreshPanels();
         clear();
         InvalidateRect(hDragPoint, nullptr, TRUE);
         return;
@@ -1469,6 +1444,7 @@ void CNewTeamTypes::OnSelchangeTeamtypes(bool edited)
     const FString pID = selectedObject->ID;
 
     CurrentTeamID = pID;
+    if (IsCombined()) RefreshPanels();
     InvalidateRect(hDragPoint, nullptr, TRUE);
 
     if (CTriggerAnnotation::GetHandle())
@@ -1588,16 +1564,16 @@ void CNewTeamTypes::OnClickTurnToTaskforce()
     if (strcmp(buffer, "None") == 0)
         return;
 
-    if (CNewTaskforce::GetHandle() == NULL)
-        CNewTaskforce::Create(m_parent);
+    if (CNewTaskforce::Instance.GetHandle() == NULL)
+        CNewTaskforce::Instance.Create(m_parent);
 
-    auto dlg = GetDlgItem(CNewTaskforce::GetHandle(), CNewTaskforce::Controls::SelectedTaskforce);
+    auto dlg = GetDlgItem(CNewTaskforce::Instance.GetHandle(), CNewTaskforce::Controls::SelectedTaskforce);
     auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, (LPARAM)(LPCSTR)buffer);
     if (idx == CB_ERR)
         return;
     SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-    CNewTaskforce::OnSelchangeTaskforce();
-    SetWindowPos(CNewTaskforce::GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    CNewTaskforce::Instance.OnSelchangeTaskforce();
+    SetWindowPos(CNewTaskforce::Instance.GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
 }
 
 void CNewTeamTypes::OnClickTurnToScript()
@@ -1610,16 +1586,16 @@ void CNewTeamTypes::OnClickTurnToScript()
     if (strcmp(buffer, "None") == 0)
         return;
 
-    if (CNewScript::GetHandle() == NULL)
-        CNewScript::Create(m_parent);
+    if (CNewScript::Instance.GetHandle() == NULL)
+        CNewScript::Instance.Create(m_parent);
 
-    auto dlg = GetDlgItem(CNewScript::GetHandle(), CNewScript::Controls::SelectedScript);
+    auto dlg = GetDlgItem(CNewScript::Instance.GetHandle(), CNewScript::Controls::SelectedScript);
     auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, (LPARAM)(LPCSTR)buffer);
     if (idx == CB_ERR)
         return;
     SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-    CNewScript::OnSelchangeScript();
-    SetWindowPos(CNewScript::GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    CNewScript::Instance.OnSelchangeScript();
+    SetWindowPos(CNewScript::Instance.GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
 }
 
 void CNewTeamTypes::OnClickTurnToTag()
@@ -1697,8 +1673,11 @@ void CNewTeamTypes::OnClickNewTeam()
         FString::TrimIndex(id);
         return id;
     };
-    team.Script = first(vcbScript);
-    team.TaskForce = first(vcbTaskForce);
+    if (!IsCombined())
+    {
+        team.Script = first(vcbScript);
+        team.TaskForce = first(vcbTaskForce);
+    }
     team.Waypoint = vcbWaypoint.GetCount() ? FString(STDHelpers::WaypointToString(first(vcbWaypoint))) : FString("A");
     Logic::Current().Put(team);
 
@@ -1767,4 +1746,12 @@ void CNewTeamTypes::OnClickSearchReference(HWND& hWnd)
 bool CNewTeamTypes::OnEnterKeyDown(HWND& hWnd)
 {
     return false;
+}
+
+void CNewTeamTypes::RefreshPanels(const Logic::Changes* changes)
+{
+    if (!Combined.GetHandle()) return;
+    const auto team = Logic::Get<Logic::Team>(Combined.CurrentTeamID);
+    CNewTaskforce::Combined.BindTeam(team.get(), changes);
+    CNewScript::Combined.BindTeam(team.get(), changes);
 }

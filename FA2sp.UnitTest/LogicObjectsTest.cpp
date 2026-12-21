@@ -2,6 +2,7 @@
 #include <LogicObjects/Store.h>
 #include <ExtraWindow/Common.h>
 #include <LogicObjects/References.h>
+#include <LogicObjects/TeamLinks.h>
 #include <MapObjects/ObjectIni.h>
 #include <Miscs/Hooks.INI.h>
 #include <Helpers/CINIOrderTracker.h>
@@ -84,6 +85,130 @@ namespace
             Load();
         }
     };
+
+    TEST_F(LogicDocument, CombinedEditorCloneOnlyRebindsCurrentTeamAndUndoesTogether)
+    {
+        Seed();
+        ASSERT_TRUE(store.Clone(Kind::Team, "T", "T2", "Other"));
+        auto owner = store.Get<Team>("T");
+        auto other = store.Get<Team>("T2");
+        ASSERT_EQ(TeamLink<Script>::Count(store, "S"), 2);
+        history.clear();
+        notifications.clear();
+        ASSERT_TRUE(TeamLink<Script>::Create(store, owner->Id, "ST", "Copy", true));
+        EXPECT_EQ(owner->Script, "ST");
+        EXPECT_EQ(other->Script, "S");
+        EXPECT_EQ(owner->TaskForce, "F");
+        ASSERT_EQ(history.size(), 1u);
+        ASSERT_EQ(notifications.size(), 1u);
+        auto copy = store.Get<Script>("ST");
+        ASSERT_TRUE(copy);
+        ASSERT_EQ(copy->Lines.size(), 3u);
+        EXPECT_EQ(copy->Lines[0].Argument, store.Get<Script>("S")->Lines[0].Argument);
+        EXPECT_EQ(TeamLink<Script>::Count(store, "S"), 1);
+        store.Restore(history.front());
+        EXPECT_FALSE(store.Get<Script>("ST"));
+        EXPECT_EQ(store.Get<Team>("T")->Script, "S");
+        EXPECT_EQ(TeamLink<Script>::Count(store, "S"), 2);
+    }
+
+    TEST_F(LogicDocument, CombinedEditorDetachCreateAndRejectStaleTarget)
+    {
+        Seed();
+        auto team = store.Get<Team>("T");
+        auto original = store.Get<TaskForce>("F");
+        ASSERT_TRUE(TeamLink<TaskForce>::Detach(store, team->Id, original->Id, false));
+        EXPECT_TRUE(team->TaskForce.empty());
+        EXPECT_EQ(store.Get<TaskForce>("F"), original);
+        EXPECT_FALSE(TeamLink<TaskForce>::Create(store, team->Id, "X", "Copy", true));
+        EXPECT_FALSE(store.Get<TaskForce>("X"));
+        ASSERT_TRUE(TeamLink<TaskForce>::Create(store, team->Id, "X", "New", false));
+        EXPECT_EQ(team->TaskForce, "X");
+        EXPECT_EQ(team->Script, "S");
+        EXPECT_TRUE(store.Get<TaskForce>("X")->Members.empty());
+        EXPECT_FALSE(TeamLink<TaskForce>::Detach(store, team->Id, original->Id, true));
+        EXPECT_TRUE(store.Get<TaskForce>("F"));
+        EXPECT_EQ(team->TaskForce, "X");
+        store.FlushAll();
+        EXPECT_EQ(FString(raw.GetString("T", "TaskForce")), "X");
+    }
+
+    TEST_F(LogicDocument, CombinedEditorRepairsMissingTargetAndRejectsReusedHandles)
+    {
+        Seed();
+        const auto owner = store.Get<Team>("T")->Id;
+        const auto previous = store.Get<Script>("S")->Id;
+        ASSERT_TRUE(store.Remove(previous));
+        ASSERT_FALSE(store.Related(owner, Field::TeamScript));
+        ASSERT_EQ(store.Get<Team>("T")->Script, "S");
+        history.clear();
+        EXPECT_FALSE(TeamLink<Script>::Create(store, owner, "F", "Taken", false));
+        ASSERT_TRUE(TeamLink<Script>::Create(store, owner, "S", "Repaired", false));
+        const auto repaired = store.Related(owner, Field::TeamScript);
+        ASSERT_TRUE(repaired);
+        EXPECT_EQ(repaired->Name, "Repaired");
+        EXPECT_FALSE(TeamLink<Script>::Detach(store, owner, previous, true));
+        EXPECT_EQ(store.Related(owner, Field::TeamScript), repaired);
+        ASSERT_EQ(history.size(), 1u);
+        store.Restore(history.front());
+        EXPECT_FALSE(store.Related(owner, Field::TeamScript));
+        EXPECT_EQ(store.Get<Team>("T")->Script, "S");
+    }
+
+    TEST_F(LogicDocument, CombinedEditorDeleteSharedObjectClearsAllKnownLinks)
+    {
+        Seed();
+        ASSERT_TRUE(store.Clone(Kind::Team, "T", "T2", "Other"));
+        auto owner = store.Get<Team>("T");
+        auto target = store.Get<TaskForce>("F");
+        ASSERT_EQ(TeamLink<TaskForce>::Count(store, "F"), 2);
+        history.clear();
+        ASSERT_TRUE(TeamLink<TaskForce>::Detach(store, owner->Id, target->Id, true));
+        EXPECT_FALSE(store.Get<TaskForce>("F"));
+        EXPECT_TRUE(owner->TaskForce.empty());
+        EXPECT_TRUE(store.Get<Team>("T2")->TaskForce.empty());
+        EXPECT_EQ(store.Get<Team>("T2")->Script, "S");
+        ASSERT_EQ(history.size(), 1u);
+        store.Restore(history.front());
+        EXPECT_TRUE(store.Get<TaskForce>("F"));
+        EXPECT_EQ(TeamLink<TaskForce>::Count(store, "F"), 2);
+    }
+
+    TEST_F(LogicDocument, CombinedEditorDeleteClearsTypedTriggerReferencesOnly)
+    {
+        Seed();
+        descriptors.WriteString("ParamTypes", "S", "Script,501");
+        descriptors.WriteString("NewParamTypes", "501", "ScriptTypes,map");
+        descriptors.WriteString("EventsRA2", "1", "Event,S,0");
+        descriptors.WriteString("ActionsRA2", "4", "Action,0,S,S,0,0,0,0");
+        store.SetDescriptors(DescribeReferences(descriptors, [](const char* name) -> FString { return name; }));
+        doc.WriteString("Events", "R", "2,1,2,S,S,13,0,5");
+        doc.WriteString("Actions", "R", "1,4,1,S,S,S,0,0,A,custom");
+        const auto owner = store.Get<Team>("T");
+        const auto script = store.Get<Script>("S");
+        ASSERT_EQ(store.References(Kind::Script, "S").size(), 4u);
+        ASSERT_EQ(TeamLink<Script>::Count(store, "S"), 1);
+        history.clear();
+        notifications.clear();
+        ASSERT_TRUE(TeamLink<Script>::Detach(store, owner->Id, script->Id, true));
+        ASSERT_EQ(history.size(), 1u);
+        ASSERT_EQ(notifications.size(), 1u);
+        EXPECT_TRUE(owner->Script.empty());
+        EXPECT_FALSE(store.Get<Script>("S"));
+        const auto trigger = store.Get<Trigger>("R");
+        ASSERT_EQ(trigger->Events.size(), 2u);
+        ASSERT_EQ(trigger->Actions.size(), 1u);
+        EXPECT_EQ(trigger->Events[0].Params[1], "<none>");
+        EXPECT_EQ(trigger->Events[0].Params[2], "S");
+        EXPECT_EQ(trigger->Actions[0].Params[1], "<none>");
+        EXPECT_EQ(trigger->Actions[0].Params[2], "<none>");
+        EXPECT_EQ(trigger->Actions[0].Params[3], "S");
+        EXPECT_TRUE(store.References(Kind::Script, "S").empty());
+        store.Restore(history.front());
+        EXPECT_EQ(store.References(Kind::Script, "S").size(), 4u);
+        EXPECT_EQ(store.Get<Team>("T")->Script, "S");
+        EXPECT_EQ(store.Get<Trigger>("R")->Actions[0].Params[1], "S");
+    }
 
     TEST_F(LogicDocument, SingleDocumentSharedIdentityAndSelectiveMaterialization)
     {

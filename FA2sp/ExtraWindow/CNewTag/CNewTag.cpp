@@ -421,13 +421,13 @@ LRESULT CALLBACK CNewTag::DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LP
                     switch (target.type)
                     {
                     case DropType::TeamEditorTag:
-                        if (CNewTeamTypes::CurrentTeamID != "")
+                        if (auto* team = CNewTeamTypes::FromControl(target.hWnd); team && !team->CurrentTeamID.empty())
                         {
                             auto idx = ExtraWindow::FindCBStringExactStart(target.hWnd, tagID);
                             if (idx != CB_ERR)
                             {
                                 SendMessage(target.hWnd, CB_SETCURSEL, idx, NULL);
-                                CNewTeamTypes::OnSelchangeTag();
+                                team->OnSelchangeTag();
                             }
                         }
                         break;

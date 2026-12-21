@@ -74,24 +74,6 @@ FMap<std::shared_ptr<TerrainGeneratorPreset>> CTerrainGenerator::TerrainGenerato
 std::shared_ptr<TerrainGeneratorPreset> CTerrainGenerator::CurrentPreset;
 
 TransparencyHelper CTerrainGenerator::m_transparency;
-LRESULT CALLBACK CTerrainGenerator::TabPageSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
-    UINT_PTR subclassId, DWORD_PTR)
-{
-    if (uMsg == WM_NCDESTROY)
-        RemoveWindowSubclass(hWnd, TabPageSubclassProc, subclassId);
-
-    if (uMsg == WM_PRINTCLIENT)
-    {
-        RECT client{};
-        if (GetClientRect(hWnd, &client))
-            FillRect(reinterpret_cast<HDC>(wParam), &client, DarkTheme::g_hDarkBackgroundBrush);
-        return 0;
-    }
-
-    if (const LRESULT result = DarkTheme::GenericWindowProcA(hWnd, uMsg, wParam, lParam))
-        return result;
-    return DefSubclassProc(hWnd, uMsg, wParam, lParam);
-}
 
 void CTerrainGenerator::Create(CFinalSunDlg* pWnd)
 {
@@ -130,21 +112,8 @@ void CTerrainGenerator::Initialize(HWND& hWnd)
     hTab4Dlg = CreateDialog(static_cast<HINSTANCE>(FA2sp::hInstance), MAKEINTRESOURCE(318), hTab, DlgProcTab4);
     hTab5Dlg = CreateDialog(static_cast<HINSTANCE>(FA2sp::hInstance), MAKEINTRESOURCE(331), hTab, DlgProcTab5);
     hTab6Dlg = CreateDialog(static_cast<HINSTANCE>(FA2sp::hInstance), MAKEINTRESOURCE(350), hTab, DlgProcTab6);
-    if (ExtConfigs::EnableDarkMode)
-    {
-        for (HWND page : { hTab1Dlg, hTab2Dlg, hTab3Dlg, hTab4Dlg, hTab5Dlg, hTab6Dlg })
-        {
-            if (!page)
-                continue;
-
-            // CreateDialog has already sent WM_INITDIALOG to the page. Apply
-            // the control theme here and keep its background on the dark palette.
-            SetWindowSubclass(page, TabPageSubclassProc, 0, 0);
-            EnableThemeDialogTexture(page, ETDT_DISABLE);
-            DarkTheme::SetDarkTheme(page);
-            DarkTheme::SubclassAllControls(page);
-        }
-    }
+    for (HWND page : { hTab1Dlg, hTab2Dlg, hTab3Dlg, hTab4Dlg, hTab5Dlg, hTab6Dlg })
+        DarkTheme::ApplyChildDialogTheme(page);
 
     TCITEM tie;
     tie.mask = TCIF_TEXT;

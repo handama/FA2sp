@@ -9,10 +9,10 @@
 #include "../../Helpers/MultimapHelper.h"
 #include "../../Helpers/FString.h"
 #include "../Common.h"
+#include "../LogicRowList.h"
 
 class VirtualComboBoxEx;
 
-// A static window class
 class CNewTaskforce
 {
 public:
@@ -32,75 +32,82 @@ public:
         DragPoint = 2001,
     };
 
-    static void Create(CFinalSunDlg* pWnd);
+    static CNewTaskforce Instance;
+    static CNewTaskforce Combined;
+
+    void BindTeam(const Logic::Team* team, const Logic::Changes* changes);
+    void Create(CFinalSunDlg* pWnd, HWND container = nullptr);
     
 
-    static HWND GetHandle()
+    HWND GetHandle()
     {
-        return CNewTaskforce::m_hwnd;
+        return m_hwnd;
     }
-    static bool OnEnterKeyDown(HWND& hWnd);
-    static void OnSelchangeTaskforce(bool edited = false, int specificIdx = -1);
-    static void OnSelchangeUnitType(bool edited = false);
-    static void OnClickNewTaskforce();
+    bool OnEnterKeyDown(HWND& hWnd);
+    void OnSelchangeTaskforce(bool edited = false, int specificIdx = -1);
+    void OnSelchangeUnitType(bool edited = false);
+    void OnClickNewTaskforce();
 
 protected:
-    static void Initialize(HWND& hWnd);
-    static void Update(HWND& hWnd);
+    void Initialize(HWND& hWnd);
+    void Update();
 
-    static void OnClickDelTaskforce(HWND& hWnd);
-    static void OnClickCloTaskforce(HWND& hWnd);
-    static void OnClickAddUnit(HWND& hWnd);
-    static void OnClickDeleteUnit(HWND& hWnd);
-    static void OnClickSearchReference(HWND& hWnd);
-    static void OnEditchangeNumber();
-    static void OnSelchangeUnitListbox();
+    void OnClickDelTaskforce(HWND& hWnd);
+    void OnClickCloTaskforce(HWND& hWnd);
+    void OnClickAddUnit(HWND& hWnd);
+    void OnClickDeleteUnit(HWND& hWnd);
+    void OnClickSearchReference(HWND& hWnd);
+    void OnEditchangeNumber();
+    void OnSelchangeUnitListbox();
 
-    static void Close(HWND& hWnd);
+    void Close(HWND& hWnd);
 
-    static BOOL CALLBACK DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
-    static HRESULT CALLBACK ListBoxSubclassProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
-    static void ListBoxProc(HWND hWnd, WORD nCode, LPARAM lParam);
-    static LRESULT CALLBACK DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
-    static LRESULT CALLBACK DragingDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
+    friend struct EditorWindow;
+    BOOL HandleMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
+    LRESULT ListBoxSubclassProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
+    void ListBoxProc(HWND hWnd, WORD nCode, LPARAM lParam);
+    LRESULT DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
+    LRESULT DragingDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
 
 private:
-    static HWND m_hwnd;
-    static CFinalSunDlg* m_parent;
+    LogicRowList rowList;
+    HWND m_hwnd{};
+    bool IsCombined() const { return this == &Combined; }
+    CFinalSunDlg* m_parent{};
     static CINIExt& map;
     static MultimapHelper& rules;
 public:
-    static HWND hSelectedTaskforce;
-    static HWND hNewTaskforce;
-    static HWND hDelTaskforce;
-    static HWND hCloTaskforce;
-    static HWND hAddUnit;
-    static HWND hDeleteUnit;
-    static HWND hName;
-    static HWND hGroup;
-    static HWND hUnitsListBox;
-    static HWND hNumber;
-    static HWND hUnitType;
-    static HWND hSearchReference;
-    static HWND hDragPoint;
+    HWND hSelectedTaskforce{};
+    HWND hNewTaskforce{};
+    HWND hDelTaskforce{};
+    HWND hCloTaskforce{};
+    HWND hAddUnit{};
+    HWND hDeleteUnit{};
+    HWND hName{};
+    HWND hGroup{};
+    HWND hUnitsListBox{};
+    HWND hNumber{};
+    HWND hUnitType{};
+    HWND hSearchReference{};
+    HWND hDragPoint{};
 private:
-    static int SelectedTaskForceIndex;
-    static FString CurrentTaskForceID;
+    int SelectedTaskForceIndex = -1;
+    FString CurrentTaskForceID;
 
-    static VirtualComboBoxEx vcbSelectedTaskforce;
-    static VirtualComboBoxEx vcbUnitType;
+    VirtualComboBoxEx vcbSelectedTaskforce;
+    VirtualComboBoxEx vcbUnitType;
 
-    static WNDPROC OriginalListBoxProc;
-    static WNDPROC OrigDragDotProc;
-    static WNDPROC OrigDragingDotProc;
-    static bool m_dragging;
-    static POINT m_dragOffset;
-    static HWND m_hDragGhost;
-    static TargetHighlighter hl;
-    static bool m_programmaticEdit;
+    WNDPROC OriginalListBoxProc{};
+    WNDPROC OrigDragDotProc{};
+    WNDPROC OrigDragingDotProc{};
+    bool m_dragging{};
+    POINT m_dragOffset{};
+    HWND m_hDragGhost{};
+    TargetHighlighter hl;
+    bool m_programmaticEdit{};
 
-    static void SetListBoxSel(int index);
-    static void SetListBoxSels(std::vector<int>& indices);
-    static void GetListBoxSels(std::vector<int>& indices);
-    static TransparencyHelper m_transparency;
+    void SetListBoxSel(int index);
+    void SetListBoxSels(std::vector<int>& indices);
+    void GetListBoxSels(std::vector<int>& indices);
+    TransparencyHelper m_transparency;
 };

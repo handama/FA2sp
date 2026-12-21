@@ -11,7 +11,6 @@
 #include "../Common.h"
 
 class VirtualComboBoxEx;
-// A static window class
 class CNewTeamTypes
 {
 public:
@@ -66,128 +65,147 @@ public:
         DragPoint = 2001,
     };
 
-    static void Create(CFinalSunDlg* pWnd);
-    
-
-    static HWND GetHandle()
+    static CNewTeamTypes* FromControl(HWND control)
     {
-        return CNewTeamTypes::m_hwnd;
+        const auto parent = GetParent(control);
+        if (parent && parent == Combined.m_hwnd) return &Combined;
+        if (parent && parent == Instance.m_hwnd) return &Instance;
+        return nullptr;
     }
-    static bool OnEnterKeyDown(HWND& hWnd);
-    static void OnSelchangeTeamtypes(bool edited = false);
-    static void OnSelchangeTaskForce(bool edited = false);
-    static void OnSelchangeScript(bool edited = false);
-    static void OnSelchangeTag(bool edited = false);
-    static void OnClickNewTeam();
+
+    static void RefreshPanels(const Logic::Changes* changes = nullptr);
+    static CNewTeamTypes& Preferred();
+    static bool JumpToTeam(CFinalSunDlg* parent, const FString& id);
+    bool SelectTeam(const FString& id);
+
+    static CNewTeamTypes Instance;
+    static CNewTeamTypes Combined;
+
+    void Create(CFinalSunDlg* pWnd);
+
+    HWND GetHandle()
+    {
+        return m_hwnd;
+    }
+    bool OnEnterKeyDown(HWND& hWnd);
+    void OnSelchangeTeamtypes(bool edited = false);
+    void OnSelchangeTaskForce(bool edited = false);
+    void OnSelchangeScript(bool edited = false);
+    void OnSelchangeTag(bool edited = false);
+    void OnClickNewTeam();
 
 protected:
-    static void Initialize(HWND& hWnd);
-    static void Update(HWND& hWnd);
-    static void OnSelchangeParaDropPlane(bool edited = false);
-    static void OnSelchangeTransportWaypoint(HWND& hWnd, bool edited = false);
-    static void OnSelchangeWaypoint(HWND& hWnd, bool edited = false);
-    static void OnSelchangeHouse(bool edited = false);
-    static void OnSelchangeVeteranLevel(HWND& hWnd, bool edited = false);
-    static void OnSelchangeTechlevel(HWND& hWnd, bool edited = false);
-    static void OnSelchangeMindControlDecision(HWND& hWnd, bool edited = false);
-    static void OnSelchangeSetRecruitOnLiber(HWND& hWnd, bool edited = false);
-    static void OnSelchangeGroup(HWND& hWnd, bool edited = false);
-    static void OnClickDelTeam(HWND& hWnd);
-    static void OnClickCloTeam(HWND& hWnd);
-    static void OnClickSearchReference(HWND& hWnd);
+    void Initialize(HWND& hWnd);
+    void Update();
+    void OnSelchangeParaDropPlane(bool edited = false);
+    void OnSelchangeTransportWaypoint(HWND& hWnd, bool edited = false);
+    void OnSelchangeWaypoint(HWND& hWnd, bool edited = false);
+    void OnSelchangeHouse(bool edited = false);
+    void OnSelchangeVeteranLevel(HWND& hWnd, bool edited = false);
+    void OnSelchangeTechlevel(HWND& hWnd, bool edited = false);
+    void OnSelchangeMindControlDecision(HWND& hWnd, bool edited = false);
+    void OnSelchangeSetRecruitOnLiber(HWND& hWnd, bool edited = false);
+    void OnSelchangeGroup(HWND& hWnd, bool edited = false);
+    void OnClickDelTeam(HWND& hWnd);
+    void OnClickCloTeam(HWND& hWnd);
+    void OnClickSearchReference(HWND& hWnd);
 
-    static void OnClickTurnToTaskforce();
-    static void OnClickTurnToScript();
-    static void OnClickTurnToTag();
-    static void OnClickTurnToTransportWaypoint();
-    static void OnClickTurnToWaypoint();
+    void OnClickTurnToTaskforce();
+    void OnClickTurnToScript();
+    void OnClickTurnToTag();
+    void OnClickTurnToTransportWaypoint();
+    void OnClickTurnToWaypoint();
 
-    static void Close(HWND& hWnd);
+    void Close(HWND& hWnd);
 
-    static BOOL CALLBACK DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
+    friend struct EditorWindow;
+    BOOL HandleMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
 
-    static LRESULT CALLBACK DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
-    static LRESULT CALLBACK DragingDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
+    LRESULT DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
+    LRESULT DragingDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
 
 private:
-    static HWND m_hwnd;
-    static CFinalSunDlg* m_parent;
+    inline static CNewTeamTypes* lastActive = nullptr;
+    HWND m_hwnd{};
+    bool IsCombined() const { return this == &Combined; }
+    CFinalSunDlg* m_parent{};
     static CINIExt& map;
     static MultimapHelper& rules;
 public:
-    static HWND hSelectedTeam;
-    static HWND hNewTeam;
-    static HWND hDelTeam;
-    static HWND hCloTeam;
-    static HWND hName;
-    static HWND hHouse;
-    static HWND hTaskforce;
-    static HWND hScript;
-    static HWND hTag;
-    static HWND hVeteranLevel;
-    static HWND hPriority;
-    static HWND hMax;
-    static HWND hTechlevel;
-    static HWND hParaDropPlane;
-    static HWND hTransportWaypoint;
-    static HWND hGroup;
-    static HWND hWaypoint;
-    static HWND hMindControlDecision;
-    static HWND hSetRecruitOnLiber;
-    static HWND hTooltipSetRecruitOnLiber;
-    static HWND hTooltipParaDropPlane;
-    static HWND hCheckBoxLoadable;
-    static HWND hCheckBoxFull;
-    static HWND hCheckBoxAnnoyance;
-    static HWND hCheckBoxGuardSlower;
-    static HWND hCheckBoxRecruiter;
-    static HWND hCheckBoxAutoCreate;
-    static HWND hCheckBoxPrebuild;
-    static HWND hCheckBoxReinforce;
-    static HWND hCheckBoxCargoPlane;
-    static HWND hCheckBoxWhiner;
-    static HWND hCheckBoxLooseRecruit;
-    static HWND hCheckBoxAggressive;
-    static HWND hCheckBoxSuicide;
-    static HWND hCheckBoxOnTransOnly;
-    static HWND hCheckBoxAvoidThreats;
-    static HWND hCheckBoxIonImmune;
-    static HWND hCheckBoxTransportsReturnOnUnload;
-    static HWND hCheckBoxAreTeamMembersRecruitable;
-    static HWND hCheckBoxIsBaseDefense;
-    static HWND hCheckBoxOnlyTargetHouseEnemy;
-    static HWND hSearchReference;
-    static HWND hTurnToTaskforce;
-    static HWND hTurnToScript;
-    static HWND hTurnToTag;
-    static HWND hTurnToTransportWaypoint;
-    static HWND hTurnToWaypoint;
-    static HWND hDragPoint;
+    HWND hSelectedTeam{};
+    HWND hNewTeam{};
+    HWND hDelTeam{};
+    HWND hCloTeam{};
+    HWND hName{};
+    HWND hHouse{};
+    HWND hTaskforce{};
+    HWND hScript{};
+    HWND hTag{};
+    HWND hVeteranLevel{};
+    HWND hPriority{};
+    HWND hMax{};
+    HWND hTechlevel{};
+    HWND hParaDropPlane{};
+    HWND hTransportWaypoint{};
+    HWND hGroup{};
+    HWND hWaypoint{};
+    HWND hMindControlDecision{};
+    HWND hSetRecruitOnLiber{};
+    HWND hTooltipSetRecruitOnLiber{};
+    HWND hTooltipParaDropPlane{};
+    HWND hCheckBoxLoadable{};
+    HWND hCheckBoxFull{};
+    HWND hCheckBoxAnnoyance{};
+    HWND hCheckBoxGuardSlower{};
+    HWND hCheckBoxRecruiter{};
+    HWND hCheckBoxAutoCreate{};
+    HWND hCheckBoxPrebuild{};
+    HWND hCheckBoxReinforce{};
+    HWND hCheckBoxCargoPlane{};
+    HWND hCheckBoxWhiner{};
+    HWND hCheckBoxLooseRecruit{};
+    HWND hCheckBoxAggressive{};
+    HWND hCheckBoxSuicide{};
+    HWND hCheckBoxOnTransOnly{};
+    HWND hCheckBoxAvoidThreats{};
+    HWND hCheckBoxIonImmune{};
+    HWND hCheckBoxTransportsReturnOnUnload{};
+    HWND hCheckBoxAreTeamMembersRecruitable{};
+    HWND hCheckBoxIsBaseDefense{};
+    HWND hCheckBoxOnlyTargetHouseEnemy{};
+    HWND hSearchReference{};
+    HWND hTurnToTaskforce{};
+    HWND hTurnToScript{};
+    HWND hTurnToTag{};
+    HWND hTurnToTransportWaypoint{};
+    HWND hTurnToWaypoint{};
+    HWND hDragPoint{};
 
-    static FString CurrentTeamID;
+    FString CurrentTeamID;
 private:
-    static int SelectedTeamIndex;
+    bool updatingTeam{};
+    int SelectedTeamIndex = -1;
 
-    static VirtualComboBoxEx vcbSelectedTeam;
-    static VirtualComboBoxEx vcbTaskForce;
-    static VirtualComboBoxEx vcbScript;
-    static VirtualComboBoxEx vcbTag;
-    static VirtualComboBoxEx vcbHouse;
-    static VirtualComboBoxEx vcbWaypoint;
-    static VirtualComboBoxEx vcbParaDropPlane;
-    static VirtualComboBoxEx vcbTransportWaypoint;
+    VirtualComboBoxEx vcbSelectedTeam;
+    VirtualComboBoxEx vcbTaskForce;
+    VirtualComboBoxEx vcbScript;
+    VirtualComboBoxEx vcbTag;
+    VirtualComboBoxEx vcbHouse;
+    VirtualComboBoxEx vcbWaypoint;
+    VirtualComboBoxEx vcbParaDropPlane;
+    VirtualComboBoxEx vcbTransportWaypoint;
 
-    static std::vector<FString> mindControlDecisions;
-    static std::vector<FString> setRecruitOnLiberOptions;
-    static TooltipHelper tooltipSetRecruitOnLiber;
-    static TooltipHelper tooltipParaDropPlane;
+    std::vector<FString> mindControlDecisions;
+    std::vector<FString> setRecruitOnLiberOptions;
+    TooltipHelper tooltipSetRecruitOnLiber;
+    TooltipHelper tooltipParaDropPlane;
 
-    static WNDPROC OrigDragDotProc;
-    static WNDPROC OrigDragingDotProc;
-    static bool m_dragging;
-    static POINT m_dragOffset;
-    static HWND m_hDragGhost;
-    static TargetHighlighter hl;
-    static TransparencyHelper m_transparency;
+    WNDPROC OrigDragDotProc{};
+    WNDPROC OrigDragingDotProc{};
+    bool m_dragging{};
+    POINT m_dragOffset{};
+    HWND m_hDragGhost{};
+    TargetHighlighter hl;
+    TransparencyHelper m_transparency;
 };
 

@@ -24,57 +24,31 @@
 #include "../CTriggerAnnotation/CTriggerAnnotation.h"
 #include "../CNewTeamTypes/CNewTeamTypes.h"
 
-HWND CNewTaskforce::m_hwnd;
-CFinalSunDlg* CNewTaskforce::m_parent;
+#include "../EditorWindow.h"
+#include "../CNewTeamTypes/TeamPanel.h"
+
+CNewTaskforce CNewTaskforce::Instance;
+CNewTaskforce CNewTaskforce::Combined;
 CINIExt& CNewTaskforce::map = CINIExt::CurrentDocument;
 MultimapHelper& CNewTaskforce::rules = Variables::RulesMap;
 
-HWND CNewTaskforce::hSelectedTaskforce;
-HWND CNewTaskforce::hNewTaskforce;
-HWND CNewTaskforce::hDelTaskforce;
-HWND CNewTaskforce::hCloTaskforce;
-HWND CNewTaskforce::hAddUnit;
-HWND CNewTaskforce::hDeleteUnit;
-HWND CNewTaskforce::hName;
-HWND CNewTaskforce::hGroup;
-HWND CNewTaskforce::hUnitsListBox;
-HWND CNewTaskforce::hNumber;
-HWND CNewTaskforce::hUnitType;
-HWND CNewTaskforce::hSearchReference;
-HWND CNewTaskforce::hDragPoint;
-
-int CNewTaskforce::SelectedTaskForceIndex = -1;
-FString CNewTaskforce::CurrentTaskForceID;
-VirtualComboBoxEx CNewTaskforce::vcbSelectedTaskforce;
-VirtualComboBoxEx CNewTaskforce::vcbUnitType;
-WNDPROC CNewTaskforce::OriginalListBoxProc;
-WNDPROC CNewTaskforce::OrigDragDotProc;
-WNDPROC CNewTaskforce::OrigDragingDotProc;
-bool CNewTaskforce::m_dragging = false;
-bool CNewTaskforce::m_programmaticEdit = false;
-POINT CNewTaskforce::m_dragOffset{};
-HWND CNewTaskforce::m_hDragGhost = nullptr;
-TargetHighlighter CNewTaskforce::hl;
-TransparencyHelper CNewTaskforce::m_transparency;
-
-void CNewTaskforce::Create(CFinalSunDlg* pWnd)
+void CNewTaskforce::Create(CFinalSunDlg* pWnd, HWND container)
 {
     m_parent = pWnd;
-    m_hwnd = CreateDialog(
+    m_hwnd = CreateDialogParam(
         static_cast<HINSTANCE>(FA2sp::hInstance),
-        MAKEINTRESOURCE(305),
-        pWnd->GetSafeHwnd(),
-        CNewTaskforce::DlgProc
+        MAKEINTRESOURCE(IsCombined() ? 7301 : 305),
+        container ? container : pWnd->GetSafeHwnd(),
+        EditorWindow::Dialog<CNewTaskforce>, reinterpret_cast<LPARAM>(this)
     );
 
-    if (m_hwnd)
-        ShowWindow(m_hwnd, SW_SHOW);
-    else
+    if (!m_hwnd)
     {
         Logger::Error("Failed to create CNewTaskforce.\n");
         m_parent = NULL;
         return;
     }
+    EditorWindow::ShowPopup(m_hwnd);
 }
 
 void CNewTaskforce::Initialize(HWND& hWnd)
@@ -86,7 +60,7 @@ void CNewTaskforce::Initialize(HWND& hWnd)
     auto Translate = [&hWnd, &buffer](int nIDDlgItem, const char* pLabelName)
         {
             HWND hTarget = GetDlgItem(hWnd, nIDDlgItem);
-            if (Translations::GetTranslationItem(pLabelName, buffer))
+            if (hTarget && Translations::GetTranslationItem(pLabelName, buffer))
                 SetWindowText(hTarget, buffer);
         };
     
@@ -103,6 +77,7 @@ void CNewTaskforce::Initialize(HWND& hWnd)
     Translate(1146, "TaskforceNewUnit");
     Translate(1147, "TaskforceDelUnit");
     Translate(1999, "SearchReferenceTitle");
+    if (IsCombined()) Translate(50805, "TaskforceTitle");
     
     hSelectedTaskforce = GetDlgItem(hWnd, Controls::SelectedTaskforce);
     hNewTaskforce = GetDlgItem(hWnd, Controls::NewTaskforce);
@@ -119,53 +94,50 @@ void CNewTaskforce::Initialize(HWND& hWnd)
     hDragPoint = GetDlgItem(hWnd, Controls::DragPoint);
 
     if (hUnitsListBox)
-        OriginalListBoxProc = (WNDPROC)SetWindowLongPtr(hUnitsListBox, GWLP_WNDPROC, (LONG_PTR)ListBoxSubclassProc);
+        OriginalListBoxProc = EditorWindow::Subclass<&CNewTaskforce::ListBoxSubclassProc>(hUnitsListBox, this);
 
     if (hDragPoint)
     {
-        OrigDragDotProc = (WNDPROC)SetWindowLongPtr(hDragPoint, GWLP_WNDPROC, (LONG_PTR)DragDotProc);
+        OrigDragDotProc = EditorWindow::Subclass<&CNewTaskforce::DragDotProc>(hDragPoint, this);
     }
     hl.SetBorderColor(ExtConfigs::EnableDarkMode ? RGB(0, 90, 0) : RGB(0, 180, 0));
     hl.SetBorderThickness(3);
     hl.SetBorderRadius(0);
 
-    vcbSelectedTaskforce.Attach(hSelectedTaskforce, false);
-    vcbSelectedTaskforce.BindEditor(SelectedTaskForceIndex, [] { OnSelchangeTaskforce(); });
-    vcbSelectedTaskforce.EnableSortMenu("ComboSort.TaskforceEditor.SelectedTaskforce", "SortByLabelName.Taskforce");
+    if (!IsCombined())
+    {
+        vcbSelectedTaskforce.Attach(hSelectedTaskforce, false);
+        vcbSelectedTaskforce.BindEditor(SelectedTaskForceIndex, [this] { OnSelchangeTaskforce(); });
+        vcbSelectedTaskforce.EnableSortMenu("ComboSort.TaskforceEditor.SelectedTaskforce", "SortByLabelName.Taskforce");
+    }
     vcbUnitType.Attach(hUnitType);
 
-    Update(hWnd);
+    Update();
 }
 
-void CNewTaskforce::Update(HWND& hWnd)
+void CNewTaskforce::Update()
 {
-    ShowWindow(m_hwnd, SW_SHOW);
-    SetWindowPos(m_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-
-
-    ExtraWindow::SortTeams(vcbSelectedTaskforce, "TaskForces", SelectedTaskForceIndex);
-
-    int count = SendMessage(hSelectedTaskforce, CB_GETCOUNT, NULL, NULL);
-    if (SelectedTaskForceIndex < 0)
-        SelectedTaskForceIndex = 0;
-    if (SelectedTaskForceIndex > count - 1)
-        SelectedTaskForceIndex = count - 1;
-    SendMessage(hSelectedTaskforce, CB_SETCURSEL, SelectedTaskForceIndex, NULL);
-
+    if (!IsCombined())
+    {
+        ExtraWindow::SortTeams(vcbSelectedTaskforce, "TaskForces", SelectedTaskForceIndex);
+        int count = SendMessage(hSelectedTaskforce, CB_GETCOUNT, NULL, NULL);
+        if (SelectedTaskForceIndex < 0)
+            SelectedTaskForceIndex = 0;
+        if (SelectedTaskForceIndex > count - 1)
+            SelectedTaskForceIndex = count - 1;
+        SendMessage(hSelectedTaskforce, CB_SETCURSEL, SelectedTaskForceIndex, NULL);
+    }
     ExtraWindow::LoadParam_TechnoTypes(vcbUnitType, 4, 1);
 
-    OnSelchangeTaskforce();
+    if (!IsCombined()) OnSelchangeTaskforce();
 }
 
 void CNewTaskforce::Close(HWND& hWnd)
 {
-    EndDialog(hWnd, NULL);
-
-    CNewTaskforce::m_hwnd = NULL;
-    CNewTaskforce::m_parent = NULL;
+    DestroyWindow(hWnd);
 }
 
-LRESULT CALLBACK CNewTaskforce::DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+LRESULT CNewTaskforce::DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message)
     {
@@ -226,7 +198,7 @@ LRESULT CALLBACK CNewTaskforce::DragDotProc(HWND hWnd, UINT message, WPARAM wPar
                 {
                     ExtraWindow::SetTriggerColor(CurrentTaskForceID, cc.rgbResult);                
                     InvalidateRect(hDragPoint, nullptr, TRUE);  
-                    vcbSelectedTaskforce.SetItemColors(SelectedTaskForceIndex, cc.rgbResult);       
+                    if (!IsCombined()) vcbSelectedTaskforce.SetItemColors(SelectedTaskForceIndex, cc.rgbResult);
                 }
 			}     
             return 0;
@@ -235,6 +207,7 @@ LRESULT CALLBACK CNewTaskforce::DragDotProc(HWND hWnd, UINT message, WPARAM wPar
     }
     case WM_LBUTTONDOWN:
     {
+        if (IsCombined()) return 0;
         if (CurrentTaskForceID != "")
         {
             m_dragging = true;
@@ -261,7 +234,7 @@ LRESULT CALLBACK CNewTaskforce::DragDotProc(HWND hWnd, UINT message, WPARAM wPar
 
             if (m_hDragGhost)
             {
-                OrigDragingDotProc = (WNDPROC)SetWindowLongPtr(m_hDragGhost, GWLP_WNDPROC, (LONG_PTR)DragingDotProc);
+                OrigDragingDotProc = EditorWindow::Subclass<&CNewTaskforce::DragingDotProc>(m_hDragGhost, this);
                 SetLayeredWindowAttributes(m_hDragGhost, 0, 200, LWA_ALPHA);
                 ShowWindow(m_hDragGhost, SW_SHOW);
             }
@@ -352,13 +325,13 @@ LRESULT CALLBACK CNewTaskforce::DragDotProc(HWND hWnd, UINT message, WPARAM wPar
             switch (target.type)
             {
             case DropType::TeamEditorTaskForce:
-                if (CNewTeamTypes::CurrentTeamID != "")
+                if (auto* team = CNewTeamTypes::FromControl(target.hWnd); team && !team->CurrentTeamID.empty())
                 {
                     auto idx = ExtraWindow::FindCBStringExactStart(target.hWnd, taskforceID);
                     if (idx != CB_ERR)
                     {
                         SendMessage(target.hWnd, CB_SETCURSEL, idx, NULL);
-                        CNewTeamTypes::OnSelchangeTaskForce();
+                        team->OnSelchangeTaskForce();
                     }
                 }
                 break;
@@ -378,7 +351,7 @@ LRESULT CALLBACK CNewTaskforce::DragDotProc(HWND hWnd, UINT message, WPARAM wPar
     );
 }
 
-LRESULT CALLBACK CNewTaskforce::DragingDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+LRESULT CNewTaskforce::DragingDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message)
     {
@@ -417,7 +390,7 @@ LRESULT CALLBACK CNewTaskforce::DragingDotProc(HWND hWnd, UINT message, WPARAM w
     );
 }
 
-LRESULT CALLBACK CNewTaskforce::ListBoxSubclassProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+LRESULT CNewTaskforce::ListBoxSubclassProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message)
     {
@@ -467,7 +440,7 @@ LRESULT CALLBACK CNewTaskforce::ListBoxSubclassProc(HWND hWnd, UINT message, WPA
     return CallWindowProc(OriginalListBoxProc, hWnd, message, wParam, lParam);
 }
 
-BOOL CALLBACK CNewTaskforce::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
+BOOL CNewTaskforce::HandleMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
     TempValueHolder<HWND> origin(VirtualComboBoxEx::EditingWindow, hWnd);
     switch (Msg)
@@ -495,12 +468,12 @@ BOOL CALLBACK CNewTaskforce::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
     case WM_INITDIALOG:
     {
         CNewTaskforce::Initialize(hWnd);
-        m_transparency.Init(hWnd, "TaskforceEditorOpacity");
+        if (!IsCombined()) m_transparency.Init(hWnd, "TaskforceEditorOpacity");
         return TRUE;
     }
     case WM_COMMAND:
     {
-        if (m_transparency.HandleMessage(hWnd, Msg, wParam, lParam, "TaskforceEditorOpacity"))
+        if (!IsCombined() && m_transparency.HandleMessage(hWnd, Msg, wParam, lParam, "TaskforceEditorOpacity"))
             return TRUE;
         WORD ID = LOWORD(wParam);
         WORD CODE = HIWORD(wParam);
@@ -540,7 +513,7 @@ BOOL CALLBACK CNewTaskforce::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
         case Controls::Name:
             if (CODE == EN_CHANGE && !m_programmaticEdit)
             {
-                if (SelectedTaskForceIndex < 0)
+                if (CurrentTaskForceID.empty())
                     break;
                 char buffer[512]{ 0 };
                 GetWindowText(hName, buffer, 511);
@@ -554,7 +527,7 @@ BOOL CALLBACK CNewTaskforce::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
         case Controls::Group:
             if (CODE == EN_CHANGE && !m_programmaticEdit)
             {
-                if (SelectedTaskForceIndex < 0)
+                if (CurrentTaskForceID.empty())
                     break;
                 char buffer[512]{ 0 };
                 GetWindowText(hGroup, buffer, 511);
@@ -580,16 +553,12 @@ BOOL CALLBACK CNewTaskforce::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
     }
     case 114514: // used for update
     {
-        Update(hWnd);
-        return TRUE;
-    }
-    case WM_MEASUREITEM:
-    {
-        VirtualComboBoxEx::SetWindowHeight(hWnd, lParam);
+        EditorWindow::ShowPopup(hWnd);
+        Update();
         return TRUE;
     }
     default:
-        if (m_transparency.HandleMessage(hWnd, Msg, wParam, lParam, "TaskforceEditorOpacity"))
+        if (!IsCombined() && m_transparency.HandleMessage(hWnd, Msg, wParam, lParam, "TaskforceEditorOpacity"))
             return TRUE;
         break;
     }
@@ -624,7 +593,7 @@ static FString MemberLabel(const Logic::Member& member)
 
 void CNewTaskforce::OnEditchangeNumber()
 {
-    if (SelectedTaskForceIndex < 0 || SendMessage(hUnitsListBox, LB_GETCARETINDEX, NULL, NULL) < 0)
+    if (CurrentTaskForceID.empty() || SendMessage(hUnitsListBox, LB_GETCARETINDEX, NULL, NULL) < 0)
         return;
     char buffer[512]{ 0 };
     GetWindowText(hNumber, buffer, 511);
@@ -640,7 +609,7 @@ void CNewTaskforce::OnEditchangeNumber()
 
 void CNewTaskforce::OnSelchangeUnitListbox()
 {
-    if (SelectedTaskForceIndex < 0 || SendMessage(hUnitsListBox, LB_GETCARETINDEX, NULL, NULL) < 0 || SendMessage(hUnitsListBox, LB_GETCOUNT, NULL, NULL) <= 0)
+    if (CurrentTaskForceID.empty() || SendMessage(hUnitsListBox, LB_GETCARETINDEX, NULL, NULL) < 0 || SendMessage(hUnitsListBox, LB_GETCOUNT, NULL, NULL) <= 0)
     {
         m_programmaticEdit = true;
         SendMessage(hUnitType, CB_SETCURSEL, -1, NULL);
@@ -673,7 +642,7 @@ void CNewTaskforce::OnSelchangeUnitListbox()
 
 void CNewTaskforce::OnSelchangeUnitType(bool edited)
 {
-    if (SelectedTaskForceIndex < 0 || SendMessage(hUnitsListBox, LB_GETCARETINDEX, NULL, NULL) < 0)
+    if (CurrentTaskForceID.empty() || SendMessage(hUnitsListBox, LB_GETCARETINDEX, NULL, NULL) < 0)
         return;
 
     FString text = vcbUnitType.GetSelectedText(edited);
@@ -698,47 +667,44 @@ void CNewTaskforce::OnSelchangeUnitType(bool edited)
 
 void CNewTaskforce::OnSelchangeTaskforce(bool edited, int specificIdx)
 {
-    auto clear = []()
+    Logic::Ptr selectedObject;
+    if (IsCombined())
+        selectedObject = Logic::Get<Logic::TaskForce>(CurrentTaskForceID);
+    else
     {
-        SendMessage(hUnitType, CB_SETCURSEL, -1, NULL);
+        SelectedTaskForceIndex = SendMessage(hSelectedTaskforce, CB_GETCURSEL, 0, 0);
+        if (SelectedTaskForceIndex >= 0)
+            selectedObject = Logic::Current().Resolve(vcbSelectedTaskforce.ObjectAt(SelectedTaskForceIndex));
+    }
+    InvalidateRect(hDragPoint, nullptr, TRUE);
+    if (!selectedObject)
+    {
+        SelectedTaskForceIndex = -1;
+        CurrentTaskForceID.clear();
         m_programmaticEdit = true;
-        SendMessage(hName, WM_SETTEXT, 0, (LPARAM)"");
-        SendMessage(hGroup, WM_SETTEXT, 0, (LPARAM)"");
+        SetWindowText(hName, "");
+        SetWindowText(hGroup, "");
         m_programmaticEdit = false;
-        while (SendMessage(hUnitsListBox, LB_DELETESTRING, 0, NULL) != CB_ERR);
-    };
-
-    SelectedTaskForceIndex = SendMessage(hSelectedTaskforce, CB_GETCURSEL, NULL, NULL);
-    if (SelectedTaskForceIndex < 0 || SelectedTaskForceIndex >= SendMessage(hSelectedTaskforce, CB_GETCOUNT, NULL, NULL)) 
-    {
-        clear();
-        CurrentTaskForceID = "";
-        InvalidateRect(hDragPoint, nullptr, TRUE);
+        SendMessage(hUnitsListBox, LB_RESETCONTENT, 0, 0);
+        OnSelchangeUnitListbox();
         return;
     }
+    CurrentTaskForceID = selectedObject->ID;
 
-    auto selectedObject = Logic::Current().Resolve(vcbSelectedTaskforce.ObjectAt(SelectedTaskForceIndex));
-    if (!selectedObject) return;
-    const FString pID = selectedObject->ID;
-
-    CurrentTaskForceID = pID;
-    InvalidateRect(hDragPoint, nullptr, TRUE);
-
-    if (CTriggerAnnotation::GetHandle())
+    if (!IsCombined() && CTriggerAnnotation::GetHandle())
     {
         CTriggerAnnotation::Type = AnnoTaskforce;
         CTriggerAnnotation::ID = CurrentTaskForceID;
         ::SendMessage(CTriggerAnnotation::GetHandle(), 114515, 0, 0);
     }
 
-    if (CSearhReference::bFollowActiveWindow && CSearhReference::GetHandle())
+    if (!IsCombined() && CSearhReference::bFollowActiveWindow && CSearhReference::GetHandle())
     { 
         CSearhReference::SetSearchType(2);
         CSearhReference::SetSearchID(CurrentTaskForceID);
         ::SendMessage(CSearhReference::GetHandle(), 114515, 0, 0);
     }
 
-    static LogicRowList rowList;
     const auto force = std::static_pointer_cast<Logic::TaskForce>(selectedObject);
     m_programmaticEdit = true;
     SendMessage(hName, WM_SETTEXT, 0, (LPARAM)force->Name);
@@ -751,6 +717,7 @@ void CNewTaskforce::OnSelchangeTaskforce(bool edited, int specificIdx)
 
 void CNewTaskforce::OnClickNewTaskforce()
 {
+    if (IsCombined()) return EditTeamLink<Logic::TaskForce>(TeamPanelAction::Create);
     auto value = CMapDataExt::GetAvailableIndex(EIndexType::TaskForce);
     FString buffer2;
 
@@ -770,6 +737,7 @@ void CNewTaskforce::OnClickNewTaskforce()
 
 void CNewTaskforce::OnClickDelTaskforce(HWND& hWnd)
 {
+    if (IsCombined()) return EditTeamLink<Logic::TaskForce>(TeamPanelAction::Delete);
     if (SelectedTaskForceIndex < 0)
         return;
     int result = MessageBox(hWnd,
@@ -793,6 +761,7 @@ void CNewTaskforce::OnClickDelTaskforce(HWND& hWnd)
 
 void CNewTaskforce::OnClickCloTaskforce(HWND& hWnd)
 {
+    if (IsCombined()) return EditTeamLink<Logic::TaskForce>(TeamPanelAction::Clone);
     if (SelectedTaskForceIndex < 0)
         return;
     if (SendMessage(hSelectedTaskforce, CB_GETCOUNT, NULL, NULL) > 0 && SelectedTaskForceIndex >= 0)
@@ -809,7 +778,7 @@ void CNewTaskforce::OnClickCloTaskforce(HWND& hWnd)
 
 void CNewTaskforce::OnClickAddUnit(HWND& hWnd)
 {
-    if (SelectedTaskForceIndex < 0)
+    if (CurrentTaskForceID.empty())
         return;
     int count = SendMessage(hUnitsListBox, LB_GETCOUNT, 0, NULL);
     if (count >= 6)
@@ -825,7 +794,7 @@ void CNewTaskforce::OnClickAddUnit(HWND& hWnd)
 
 void CNewTaskforce::OnClickDeleteUnit(HWND& hWnd)
 {
-    if (SelectedTaskForceIndex < 0 || SendMessage(hUnitsListBox, LB_GETCARETINDEX, NULL, NULL) < 0)
+    if (CurrentTaskForceID.empty() || SendMessage(hUnitsListBox, LB_GETCARETINDEX, NULL, NULL) < 0)
         return;
     if (ExtConfigs::ConfirmDeleteSubEntries && MessageBox(hWnd,
         Translations::TranslateOrDefault("TaskforceDelUnitWarn", "Are you sure to delete the selected unit(s) from this task force?"),
@@ -850,7 +819,7 @@ void CNewTaskforce::OnClickDeleteUnit(HWND& hWnd)
 
 void CNewTaskforce::OnClickSearchReference(HWND& hWnd)
 {
-    if (SelectedTaskForceIndex < 0)
+    if (CurrentTaskForceID.empty())
         return;
 
     CSearhReference::SetSearchType(2);
@@ -908,4 +877,11 @@ void CNewTaskforce::GetListBoxSels(std::vector<int>& indices)
     {
         indices.clear();
     }
+}
+
+void CNewTaskforce::BindTeam(const Logic::Team* team, const Logic::Changes* changes)
+{
+    if (!m_hwnd) return;
+    if (BindTeamPanel<Logic::TaskForce>(m_hwnd, 7101, 7102, hNewTaskforce, team, changes, CurrentTaskForceID))
+        OnSelchangeTaskforce();
 }

@@ -958,6 +958,36 @@ static void ApplyDarkButtonTheme(HWND button)
         DarkTheme::SubclassDarkGroupBox(button);
 }
 
+static LRESULT CALLBACK ChildDialogSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
+    UINT_PTR subclassId, DWORD_PTR)
+{
+    if (uMsg == WM_NCDESTROY)
+        RemoveWindowSubclass(hWnd, ChildDialogSubclassProc, subclassId);
+
+    if (uMsg == WM_PRINTCLIENT)
+    {
+        RECT client{};
+        if (GetClientRect(hWnd, &client))
+            FillRect(reinterpret_cast<HDC>(wParam), &client, DarkTheme::g_hDarkBackgroundBrush);
+        return 0;
+    }
+
+    if (const LRESULT result = DarkTheme::GenericWindowProcA(hWnd, uMsg, wParam, lParam))
+        return result;
+    return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+}
+
+// Child dialogs have their own background and control-color messages.
+// The top-level dialog's theme alone only styles their descendants.
+void DarkTheme::ApplyChildDialogTheme(HWND page)
+{
+    if (!page || !ExtConfigs::EnableDarkMode) return;
+    SetWindowSubclass(page, ChildDialogSubclassProc, 0, 0);
+    EnableThemeDialogTexture(page, ETDT_DISABLE);
+    SetDarkTheme(page);
+    SubclassAllControls(page);
+}
+
 void DarkTheme::SetDarkTheme(HWND hWndParent)
 {
     if (!ExtConfigs::EnableDarkMode)

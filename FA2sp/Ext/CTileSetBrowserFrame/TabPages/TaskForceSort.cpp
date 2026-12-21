@@ -41,13 +41,13 @@ BOOL TaskforceSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
             if (strlen(pID) && ExtConfigs::InitializeMap)
             {
                 bool Success = false;
-                if (IsWindowVisible(CNewTaskforce::GetHandle()))
+                if (IsWindowVisible(CNewTaskforce::Instance.GetHandle()))
                 {
-                    int idx = SendMessage(CNewTaskforce::hSelectedTaskforce, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(pID));
+                    int idx = SendMessage(CNewTaskforce::Instance.hSelectedTaskforce, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(pID));
                     if (idx != CB_ERR)
                     {
-                        SendMessage(CNewTaskforce::hSelectedTaskforce, CB_SETCURSEL, idx, NULL);
-                        CNewTaskforce::OnSelchangeTaskforce();
+                        SendMessage(CNewTaskforce::Instance.hSelectedTaskforce, CB_SETCURSEL, idx, NULL);
+                        CNewTaskforce::Instance.OnSelchangeTaskforce();
                         Success = true;
                     }
                 }

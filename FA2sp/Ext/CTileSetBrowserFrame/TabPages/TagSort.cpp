@@ -109,17 +109,7 @@ BOOL TagSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
                         }
                     }
                 }
-                if (IsWindowVisible(CNewTeamTypes::GetHandle()))
-                {
-                    int idx = SendMessage(CNewTeamTypes::hSelectedTeam, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(pID));
-                    if (idx != CB_ERR)
-                    {
-                        SendMessage(CNewTeamTypes::hSelectedTeam, CB_SETCURSEL, idx, NULL);
-                        CNewTeamTypes::OnSelchangeTeamtypes();
-                        finished = true;
-                    }
-
-                }
+                if (CNewTeamTypes::Preferred().SelectTeam(pID)) finished = true;
 
             }
             if (finished)

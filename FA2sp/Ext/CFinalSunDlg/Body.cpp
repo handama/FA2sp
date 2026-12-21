@@ -720,33 +720,32 @@ BOOL CFinalSunDlgExt::OnCommandExt(WPARAM wParam, LPARAM lParam)
 		auto pTSB = (CTileSetBrowserFrameExt*)CFinalSunDlg::Instance()->MyViewFrame.pTileSetBrowserFrame;
 		pTSB->OnBNTileManagerClicked();
 	}
-	else if (wmID == 40138)
+	else if (wmID == 40138 || wmID == 41283)
 	{
-		if (CNewTeamTypes::GetHandle() == NULL)
-			CNewTeamTypes::Create((CFinalSunDlg*)this);
+		auto& editor = wmID == 41283 ? CNewTeamTypes::Combined : CNewTeamTypes::Instance;
+		if (!editor.GetHandle())
+			editor.Create((CFinalSunDlg*)this);
 		else
-		{
-			::SendMessage(CNewTeamTypes::GetHandle(), 114514, 0, 0);
-		}
+			::SendMessage(editor.GetHandle(), 114514, 0, 0);
 
 	}
 	else if (wmID == 40139)
 	{
-		if (CNewTaskforce::GetHandle() == NULL)
-			CNewTaskforce::Create((CFinalSunDlg*)this);
+		if (CNewTaskforce::Instance.GetHandle() == NULL)
+			CNewTaskforce::Instance.Create((CFinalSunDlg*)this);
 		else
 		{
-			::SendMessage(CNewTaskforce::GetHandle(), 114514, 0, 0);
+			::SendMessage(CNewTaskforce::Instance.GetHandle(), 114514, 0, 0);
 		}
 
 	}
 	else if (wmID == 40150)
 	{
-		if (CNewScript::GetHandle() == NULL)
-			CNewScript::Create((CFinalSunDlg*)this);
+		if (CNewScript::Instance.GetHandle() == NULL)
+			CNewScript::Instance.Create((CFinalSunDlg*)this);
 		else
 		{
-			::SendMessage(CNewScript::GetHandle(), 114514, 0, 0);
+			::SendMessage(CNewScript::Instance.GetHandle(), 114514, 0, 0);
 		}
 
 	}
@@ -1951,16 +1950,16 @@ BOOL CFinalSunDlgExt::OnCommandExt(WPARAM wParam, LPARAM lParam)
 			::SendMessage(CNewINIEditor::GetHandle(), 114514, 0, 0);
 			return TRUE;
 		}
-		else if (hWnd == CNewScript::GetHandle()) {
-			::SendMessage(CNewScript::GetHandle(), 114514, 0, 0);
+		else if (hWnd == CNewScript::Instance.GetHandle()) {
+			::SendMessage(CNewScript::Instance.GetHandle(), 114514, 0, 0);
 			return TRUE;
 		}
-		else if (hWnd == CNewTaskforce::GetHandle()) {
-			::SendMessage(CNewTaskforce::GetHandle(), 114514, 0, 0);
+		else if (hWnd == CNewTaskforce::Instance.GetHandle()) {
+			::SendMessage(CNewTaskforce::Instance.GetHandle(), 114514, 0, 0);
 			return TRUE;
 		}
-		else if (hWnd == CNewTeamTypes::GetHandle()) {
-			::SendMessage(CNewTeamTypes::GetHandle(), 114514, 0, 0);
+		else if (hWnd == CNewTeamTypes::Instance.GetHandle() || hWnd == CNewTeamTypes::Combined.GetHandle()) {
+			::SendMessage(hWnd, 114514, 0, 0);
 			return TRUE;
 		}
 		else if (hWnd == CSearhReference::GetHandle()) {
@@ -2007,8 +2006,8 @@ BOOL CFinalSunDlgExt::OnCommandExt(WPARAM wParam, LPARAM lParam)
 			::SendMessage(CBatchTrigger::GetHandle(), 114514, 0, 0);
 			return TRUE;
 		}
-		else if (hWnd == CNewTaskforce::GetHandle()) {
-			::SendMessage(CNewTaskforce::GetHandle(), 114514, 0, 0);
+		else if (hWnd == CNewTaskforce::Instance.GetHandle()) {
+			::SendMessage(CNewTaskforce::Instance.GetHandle(), 114514, 0, 0);
 			return TRUE;
 		}
 		else if (hWnd == CNewHouse::GetHandle()) {
@@ -2269,7 +2268,8 @@ BOOL CFinalSunDlgExt::PreTranslateMessageExt(MSG* pMsg)
 		// active window, no matter which control inside it has the focus.
 		if (pMsg->message == WM_SYSKEYDOWN &&
 			(pMsg->wParam == 'X' || pMsg->wParam == 'C' || pMsg->wParam == 'V')) {
-			if (CNewScript::HandleClipboardShortcut(pMsg->wParam) ||
+			if (CNewScript::Combined.HandleClipboardShortcut(pMsg->wParam) ||
+				CNewScript::Instance.HandleClipboardShortcut(pMsg->wParam) ||
 				CNewTrigger::HandleClipboardShortcut(pMsg->wParam)) {
 				return TRUE;
 			}

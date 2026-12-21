@@ -9,8 +9,8 @@
 #include "../../Helpers/MultimapHelper.h"
 #include "../../Helpers/FString.h"
 #include "../Common.h"
+#include "../LogicRowList.h"
 
-// A static window class
 class CNewScript
 {
 public:
@@ -40,110 +40,124 @@ public:
         JumpWaypointExtraParam = 2003,
     };
 
-    static void Create(CFinalSunDlg* pWnd);
+    static CNewScript Instance;
+    static CNewScript Combined;
 
-
-    static HWND GetHandle()
+    bool OwnsParameter(const VirtualComboBoxEx& combo) const
     {
-        return CNewScript::m_hwnd;
+        return &combo == &vcbActionParam || &combo == &vcbActionExtraParam;
     }
-    static bool OnEnterKeyDown(HWND& hWnd);
-    static void OnSelchangeScript(bool edited = false, int specificIdx = -1);
-    static void OnSelchangeActionType(bool edited = false);
-    static void OnSelchangeActionParam(bool edited = false);
-    static void OnSelchangeActionExtraParam(bool edited = false);
-    static void OnSelchangeActionListbox();
-    static void OnClickNewScript();
-    static void SetListBoxSel(int index);
-    static void SetListBoxSels(std::vector<int>& indices);
-    static void GetListBoxSels(std::vector<int>& indices);
-    static void CopySelectedActionsToClipboard(bool cut);
-    static void PasteActionsFromClipboard();
-    static void ExecuteClipboardCommand(WPARAM command);
+    void BindTeam(const Logic::Team* team, const Logic::Changes* changes);
+    void ActivateScriptPath();
+    void Create(CFinalSunDlg* pWnd, HWND container = nullptr);
+
+
+    HWND GetHandle()
+    {
+        return m_hwnd;
+    }
+    bool OnEnterKeyDown(HWND& hWnd);
+    void OnSelchangeScript(bool edited = false, int specificIdx = -1);
+    void OnSelchangeActionType(bool edited = false);
+    void OnSelchangeActionParam(bool edited = false);
+    void OnSelchangeActionExtraParam(bool edited = false);
+    void OnSelchangeActionListbox();
+    void OnClickNewScript();
+    void SetListBoxSel(int index);
+    void SetListBoxSels(std::vector<int>& indices);
+    void GetListBoxSels(std::vector<int>& indices);
+    void CopySelectedActionsToClipboard(bool cut);
+    void PasteActionsFromClipboard();
+    void ExecuteClipboardCommand(WPARAM command);
     // Handles Alt+X / Alt+C / Alt+V when this editor window is active, no matter
     // which of its controls currently owns the keyboard focus.
-    static bool HandleClipboardShortcut(WPARAM vk);
+    bool HandleClipboardShortcut(WPARAM vk);
 
 
 protected:
-    static void Initialize(HWND& hWnd);
-    static void Update(HWND& hWnd);
+    void Initialize(HWND& hWnd);
+    void Update();
 
-    static void OnClickDelScript(HWND& hWnd);
-    static void OnClickCloScript(HWND& hWnd);
-    static void OnClickAddAction(HWND& hWnd);
-    static void OnClickCloneAction(HWND& hWnd);
-    static void OnClickDeleteAction(HWND& hWnd);
-    static void OnClickSearchReference(HWND& hWnd);
-    static void OnClickMoveupAction(HWND& hWnd, bool reverse);
-    static void OnClickJumpButton(bool extra);
-    static void UpdateJumpButtons();
-    static void UpdateActionAndParam(int actionChanged = -1, int listBoxCurChanged = -1, bool changeActionIdx = true);
-    static void UpdateScriptPath();
-    
-    static void Close(HWND& hWnd);
+    void OnClickDelScript(HWND& hWnd);
+    void OnClickCloScript(HWND& hWnd);
+    void OnClickAddAction(HWND& hWnd);
+    void OnClickCloneAction(HWND& hWnd);
+    void OnClickDeleteAction(HWND& hWnd);
+    void OnClickSearchReference(HWND& hWnd);
+    void OnClickMoveupAction(HWND& hWnd, bool reverse);
+    void OnClickJumpButton(bool extra);
+    void UpdateJumpButtons();
+    void UpdateActionAndParam(int actionChanged = -1, int listBoxCurChanged = -1, bool changeActionIdx = true);
+    void UpdateScriptPath();
 
-    static BOOL CALLBACK DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
-    static LRESULT CALLBACK ListBoxSubclassProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
-    static void ListBoxProc(HWND hWnd, WORD nCode, LPARAM lParam);
-    static LRESULT CALLBACK DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
-    static LRESULT CALLBACK DragingDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
+    friend struct EditorWindow;
+    BOOL HandleMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
+    LRESULT ListBoxSubclassProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
+    void ListBoxProc(HWND hWnd, WORD nCode, LPARAM lParam);
+    LRESULT DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
+    LRESULT DragingDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
 
-    static void EditAction(int field, bool edited);
-    static FString GetOneBasedIndex(const FString& key);
+    FString ScriptLabel(const Logic::ScriptLine& line, int index);
+    void EditAction(int field, bool edited);
+    FString GetOneBasedIndex(const FString& key);
 private:
-    static HWND m_hwnd;
-    static CFinalSunDlg* m_parent;
+    // Both editors share one map overlay. A null source means it is off.
+    inline static CNewScript* pathSource = nullptr;
+    static void SetPathSource(CNewScript* source);
+
+    LogicRowList rowList;
+    HWND m_hwnd{};
+    bool IsCombined() const { return this == &Combined; }
+    CFinalSunDlg* m_parent{};
     static CINIExt& map;
     static CINI& fadata;
     static MultimapHelper& rules;
 public:
-    static HWND hSelectedScript;
-    static HWND hNewScript;
-    static HWND hDelScript;
-    static HWND hCloScript;
-    static HWND hAddAction;
-    static HWND hDeleteAction;
-    static HWND hCloneAction;
-    static HWND hName;
-    static HWND hActionsListBox;
-    static HWND hActionType;
-    static HWND hActionParam;
-    static HWND hActionExtraParam;
-    static HWND hDescription;
-    static HWND hMoveUp;
-    static HWND hMoveDown;
-    static HWND hActionParamDes;
-    static HWND hActionExtraParamDes;
-    static HWND hInsert;
-    static HWND hRenderPath;
-    static HWND hSearchReference;
-    static HWND hDragPoint;
-    static HWND hJumpWaypointParam;
-    static HWND hJumpWaypointExtraParam;
-    static FString CurrentScriptID;
-    static FMap<bool> ActionHasExtraParam;
-    static FMap<bool> ActionIsStringParam;
+    HWND hSelectedScript{};
+    HWND hNewScript{};
+    HWND hDelScript{};
+    HWND hCloScript{};
+    HWND hAddAction{};
+    HWND hDeleteAction{};
+    HWND hCloneAction{};
+    HWND hName{};
+    HWND hActionsListBox{};
+    HWND hActionType{};
+    HWND hActionParam{};
+    HWND hActionExtraParam{};
+    HWND hDescription{};
+    HWND hMoveUp{};
+    HWND hMoveDown{};
+    HWND hActionParamDes{};
+    HWND hActionExtraParamDes{};
+    HWND hInsert{};
+    HWND hSearchReference{};
+    HWND hDragPoint{};
+    HWND hJumpWaypointParam{};
+    HWND hJumpWaypointExtraParam{};
+    FString CurrentScriptID;
+    FMap<bool> ActionHasExtraParam;
+    FMap<bool> ActionIsStringParam;
 private:
-    static int SelectedScriptIndex;
+    int SelectedScriptIndex = -1;
 
-    static VirtualComboBoxEx vcbSelectedScript;
-    static VirtualComboBoxEx vcbActionType;
-    static VirtualComboBoxEx vcbActionParam;
-    static VirtualComboBoxEx vcbActionExtraParam;
+    VirtualComboBoxEx vcbSelectedScript;
+    VirtualComboBoxEx vcbActionType;
+    VirtualComboBoxEx vcbActionParam;
+    VirtualComboBoxEx vcbActionExtraParam;
 
-    static bool ParamAutodrop[2];
-    static ParamType ActionParamType[2];
-    static RECT ParamComboRect[2];
-    static bool bInsert;
-    static bool AutoChangeName;
-    static WNDPROC OriginalListBoxProc;
-    static WNDPROC OrigDragDotProc;
-    static WNDPROC OrigDragingDotProc;
-    static bool m_dragging;
-    static POINT m_dragOffset;
-    static HWND m_hDragGhost;
-    static TargetHighlighter hl;
-    static TransparencyHelper m_transparency;
+    bool ParamAutodrop[2]{};
+    ParamType ActionParamType[2]{};
+    RECT ParamComboRect[2]{};
+    bool bInsert{};
+    bool AutoChangeName{};
+    WNDPROC OriginalListBoxProc{};
+    WNDPROC OrigDragDotProc{};
+    WNDPROC OrigDragingDotProc{};
+    bool m_dragging{};
+    POINT m_dragOffset{};
+    HWND m_hDragGhost{};
+    TargetHighlighter hl;
+    TransparencyHelper m_transparency;
 };
 

@@ -878,16 +878,7 @@ void CNewAITrigger::OnClickTurnToTeam(int index)
     if (team.empty() || team == "<none>")
         return;
 
-    if (CNewTeamTypes::GetHandle() == NULL)
-        CNewTeamTypes::Create(m_parent);
-
-    auto dlg = GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::SelectedTeam);
-    auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(team));
-    if (idx == CB_ERR)
-        return;
-    SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-    CNewTeamTypes::OnSelchangeTeamtypes();
-    SetWindowPos(CNewTeamTypes::GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    CNewTeamTypes::JumpToTeam(m_parent, team);
 }
 
 void CNewAITrigger::OnClickDelAITrigger()

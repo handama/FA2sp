@@ -44,19 +44,7 @@ BOOL TeamSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
             auto& pID = data->param;
             if (strlen(pID) && ExtConfigs::InitializeMap)
             {
-                bool Success = false;
-                if (IsWindowVisible(CNewTeamTypes::GetHandle()))
-                {
-                    int idx = SendMessage(CNewTeamTypes::hSelectedTeam, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(pID));
-                    if (idx != CB_ERR)
-                    {
-                        SendMessage(CNewTeamTypes::hSelectedTeam, CB_SETCURSEL, idx, NULL);
-                        CNewTeamTypes::OnSelchangeTeamtypes();
-                        Success = true;
-                    }
-
-                }
-                return Success;
+                return CNewTeamTypes::Preferred().SelectTeam(pID);
             }
         }
         break;

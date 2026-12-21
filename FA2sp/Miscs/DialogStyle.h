@@ -82,6 +82,7 @@ public:
     static LRESULT WINAPI GenericWindowProcA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
     static LRESULT WINAPI HandleCustomDraw(LPARAM lParam);
     static void SetDarkTheme(HWND hWndParent);
+    static void ApplyChildDialogTheme(HWND page);
     static bool ApplyNativeControlTheme(HWND control);
     static void InitDarkThemeBrushes();
     static void CleanupDarkThemeBrushes();

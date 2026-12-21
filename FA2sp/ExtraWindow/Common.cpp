@@ -503,17 +503,18 @@ void ExtraWindow::LoadParam_Waypoints(VirtualComboBoxEx& vcb)
 
 void ExtraWindow::LoadParam_ActionList(VirtualComboBoxEx& vcb)
 {
+    auto& editor = CNewScript::Combined.OwnsParameter(vcb) ? CNewScript::Combined : CNewScript::Instance;
     FString key;
     FString text;
     for (int i = 0; i < 50; i++)
     {
         key.Format("%d", i);
-        auto value = map.GetString(CNewScript::CurrentScriptID, key.c_str());
+        auto value = map.GetString(editor.CurrentScriptID, key.c_str());
         auto atoms = FString::SplitString(value, 1);
         key.Format("%d", i + 1);
         if (value != "")
         {
-            if (CNewScript::ActionHasExtraParam[atoms[0]])
+            if (editor.ActionHasExtraParam[atoms[0]])
             {
                 int param = atoi(atoms[1]);
                 int high = param / 0x10000;

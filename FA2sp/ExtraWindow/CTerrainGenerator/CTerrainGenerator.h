@@ -477,8 +477,6 @@ private:
     static CINIExt& map;
     static MultimapHelper& rules;
     static FMap<std::shared_ptr<TerrainGeneratorPreset>> TerrainGeneratorPresets;
-    static LRESULT CALLBACK TabPageSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
-        UINT_PTR subclassId, DWORD_PTR refData);
     static TransparencyHelper m_transparency;
 
 public:

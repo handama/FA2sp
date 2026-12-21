@@ -265,6 +265,18 @@
     <ClInclude Include="FA2sp\ExtraWindow\CNewTeamTypes\CNewTeamTypes.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="FA2sp\ExtraWindow\CNewTeamTypes\TeamPanel.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <None Include="FA2sp\ExtraWindow\CNewTeamTypes\TeamControls.rc2">
+      <Filter>头文件</Filter>
+    </None>
+    <ClInclude Include="FA2sp\LogicObjects\TeamLinks.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\ExtraWindow\EditorWindow.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="FA2sp\ExtraWindow\CNewScript\CNewScript.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -1234,6 +1246,9 @@
       <Filter>资源文件</Filter>
     </ResourceCompile>
     <ResourceCompile Include="FA2sp\ExtraWindow\CNewTeamTypes\CNewTeamTypes.rc">
+      <Filter>资源文件</Filter>
+    </ResourceCompile>
+    <ResourceCompile Include="FA2sp\ExtraWindow\CNewTeamTypes\CCombinedTeamEditor.rc">
       <Filter>资源文件</Filter>
     </ResourceCompile>
     <ResourceCompile Include="FA2sp\ExtraWindow\CNewScript\CNewScript.rc">

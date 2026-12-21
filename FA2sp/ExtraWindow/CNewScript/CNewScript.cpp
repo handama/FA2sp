@@ -24,77 +24,32 @@
 #include "../CNewTeamTypes/CNewTeamTypes.h"
 #include "../CNewLocalVariables/CNewLocalVariables.h"
 
-HWND CNewScript::m_hwnd;
-CFinalSunDlg* CNewScript::m_parent;
+#include "../EditorWindow.h"
+#include "../CNewTeamTypes/TeamPanel.h"
+
+CNewScript CNewScript::Instance;
+CNewScript CNewScript::Combined;
 CINIExt& CNewScript::map = CINIExt::CurrentDocument;
 CINI& CNewScript::fadata = CINI::FAData;
 MultimapHelper& CNewScript::rules = Variables::RulesMap;
 
-VirtualComboBoxEx CNewScript::vcbSelectedScript;
-VirtualComboBoxEx CNewScript::vcbActionType;
-VirtualComboBoxEx CNewScript::vcbActionParam;
-VirtualComboBoxEx CNewScript::vcbActionExtraParam;
-
-HWND CNewScript::hSelectedScript;
-HWND CNewScript::hNewScript;
-HWND CNewScript::hDelScript;
-HWND CNewScript::hCloScript;
-HWND CNewScript::hAddAction;
-HWND CNewScript::hDeleteAction;
-HWND CNewScript::hCloneAction;
-HWND CNewScript::hName;
-HWND CNewScript::hActionsListBox;
-HWND CNewScript::hActionType;
-HWND CNewScript::hActionParam;
-HWND CNewScript::hActionExtraParam;
-HWND CNewScript::hDescription;
-HWND CNewScript::hMoveUp;
-HWND CNewScript::hMoveDown;
-HWND CNewScript::hActionParamDes;
-HWND CNewScript::hActionExtraParamDes;
-HWND CNewScript::hInsert;
-HWND CNewScript::hRenderPath;
-HWND CNewScript::hSearchReference;
-HWND CNewScript::hJumpWaypointParam;
-HWND CNewScript::hJumpWaypointExtraParam;
-
-int CNewScript::SelectedScriptIndex = -1;
-FString CNewScript::CurrentScriptID;
-FMap<bool> CNewScript::ActionHasExtraParam;
-FMap<bool> CNewScript::ActionIsStringParam;
-bool CNewScript::ParamAutodrop[2];
-ParamType CNewScript::ActionParamType[2];
-RECT CNewScript::ParamComboRect[2];
-bool CNewScript::bInsert;
-bool CNewScript::AutoChangeName = false;
-WNDPROC CNewScript::OriginalListBoxProc;
-HWND CNewScript::hDragPoint;
-WNDPROC CNewScript::OrigDragDotProc;
-WNDPROC CNewScript::OrigDragingDotProc;
-bool CNewScript::m_dragging = false;
-POINT CNewScript::m_dragOffset{};
-HWND CNewScript::m_hDragGhost = nullptr;
-TargetHighlighter CNewScript::hl;
-TransparencyHelper CNewScript::m_transparency;
-
-void CNewScript::Create(CFinalSunDlg* pWnd)
+void CNewScript::Create(CFinalSunDlg* pWnd, HWND container)
 {
     m_parent = pWnd;
-    m_hwnd = CreateDialog(
+    m_hwnd = CreateDialogParam(
         static_cast<HINSTANCE>(FA2sp::hInstance),
-        MAKEINTRESOURCE(306),
-        pWnd->GetSafeHwnd(),
-        CNewScript::DlgProc
+        MAKEINTRESOURCE(IsCombined() ? 7302 : 306),
+        container ? container : pWnd->GetSafeHwnd(),
+        EditorWindow::Dialog<CNewScript>, reinterpret_cast<LPARAM>(this)
     );
 
-    if (m_hwnd)
-        ShowWindow(m_hwnd, SW_SHOW);
-    else
+    if (!m_hwnd)
     {
         Logger::Error("Failed to create CNewScript.\n");
         m_parent = NULL;
         return;
     }
+    EditorWindow::ShowPopup(m_hwnd);
 }
 
 void CNewScript::Initialize(HWND& hWnd)
@@ -106,7 +61,7 @@ void CNewScript::Initialize(HWND& hWnd)
     auto Translate = [&hWnd, &buffer](int nIDDlgItem, const char* pLabelName)
         {
             HWND hTarget = GetDlgItem(hWnd, nIDDlgItem);
-            if (Translations::GetTranslationItem(pLabelName, buffer))
+            if (hTarget && Translations::GetTranslationItem(pLabelName, buffer))
                 SetWindowText(hTarget, buffer);
         };
 
@@ -129,6 +84,7 @@ void CNewScript::Initialize(HWND& hWnd)
     Translate(6306, "ScriptTypesMoveDown");
     Translate(6307, "ScriptTypesRenderPath");
     Translate(1999, "SearchReferenceTitle");
+    if (IsCombined()) Translate(50701, "ScriptTypesTitle");
 
     hSelectedScript = GetDlgItem(hWnd, Controls::SelectedScript);
     hNewScript = GetDlgItem(hWnd, Controls::NewScript);
@@ -165,7 +121,7 @@ void CNewScript::Initialize(HWND& hWnd)
     hActionParamDes = GetDlgItem(hWnd, Controls::ActionParamDes);
     hActionExtraParamDes = GetDlgItem(hWnd, Controls::ActionExtraParamDes);
     hInsert = GetDlgItem(hWnd, Controls::Insert);
-    hRenderPath = GetDlgItem(hWnd, Controls::RenderPath);
+    CheckDlgButton(hWnd, Controls::RenderPath, pathSource ? BST_CHECKED : BST_UNCHECKED);
     hSearchReference = GetDlgItem(hWnd, Controls::SearchReference);
     hDragPoint = GetDlgItem(hWnd, Controls::DragPoint);
     hJumpWaypointParam = GetDlgItem(hWnd, Controls::JumpWaypointParam);
@@ -173,23 +129,25 @@ void CNewScript::Initialize(HWND& hWnd)
     ShowWindow(hJumpWaypointParam, SW_HIDE);
     ShowWindow(hJumpWaypointExtraParam, SW_HIDE);
     bInsert = false;
-    CIsoViewExt::DrawScriptPath = false;
 
     ExtraWindow::SetEditControlFontSize(hDescription, 1.3f);
     int tabstops[2] = { 80, 100 };
     SendMessage(hActionsListBox, LB_SETTABSTOPS, 2, (LPARAM)&tabstops);
 
     if (hActionsListBox)
-        OriginalListBoxProc = (WNDPROC)SetWindowLongPtr(hActionsListBox, GWLP_WNDPROC, (LONG_PTR)ListBoxSubclassProc);
+        OriginalListBoxProc = EditorWindow::Subclass<&CNewScript::ListBoxSubclassProc>(hActionsListBox, this);
 
     if (hDragPoint)
     {
-        OrigDragDotProc = (WNDPROC)SetWindowLongPtr(hDragPoint, GWLP_WNDPROC, (LONG_PTR)DragDotProc);
+        OrigDragDotProc = EditorWindow::Subclass<&CNewScript::DragDotProc>(hDragPoint, this);
     }
 
-    vcbSelectedScript.Attach(hSelectedScript, false);
-    vcbSelectedScript.BindEditor(SelectedScriptIndex, [] { OnSelchangeScript(); });
-    vcbSelectedScript.EnableSortMenu("ComboSort.ScriptEditor.SelectedScript", "SortByLabelName.Script");
+    if (!IsCombined())
+    {
+        vcbSelectedScript.Attach(hSelectedScript, false);
+        vcbSelectedScript.BindEditor(SelectedScriptIndex, [this] { OnSelchangeScript(); });
+        vcbSelectedScript.EnableSortMenu("ComboSort.ScriptEditor.SelectedScript", "SortByLabelName.Script");
+    }
     vcbActionType.Attach(hActionType);
     vcbActionType.SetAutoSearchRestriction(&ExtConfigs::SearchCombobox_AllowNonParams);
     vcbActionParam.Attach(hActionParam);
@@ -201,27 +159,22 @@ void CNewScript::Initialize(HWND& hWnd)
     hl.SetBorderThickness(3);
     hl.SetBorderRadius(0);
 
-    Update(hWnd);
+    Update();
 }
 
-void CNewScript::Update(HWND& hWnd)
+void CNewScript::Update()
 {
-    ShowWindow(m_hwnd, SW_SHOW);
-    SetWindowPos(m_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-
-
+    if (!IsCombined())
+    {
+        ExtraWindow::SortTeams(vcbSelectedScript, "ScriptTypes", SelectedScriptIndex);
+        int count = SendMessage(hSelectedScript, CB_GETCOUNT, NULL, NULL);
+        if (SelectedScriptIndex < 0)
+            SelectedScriptIndex = 0;
+        if (SelectedScriptIndex > count - 1)
+            SelectedScriptIndex = count - 1;
+        SendMessage(hSelectedScript, CB_SETCURSEL, SelectedScriptIndex, NULL);
+    }
     int idx = 0;
-    
-    ExtraWindow::SortTeams(vcbSelectedScript, "ScriptTypes", SelectedScriptIndex);
-
-    int count = SendMessage(hSelectedScript, CB_GETCOUNT, NULL, NULL);
-    if (SelectedScriptIndex < 0)
-        SelectedScriptIndex = 0;
-    if (SelectedScriptIndex > count - 1)
-        SelectedScriptIndex = count - 1;
-    SendMessage(hSelectedScript, CB_SETCURSEL, SelectedScriptIndex, NULL);
-    
-    idx = 0;
     ExtraWindow::ClearComboKeepText(hActionType);
     if (auto pSection = fadata.GetSection(ExtraWindow::GetTranslatedSectionName("ScriptsRA2")))
     {
@@ -270,25 +223,10 @@ void CNewScript::Update(HWND& hWnd)
         }
     }
 
-    OnSelchangeScript();
+    if (!IsCombined()) OnSelchangeScript();
 }
 
-void CNewScript::Close(HWND& hWnd)
-{
-    if (CIsoViewExt::DrawScriptPath)
-    {
-        CIsoViewExt::DrawScriptPath = false;
-        ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->GetSafeHwnd(), 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
-        CFinalSunDlg::Instance->MyViewFrame.Minimap.RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
-    }
-
-    EndDialog(hWnd, NULL);
-
-    CNewScript::m_hwnd = NULL;
-    CNewScript::m_parent = NULL;
-}
-
-LRESULT CALLBACK CNewScript::DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+LRESULT CNewScript::DragDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message)
     {
@@ -350,7 +288,7 @@ LRESULT CALLBACK CNewScript::DragDotProc(HWND hWnd, UINT message, WPARAM wParam,
                     ExtraWindow::SetTriggerColor(CurrentScriptID, cc.rgbResult);                
                     InvalidateRect(hDragPoint, nullptr, TRUE);            
 
-                    vcbSelectedScript.SetItemColors(SelectedScriptIndex, cc.rgbResult);
+                    if (!IsCombined()) vcbSelectedScript.SetItemColors(SelectedScriptIndex, cc.rgbResult);
                 }
 			}     
             return 0;
@@ -359,6 +297,7 @@ LRESULT CALLBACK CNewScript::DragDotProc(HWND hWnd, UINT message, WPARAM wParam,
     }
     case WM_LBUTTONDOWN:
     {
+        if (IsCombined()) return 0;
         if (CurrentScriptID != "")
         {
             m_dragging = true;
@@ -385,7 +324,7 @@ LRESULT CALLBACK CNewScript::DragDotProc(HWND hWnd, UINT message, WPARAM wParam,
 
             if (m_hDragGhost)
             {
-                OrigDragingDotProc = (WNDPROC)SetWindowLongPtr(m_hDragGhost, GWLP_WNDPROC, (LONG_PTR)DragingDotProc);
+                OrigDragingDotProc = EditorWindow::Subclass<&CNewScript::DragingDotProc>(m_hDragGhost, this);
                 SetLayeredWindowAttributes(m_hDragGhost, 0, 200, LWA_ALPHA);
                 ShowWindow(m_hDragGhost, SW_SHOW);
             }
@@ -477,13 +416,13 @@ LRESULT CALLBACK CNewScript::DragDotProc(HWND hWnd, UINT message, WPARAM wParam,
             switch (target.type)
             {
             case DropType::TeamEditorScript:
-                if (CNewTeamTypes::CurrentTeamID != "")
+                if (auto* team = CNewTeamTypes::FromControl(target.hWnd); team && !team->CurrentTeamID.empty())
                 {
                     auto idx = ExtraWindow::FindCBStringExactStart(target.hWnd, scriptID);
                     if (idx != CB_ERR)
                     {
                         SendMessage(target.hWnd, CB_SETCURSEL, idx, NULL);
-                        CNewTeamTypes::OnSelchangeScript();
+                        team->OnSelchangeScript();
                     }
                 }
                 break;
@@ -503,7 +442,7 @@ LRESULT CALLBACK CNewScript::DragDotProc(HWND hWnd, UINT message, WPARAM wParam,
     );
 }
 
-LRESULT CALLBACK CNewScript::DragingDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+LRESULT CNewScript::DragingDotProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message)
     {
@@ -542,7 +481,7 @@ LRESULT CALLBACK CNewScript::DragingDotProc(HWND hWnd, UINT message, WPARAM wPar
     );
 }
 
-LRESULT CALLBACK CNewScript::ListBoxSubclassProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+LRESULT CNewScript::ListBoxSubclassProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message)
     {
@@ -608,13 +547,15 @@ LRESULT CALLBACK CNewScript::ListBoxSubclassProc(HWND hWnd, UINT message, WPARAM
     return CallWindowProc(OriginalListBoxProc, hWnd, message, wParam, lParam);
 }
 
-BOOL CALLBACK CNewScript::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
+BOOL CNewScript::HandleMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
     TempValueHolder<HWND> origin(VirtualComboBoxEx::EditingWindow, hWnd);
     switch (Msg)
     {
     case WM_ACTIVATE:
     {
+        if (LOWORD(wParam) == WA_INACTIVE) break;
+        ActivateScriptPath();
         if (SelectedScriptIndex >= 0 && SelectedScriptIndex < SendMessage(hSelectedScript, CB_GETCOUNT, NULL, NULL))
         {
             if (CTriggerAnnotation::GetHandle())
@@ -635,7 +576,7 @@ BOOL CALLBACK CNewScript::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lPa
     case WM_INITDIALOG:
     {
         CNewScript::Initialize(hWnd);
-        m_transparency.Init(hWnd, "ScriptEditorOpacity");
+        if (!IsCombined()) m_transparency.Init(hWnd, "ScriptEditorOpacity");
         return TRUE;
     }
     case WM_SHOWWINDOW:
@@ -646,7 +587,7 @@ BOOL CALLBACK CNewScript::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lPa
     }
     case WM_COMMAND:
     {
-        if (m_transparency.HandleMessage(hWnd, Msg, wParam, lParam, "ScriptEditorOpacity"))
+        if (!IsCombined() && m_transparency.HandleMessage(hWnd, Msg, wParam, lParam, "ScriptEditorOpacity"))
             return TRUE;
         WORD ID = LOWORD(wParam);
         WORD CODE = HIWORD(wParam);
@@ -698,7 +639,7 @@ BOOL CALLBACK CNewScript::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lPa
         case Controls::Name:
             if (CODE == EN_CHANGE && !AutoChangeName)
             {
-                if (SelectedScriptIndex < 0)
+                if (CurrentScriptID.empty())
                     break;
                 char buffer[512]{ 0 };
                 GetWindowText(hName, buffer, 511);
@@ -729,16 +670,7 @@ BOOL CALLBACK CNewScript::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lPa
             break;
         case Controls::RenderPath:
             if (CODE == BN_CLICKED)
-            {
-                CIsoViewExt::DrawScriptPath = SendMessage(hRenderPath, BM_GETCHECK, 0, 0);
-                if (CIsoViewExt::DrawScriptPath)
-                    UpdateScriptPath();
-                else
-                {
-                    ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->GetSafeHwnd(), 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
-                    CFinalSunDlg::Instance->MyViewFrame.Minimap.RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
-                }
-            }        
+                SetPathSource(IsDlgButtonChecked(hWnd, Controls::RenderPath) == BST_CHECKED ? this : nullptr);
             break;
         case Controls::JumpWaypointParam:
             if (CODE == BN_CLICKED)
@@ -755,21 +687,26 @@ BOOL CALLBACK CNewScript::DlgProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lPa
     }
     case WM_CLOSE:
     {
-        CNewScript::Close(hWnd);
+        DestroyWindow(hWnd);
         return TRUE;
+    }
+    case WM_DESTROY:
+    {
+        if (pathSource == this)
+        {
+            auto& other = IsCombined() ? Instance : Combined;
+            SetPathSource(other.GetHandle() ? &other : nullptr);
+        }
+        break;
     }
     case 114514: // used for update
     {
-        Update(hWnd);
-        return TRUE;
-    }
-    case WM_MEASUREITEM:
-    {
-        VirtualComboBoxEx::SetWindowHeight(hWnd, lParam);
+        EditorWindow::ShowPopup(hWnd);
+        Update();
         return TRUE;
     }
     default:
-        if (m_transparency.HandleMessage(hWnd, Msg, wParam, lParam, "ScriptEditorOpacity"))
+        if (!IsCombined() && m_transparency.HandleMessage(hWnd, Msg, wParam, lParam, "ScriptEditorOpacity"))
             return TRUE;
         break;
     }
@@ -804,8 +741,12 @@ FString CNewScript::GetOneBasedIndex(const FString& key)
 
 void CNewScript::OnSelchangeActionListbox()
 {
-    if (SelectedScriptIndex < 0 || SendMessage(hActionsListBox, LB_GETCARETINDEX, NULL, NULL) < 0 || SendMessage(hActionsListBox, LB_GETCOUNT, NULL, NULL) <= 0)
+    if (CurrentScriptID.empty() || SendMessage(hActionsListBox, LB_GETCARETINDEX, NULL, NULL) < 0 || SendMessage(hActionsListBox, LB_GETCOUNT, NULL, NULL) <= 0)
     {
+        SetWindowText(hActionParamDes, Translations::TranslateOrDefault("ScriptTypesActionParam", "Parameter"));
+        SetWindowText(hActionExtraParamDes, Translations::TranslateOrDefault("ScriptTypesExtraParam", "Extra parameter"));
+        EnableWindow(hActionParam, FALSE);
+        EnableWindow(hActionExtraParam, FALSE);
         vcbActionParam.EnableSortMenu(nullptr);
         vcbActionExtraParam.EnableSortMenu(nullptr);
         SendMessage(hActionType, CB_SETCURSEL, -1, NULL);
@@ -827,29 +768,29 @@ void CNewScript::OnSelchangeActionListbox()
     UpdateActionAndParam(-1, idx);
 }
 
+FString CNewScript::ScriptLabel(const Logic::ScriptLine& line, int index)
+{
+    const FString action = std::to_string(line.Action);
+    FString text = "[" + FString(std::to_string(index + 1)) + "] : " + action + " - ";
+    if (!CNewScript::ActionHasExtraParam[action]) text += line.Argument;
+    else if (CNewScript::ActionIsStringParam[action])
+        text += "(" + line.Argument + ", " + line.Extra.value_or("") + ")";
+    else
+    {
+        FString pair;
+        pair.Format("(%d, %d)", LOWORD(line.Number), HIWORD(line.Number));
+        text += pair;
+    }
+    auto description = FString::GetParam(CINI::FAData->GetString(
+        ExtraWindow::GetTranslatedSectionName("ScriptsRA2"), action,
+        action + " - MISSING,0,1,0,MISSING"), 0);
+    FString::TrimIndexElse(description);
+    FString::TrimIndexElse(description);
+    return text + "\t" + description;
+}
+
 namespace
 {
-    FString ScriptLabel(const Logic::ScriptLine& line, int index)
-    {
-        const FString action = std::to_string(line.Action);
-        FString text = "[" + FString(std::to_string(index + 1)) + "] : " + action + " - ";
-        if (!CNewScript::ActionHasExtraParam[action]) text += line.Argument;
-        else if (CNewScript::ActionIsStringParam[action])
-            text += "(" + line.Argument + ", " + line.Extra.value_or("") + ")";
-        else
-        {
-            FString pair;
-            pair.Format("(%d, %d)", LOWORD(line.Number), HIWORD(line.Number));
-            text += pair;
-        }
-        auto description = FString::GetParam(CINI::FAData->GetString(
-            ExtraWindow::GetTranslatedSectionName("ScriptsRA2"), action,
-            action + " - MISSING,0,1,0,MISSING"), 0);
-        FString::TrimIndexElse(description);
-        FString::TrimIndexElse(description);
-        return text + "\t" + description;
-    }
-
     template<class Fn> void EditScriptLines(const FString& id, Fn edit)
     {
         Logic::Modify<Logic::Script>(id, [&](auto& script) {
@@ -934,58 +875,48 @@ void CNewScript::EditAction(int field, bool edited)
 
 void CNewScript::OnSelchangeScript(bool edited, int specificIdx)
 {
-    auto clear = []()
+    Logic::Ptr selectedObject;
+    if (IsCombined())
+        selectedObject = Logic::Get<Logic::Script>(CurrentScriptID);
+    else
     {
-        vcbActionParam.EnableSortMenu(nullptr);
-        vcbActionExtraParam.EnableSortMenu(nullptr);
-        SendMessage(hActionType, CB_SETCURSEL, -1, NULL);
-        SendMessage(hActionParam, CB_SETCURSEL, -1, NULL);
-        SendMessage(hActionExtraParam, CB_SETCURSEL, -1, NULL);
-        SendMessage(hDescription, WM_SETTEXT, 0, (LPARAM)"");
-		AutoChangeName = true;
-		SendMessage(hName, WM_SETTEXT, 0, (LPARAM)"");
-		AutoChangeName = false;
-        CNewScript::ActionParamType[0] = ParamType::None;
-        CNewScript::ActionParamType[1] = ParamType::None;
-        CNewScript::UpdateJumpButtons();
-        while (SendMessage(hActionsListBox, LB_DELETESTRING, 0, NULL) != CB_ERR);
-    };
-
-    SelectedScriptIndex = SendMessage(hSelectedScript, CB_GETCURSEL, NULL, NULL);
-    if (SelectedScriptIndex < 0 || SelectedScriptIndex >= SendMessage(hSelectedScript, CB_GETCOUNT, NULL, NULL))
+        SelectedScriptIndex = SendMessage(hSelectedScript, CB_GETCURSEL, 0, 0);
+        if (SelectedScriptIndex >= 0)
+            selectedObject = Logic::Current().Resolve(vcbSelectedScript.ObjectAt(SelectedScriptIndex));
+    }
+    InvalidateRect(hDragPoint, nullptr, TRUE);
+    if (!selectedObject)
     {
-        clear();
-        CurrentScriptID = "";
-        InvalidateRect(hDragPoint, nullptr, TRUE);
+        SelectedScriptIndex = -1;
+        CurrentScriptID.clear();
+        AutoChangeName = true;
+        SetWindowText(hName, "");
+        AutoChangeName = false;
+        SendMessage(hActionsListBox, LB_RESETCONTENT, 0, 0);
+        OnSelchangeActionListbox();
+        UpdateScriptPath();
         return;
     }
+    CurrentScriptID = selectedObject->ID;
 
-    auto selectedObject = Logic::Current().Resolve(vcbSelectedScript.ObjectAt(SelectedScriptIndex));
-    if (!selectedObject) return;
-    const FString pID = selectedObject->ID;
-
-    CurrentScriptID = pID;
-    InvalidateRect(hDragPoint, nullptr, TRUE);
-
-    if (CTriggerAnnotation::GetHandle())
+    if (!IsCombined() && CTriggerAnnotation::GetHandle())
     {
         CTriggerAnnotation::Type = AnnoScript;
         CTriggerAnnotation::ID = CurrentScriptID;
         ::SendMessage(CTriggerAnnotation::GetHandle(), 114515, 0, 0);
     }
-    if (CSearhReference::bFollowActiveWindow && CSearhReference::GetHandle())
+    if (!IsCombined() && CSearhReference::bFollowActiveWindow && CSearhReference::GetHandle())
     {
         CSearhReference::SetSearchType(2);
         CSearhReference::SetSearchID(CurrentScriptID);
         ::SendMessage(CSearhReference::GetHandle(), 114515, 0, 0);
     }
 
-    static LogicRowList rowList;
     const auto script = std::static_pointer_cast<Logic::Script>(selectedObject);
     AutoChangeName = true;
     SendMessage(hName, WM_SETTEXT, 0, (LPARAM)script->Name);
     AutoChangeName = false;
-    rowList.Fill(hActionsListBox, script->Id, script->Lines, 50, specificIdx, ScriptLabel);
+    rowList.Fill(hActionsListBox, script->Id, script->Lines, 50, specificIdx, [this](const auto& line, int i) { return ScriptLabel(line, i); });
 
     OnSelchangeActionListbox();
 
@@ -994,6 +925,7 @@ void CNewScript::OnSelchangeScript(bool edited, int specificIdx)
 
 void CNewScript::OnClickNewScript()
 {
+    if (IsCombined()) return EditTeamLink<Logic::Script>(TeamPanelAction::Create);
     auto value = CMapDataExt::GetAvailableIndex(EIndexType::Script);
     FString buffer2;
 
@@ -1014,6 +946,7 @@ void CNewScript::OnClickNewScript()
 
 void CNewScript::OnClickDelScript(HWND& hWnd)
 {
+    if (IsCombined()) return EditTeamLink<Logic::Script>(TeamPanelAction::Delete);
     if (SelectedScriptIndex < 0)
         return;
 
@@ -1037,6 +970,7 @@ void CNewScript::OnClickDelScript(HWND& hWnd)
 
 void CNewScript::OnClickCloScript(HWND& hWnd)
 {
+    if (IsCombined()) return EditTeamLink<Logic::Script>(TeamPanelAction::Clone);
     if (SelectedScriptIndex < 0)
         return;
     if (SendMessage(hSelectedScript, CB_GETCOUNT, NULL, NULL) > 0 && SelectedScriptIndex >= 0)
@@ -1053,7 +987,7 @@ void CNewScript::OnClickCloScript(HWND& hWnd)
 
 void CNewScript::OnClickAddAction(HWND& hWnd)
 {
-    if (SelectedScriptIndex < 0)
+    if (CurrentScriptID.empty())
         return;
     int count = SendMessage(hActionsListBox, LB_GETCOUNT, 0, NULL);
     if (count >= 50)
@@ -1065,12 +999,11 @@ void CNewScript::OnClickAddAction(HWND& hWnd)
         if (index <= rows.size()) rows.insert(rows.begin() + index, Logic::ScriptLine{index, 0, "0"});
     });
     OnSelchangeScript(false, index);
-    UpdateScriptPath();
 }
 
 void CNewScript::OnClickCloneAction(HWND& hWnd)
 {
-    if (SelectedScriptIndex < 0) return;
+    if (CurrentScriptID.empty()) return;
     std::vector<int> selected;
     if (bInsert) selected.push_back((int)SendMessage(hActionsListBox, LB_GETCARETINDEX, 0, 0));
     else GetListBoxSels(selected);
@@ -1089,12 +1022,11 @@ void CNewScript::OnClickCloneAction(HWND& hWnd)
     if (copies.empty()) return;
     OnSelchangeScript(false, copies.front());
     SetListBoxSels(copies);
-    UpdateScriptPath();
 }
 
 void CNewScript::OnClickDeleteAction(HWND& hWnd)
 {
-    if (SelectedScriptIndex < 0 || SendMessage(hActionsListBox, LB_GETCARETINDEX, NULL, NULL) < 0)
+    if (CurrentScriptID.empty() || SendMessage(hActionsListBox, LB_GETCARETINDEX, NULL, NULL) < 0)
         return;
     if (ExtConfigs::ConfirmDeleteSubEntries && MessageBox(hWnd,
         Translations::TranslateOrDefault("ScriptDelActionWarn", "Are you sure to delete the selected action line(s) from this script?"),
@@ -1107,12 +1039,11 @@ void CNewScript::OnClickDeleteAction(HWND& hWnd)
     if (curSels.empty()) return;
     DeleteScriptLines(CurrentScriptID, curSels);
     OnSelchangeScript(false, curSels.front());
-    UpdateScriptPath();
 }
 
 void CNewScript::OnClickMoveupAction(HWND& hWnd, bool reverse)
 {
-    if (SelectedScriptIndex < 0)
+    if (CurrentScriptID.empty())
         return;
 
     std::vector<int> sels;
@@ -1155,8 +1086,6 @@ void CNewScript::OnClickMoveupAction(HWND& hWnd, bool reverse)
 
     OnSelchangeScript(false, sels.front());
     SetListBoxSels(sels);
-
-    UpdateScriptPath();
 }
 
 void CNewScript::UpdateActionAndParam(int actionChanged, int listBoxCurChanged, bool changeActionIdx)
@@ -1178,7 +1107,7 @@ void CNewScript::UpdateActionAndParam(int actionChanged, int listBoxCurChanged, 
     CNewScript::ActionParamType[0] = ParamType::None;
     CNewScript::ActionParamType[1] = ParamType::None;
     bool paramLoaded[2]{};
-    auto loadParameter = [&paramLoaded](int index, const FString& type)
+    auto loadParameter = [this, &paramLoaded](int index, const FString& type)
     {
         auto& combo = index == 0 ? vcbActionParam : vcbActionExtraParam;
         ExtraWindow::LoadParams(combo, type);
@@ -1362,14 +1291,48 @@ void CNewScript::UpdateActionAndParam(int actionChanged, int listBoxCurChanged, 
     UpdateJumpButtons();
 }
 
+namespace
+{
+    void RedrawScriptPathViews()
+    {
+        if (ExtConfigs::IsQuitingProgram) return;
+        auto& frame = CFinalSunDlg::Instance->MyViewFrame;
+        ::RedrawWindow(frame.pIsoView->GetSafeHwnd(), nullptr, nullptr, RDW_UPDATENOW | RDW_INVALIDATE);
+        frame.Minimap.RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+    }
+}
+
+void CNewScript::SetPathSource(CNewScript* source)
+{
+    if (pathSource == source) return;
+    pathSource = source;
+    CIsoViewExt::DrawScriptPath = source != nullptr;
+    for (auto* editor : { &Instance, &Combined })
+        if (editor->GetHandle())
+            CheckDlgButton(editor->GetHandle(), Controls::RenderPath, source ? BST_CHECKED : BST_UNCHECKED);
+
+    if (source)
+        source->UpdateScriptPath();
+    else
+    {
+        CIsoViewExt::ScriptPath.clear();
+        RedrawScriptPathViews();
+    }
+}
+
+void CNewScript::ActivateScriptPath()
+{
+    if (pathSource && m_hwnd) SetPathSource(this);
+}
+
 void CNewScript::UpdateScriptPath()
 {
-    if (!CIsoViewExt::DrawScriptPath) return;
+    // A background refresh of the other editor must not replace the preview.
+    if (pathSource != this) return;
     CIsoViewExt::ScriptPath.clear();
     auto script = Logic::Get<Logic::Script>(CurrentScriptID);
-    if (!script) return;
     std::set<int> jumpLines;
-    for (int i = 0; i >= 0 && i < script->Lines.size() && i < 50; ++i)
+    for (int i = 0; script && i >= 0 && i < script->Lines.size() && i < 50; ++i)
     {
         const auto& line = script->Lines[i];
         const FString action = std::to_string(line.Action);
@@ -1412,13 +1375,12 @@ void CNewScript::UpdateScriptPath()
             }
         }
     }
-    ::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->GetSafeHwnd(), 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
-    CFinalSunDlg::Instance->MyViewFrame.Minimap.RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+    RedrawScriptPathViews();
 }
 
 void CNewScript::OnClickSearchReference(HWND& hWnd)
 {
-    if (SelectedScriptIndex < 0)
+    if (CurrentScriptID.empty())
         return;
 
     CSearhReference::SetSearchType(2);
@@ -1485,33 +1447,23 @@ void CNewScript::OnClickJumpButton(bool extra)
     }
     else if (type == ParamType::Team)
     {
-        if (CNewTeamTypes::GetHandle() == NULL)
-            CNewTeamTypes::Create(m_parent);
-
         auto atoms = FString::SplitString(value, 1, " - ");
-        auto ID = atoms[1];
-        auto dlg = GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::SelectedTeam);
-        auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(ID));
-        if (idx == CB_ERR)
-            return;
-        SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-        CNewTeamTypes::OnSelchangeTeamtypes();
-        SetWindowPos(CNewTeamTypes::GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        if (atoms.size() > 1) CNewTeamTypes::JumpToTeam(m_parent, atoms[1]);
     }
     else if (type == ParamType::Script)
     {
-        if (CNewScript::GetHandle() == NULL)
-            CNewScript::Create(m_parent);
+        if (CNewScript::Instance.GetHandle() == NULL)
+            CNewScript::Instance.Create(m_parent);
             
         auto atoms = FString::SplitString(value, 1, " - ");
         auto ID = atoms[1];
-        auto dlg = GetDlgItem(CNewScript::GetHandle(), CNewScript::Controls::SelectedScript);
+        auto dlg = GetDlgItem(CNewScript::Instance.GetHandle(), CNewScript::Controls::SelectedScript);
         auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(ID));
         if (idx == CB_ERR)
             return;
         SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-        CNewScript::OnSelchangeScript();
-        SetWindowPos(CNewScript::GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        CNewScript::Instance.OnSelchangeScript();
+        SetWindowPos(CNewScript::Instance.GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     }
     else if (type == ParamType::LocalVariable)
     {
@@ -1704,7 +1656,7 @@ void CNewScript::ExecuteClipboardCommand(WPARAM command)
 
 void CNewScript::CopySelectedActionsToClipboard(bool cut)
 {
-    if (SelectedScriptIndex < 0 || CurrentScriptID.empty())
+    if (CurrentScriptID.empty())
         return;
 
     std::vector<int> sels;
@@ -1742,12 +1694,11 @@ void CNewScript::CopySelectedActionsToClipboard(bool cut)
 
     DeleteScriptLines(CurrentScriptID, sels);
     OnSelchangeScript(false, sels.front());
-    UpdateScriptPath();
 }
 
 void CNewScript::PasteActionsFromClipboard()
 {
-    if (SelectedScriptIndex < 0 || CurrentScriptID.empty())
+    if (CurrentScriptID.empty())
         return;
 
     std::vector<FString> entries;
@@ -1798,5 +1749,11 @@ void CNewScript::PasteActionsFromClipboard()
 
     SetListBoxSels(newSels);
     OnSelchangeActionListbox();
-    UpdateScriptPath();
+}
+
+void CNewScript::BindTeam(const Logic::Team* team, const Logic::Changes* changes)
+{
+    if (!m_hwnd) return;
+    if (BindTeamPanel<Logic::Script>(m_hwnd, 7201, 7202, hNewScript, team, changes, CurrentScriptID))
+        OnSelchangeScript();
 }

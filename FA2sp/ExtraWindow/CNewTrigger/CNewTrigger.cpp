@@ -934,7 +934,8 @@ LRESULT CALLBACK CNewTrigger::HandleDragDot(HWND hWnd, UINT msg, WPARAM wParam, 
                             if (idx != CB_ERR)
                             {
                                 SendMessage(target.hWnd, CB_SETCURSEL, idx, NULL);
-                                CNewTeamTypes::OnSelchangeTag();
+                                if (auto* team = CNewTeamTypes::FromControl(target.hWnd))
+                                    team->OnSelchangeTag();
                             }
                         }
                         break;
@@ -3969,16 +3970,7 @@ void CNewTrigger::OnClickParamJump(bool isEvent, int index)
     else if (type == ParamType::Team)
     {
         FString::TrimIndex(value);
-        if (CNewTeamTypes::GetHandle() == NULL)
-            CNewTeamTypes::Create(m_parent);
-
-        auto dlg = GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::SelectedTeam);
-        auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(value));
-        if (idx == CB_ERR)
-            return;
-        SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-        CNewTeamTypes::OnSelchangeTeamtypes();
-        SetWindowPos(CNewTeamTypes::GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        CNewTeamTypes::JumpToTeam(m_parent, value);
     }
     else if (type == ParamType::Tag)
     {
@@ -3996,30 +3988,30 @@ void CNewTrigger::OnClickParamJump(bool isEvent, int index)
     else if (type == ParamType::Script)
     {
         FString::TrimIndex(value);
-        if (CNewScript::GetHandle() == NULL)
-            CNewScript::Create(m_parent);
+        if (CNewScript::Instance.GetHandle() == NULL)
+            CNewScript::Instance.Create(m_parent);
 
-        auto dlg = GetDlgItem(CNewScript::GetHandle(), CNewScript::Controls::SelectedScript);
+        auto dlg = GetDlgItem(CNewScript::Instance.GetHandle(), CNewScript::Controls::SelectedScript);
         auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(value));
         if (idx == CB_ERR)
             return;
         SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-        CNewScript::OnSelchangeScript();
-        SetWindowPos(CNewScript::GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        CNewScript::Instance.OnSelchangeScript();
+        SetWindowPos(CNewScript::Instance.GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     }
     else if (type == ParamType::Taskforce)
     {
         FString::TrimIndex(value);
-        if (CNewTaskforce::GetHandle() == NULL)
-        CNewTaskforce::Create(m_parent);
+        if (CNewTaskforce::Instance.GetHandle() == NULL)
+        CNewTaskforce::Instance.Create(m_parent);
 
-        auto dlg = GetDlgItem(CNewTaskforce::GetHandle(), CNewTaskforce::Controls::SelectedTaskforce);
+        auto dlg = GetDlgItem(CNewTaskforce::Instance.GetHandle(), CNewTaskforce::Controls::SelectedTaskforce);
         auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(value));
         if (idx == CB_ERR)
             return;
         SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-        CNewTaskforce::OnSelchangeTaskforce();
-        SetWindowPos(CNewTaskforce::GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        CNewTaskforce::Instance.OnSelchangeTaskforce();
+        SetWindowPos(CNewTaskforce::Instance.GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     }
     else if (type == ParamType::CSF)
     {

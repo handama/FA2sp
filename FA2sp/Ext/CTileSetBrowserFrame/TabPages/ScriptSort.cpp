@@ -42,13 +42,13 @@ BOOL ScriptSort::OnNotify(LPNMTREEVIEW lpNmTreeView)
             if (strlen(pID) && ExtConfigs::InitializeMap )//&& valid)
             {
                 bool Success = false;
-                if (IsWindowVisible(CNewScript::GetHandle()))
+                if (IsWindowVisible(CNewScript::Instance.GetHandle()))
                 {
-                    int idx = SendMessage(CNewScript::hSelectedScript, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(pID));
+                    int idx = SendMessage(CNewScript::Instance.hSelectedScript, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(pID));
                     if (idx != CB_ERR)
                     {
-                        SendMessage(CNewScript::hSelectedScript, CB_SETCURSEL, idx, NULL);
-                        CNewScript::OnSelchangeScript();
+                        SendMessage(CNewScript::Instance.hSelectedScript, CB_SETCURSEL, idx, NULL);
+                        CNewScript::Instance.OnSelchangeScript();
                         Success = true;
                     }
                 }

@@ -194,6 +194,7 @@ DEFINE_HOOK(43209D, CFinalSunDlg_Update_TranslateMenuItems, A)
     translateMenuItem(40139, "Menu.Edit.Taskforces");
     translateMenuItem(40150, "Menu.Edit.Scripts");
     translateMenuItem(40138, "Menu.Edit.Teams");
+    translateMenuItem(41283, "Menu.Edit.CombinedTeam");
     translateMenuItem(40156, "Menu.Edit.AITriggers");
     translateMenuItem(40048, "Menu.Edit.AITriggerEnable");
     translateMenuItem(40160, "Menu.Edit.LocalVariables");

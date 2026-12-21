@@ -721,18 +721,7 @@ bool CMapValidatorExt::JumpToObject(const ValidatorJumpTarget& target)
 	{
 	case ValidatorJumpType::Team:
 	{
-		if (CNewTeamTypes::GetHandle() == NULL)
-			CNewTeamTypes::Create(CFinalSunDlg::Instance);
-
-		auto dlg = ::GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::SelectedTeam);
-		auto index = ::SendMessage(dlg, CB_FINDSTRINGEXACT, 0, (LPARAM)ExtraWindow::GetTeamDisplayName(id).c_str());
-		if (index == CB_ERR)
-			return false;
-
-		::SendMessage(dlg, CB_SETCURSEL, index, NULL);
-		CNewTeamTypes::OnSelchangeTeamtypes();
-		::SetWindowPos(CNewTeamTypes::GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-		return true;
+		return CNewTeamTypes::JumpToTeam(CFinalSunDlg::Instance, id);
 	}
 
 	case ValidatorJumpType::Trigger:
@@ -771,33 +760,33 @@ bool CMapValidatorExt::JumpToObject(const ValidatorJumpTarget& target)
 
 	case ValidatorJumpType::Taskforce:
 	{
-		if (CNewTaskforce::GetHandle() == NULL)
-			CNewTaskforce::Create(CFinalSunDlg::Instance);
+		if (CNewTaskforce::Instance.GetHandle() == NULL)
+			CNewTaskforce::Instance.Create(CFinalSunDlg::Instance);
 
-		auto dlg = ::GetDlgItem(CNewTaskforce::GetHandle(), CNewTaskforce::Controls::SelectedTaskforce);
+		auto dlg = ::GetDlgItem(CNewTaskforce::Instance.GetHandle(), CNewTaskforce::Controls::SelectedTaskforce);
 		auto index = ::SendMessage(dlg, CB_FINDSTRINGEXACT, 0, (LPARAM)ExtraWindow::GetTeamDisplayName(id).c_str());
 		if (index == CB_ERR)
 			return false;
 
 		::SendMessage(dlg, CB_SETCURSEL, index, NULL);
-		CNewTaskforce::OnSelchangeTaskforce();
-		::SetWindowPos(CNewTaskforce::GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+		CNewTaskforce::Instance.OnSelchangeTaskforce();
+		::SetWindowPos(CNewTaskforce::Instance.GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
 		return true;
 	}
 
 	case ValidatorJumpType::Script:
 	{
-		if (CNewScript::GetHandle() == NULL)
-			CNewScript::Create(CFinalSunDlg::Instance);
+		if (CNewScript::Instance.GetHandle() == NULL)
+			CNewScript::Instance.Create(CFinalSunDlg::Instance);
 
-		auto dlg = ::GetDlgItem(CNewScript::GetHandle(), CNewScript::Controls::SelectedScript);
+		auto dlg = ::GetDlgItem(CNewScript::Instance.GetHandle(), CNewScript::Controls::SelectedScript);
 		auto index = ::SendMessage(dlg, CB_FINDSTRINGEXACT, 0, (LPARAM)ExtraWindow::GetTeamDisplayName(id).c_str());
 		if (index == CB_ERR)
 			return false;
 
 		::SendMessage(dlg, CB_SETCURSEL, index, NULL);
-		CNewScript::OnSelchangeScript();
-		::SetWindowPos(CNewScript::GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+		CNewScript::Instance.OnSelchangeScript();
+		::SetWindowPos(CNewScript::Instance.GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
 		return true;
 	}
 

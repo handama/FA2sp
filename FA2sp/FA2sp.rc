@@ -31,6 +31,7 @@ BEGIN
     "R",            40168,                  VIRTKEY, ALT, CONTROL, NOINVERT
     "S",            40158,                  VIRTKEY, ALT, CONTROL, NOINVERT
     "E",            40138,                  VIRTKEY, CONTROL, NOINVERT
+    "E",            41283,                  VIRTKEY, SHIFT, CONTROL, NOINVERT
     "J",            40156,                  VIRTKEY, CONTROL, NOINVERT
     "K",            40048,                  VIRTKEY, CONTROL, NOINVERT
     "Q",            40160,                  VIRTKEY, CONTROL, NOINVERT

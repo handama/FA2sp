@@ -46,6 +46,7 @@ POPUP "Edit"
 	MENUITEM "Taskforces\tCtrl+T",  40139
 	MENUITEM "Scripts\tCtrl+Shift+C",  40150
 	MENUITEM "Teams\tCtrl+E",  40138
+	MENUITEM "Combined Team Editor\tCtrl+Shift+E", 41283
 	MENUITEM SEPARATOR
 	MENUITEM "AI Triggers\tCtrl+J",  40156
 	MENUITEM "AI Trigger enabling\tCtrl+K",  40048

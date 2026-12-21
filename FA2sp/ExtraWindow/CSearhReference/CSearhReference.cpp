@@ -275,16 +275,7 @@ void CSearhReference::OnSelchangeListbox(HWND hWnd)
         }
         else if (data == 3)
         {
-            if (CNewTeamTypes::GetHandle() == NULL)
-                CNewTeamTypes::Create(m_parent);
-
-            auto dlg = GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::SelectedTeam);
-            auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(ID));
-            if (idx == CB_ERR)
-                return;
-            SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-            CNewTeamTypes::OnSelchangeTeamtypes();
-            SetWindowPos(CNewTeamTypes::GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            CNewTeamTypes::JumpToTeam(m_parent, ID);
         }
         else if (data == 4)
         {
@@ -300,31 +291,22 @@ void CSearhReference::OnSelchangeListbox(HWND hWnd)
         }
         else if (data == 5)
         {
-            if (CNewTeamTypes::GetHandle() == NULL)
-                CNewTeamTypes::Create(m_parent);
-
-            auto dlg = GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::SelectedTeam);
-            auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(ID));
-            if (idx == CB_ERR)
-                return;
-            SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-            CNewTeamTypes::OnSelchangeTeamtypes();
-            SetWindowPos(CNewTeamTypes::GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            CNewTeamTypes::JumpToTeam(m_parent, ID);
         }
         else if (data >= 5000 && data < 5050)
         {
-            if (CNewScript::GetHandle() == NULL)
-                CNewScript::Create(m_parent);
+            if (CNewScript::Instance.GetHandle() == NULL)
+                CNewScript::Instance.Create(m_parent);
 
-            auto dlg = GetDlgItem(CNewScript::GetHandle(), CNewScript::Controls::SelectedScript);
+            auto dlg = GetDlgItem(CNewScript::Instance.GetHandle(), CNewScript::Controls::SelectedScript);
             auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(ID));
             if (idx == CB_ERR)
                 return;
             SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-            CNewScript::OnSelchangeScript();
-            CNewScript::SetListBoxSel(data - 5000);
-            CNewScript::OnSelchangeActionListbox();
-            SetWindowPos(CNewScript::GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            CNewScript::Instance.OnSelchangeScript();
+            CNewScript::Instance.SetListBoxSel(data - 5000);
+            CNewScript::Instance.OnSelchangeActionListbox();
+            SetWindowPos(CNewScript::Instance.GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
         }
         else if (data >= 262144)
         {
@@ -340,16 +322,7 @@ void CSearhReference::OnSelchangeListbox(HWND hWnd)
     }
     else
     {
-        if (CNewTeamTypes::GetHandle() == NULL)
-            CNewTeamTypes::Create(m_parent);
-
-        auto dlg = GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::SelectedTeam);
-        auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTeamDisplayName(ID));
-        if (idx == CB_ERR)
-            return;
-        SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-        CNewTeamTypes::OnSelchangeTeamtypes();
-        SetWindowPos(CNewTeamTypes::GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        CNewTeamTypes::JumpToTeam(m_parent, ID);
     }
 }
 

@@ -4683,19 +4683,22 @@ void CMapDataExt::RefreshAllWindows()
 	{
 		::SendMessage(CNewHouse::GetHandle(), 114514, 0, 0);
 	}
-	if (CNewTeamTypes::GetHandle())
+	if (CNewTeamTypes::Combined.GetHandle())
+		::SendMessage(CNewTeamTypes::Combined.GetHandle(), 114514, 0, 0);
+
+	if (CNewTeamTypes::Instance.GetHandle())
 	{
-		::SendMessage(CNewTeamTypes::GetHandle(), 114514, 0, 0);
+		::SendMessage(CNewTeamTypes::Instance.GetHandle(), 114514, 0, 0);
 	}
 
-	if (CNewTaskforce::GetHandle())
+	if (CNewTaskforce::Instance.GetHandle())
 	{
-		::SendMessage(CNewTaskforce::GetHandle(), 114514, 0, 0);
+		::SendMessage(CNewTaskforce::Instance.GetHandle(), 114514, 0, 0);
 	}
 
-	if (CNewScript::GetHandle())
+	if (CNewScript::Instance.GetHandle())
 	{
-		::SendMessage(CNewScript::GetHandle(), 114514, 0, 0);
+		::SendMessage(CNewScript::Instance.GetHandle(), 114514, 0, 0);
 	}
 	if (CMiscSettings::NewSpecialFlags.m_hWnd) {
 		CMiscSettings::InitNewSpecialFlags();

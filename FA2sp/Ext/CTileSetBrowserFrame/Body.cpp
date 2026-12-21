@@ -129,33 +129,33 @@ BOOL CTileSetBrowserFrameExt::PreTranslateMessageExt(MSG* pMsg)
 		}
 		if (nID == (UINT)TeamSort::MenuItem::AddTrigger)
 		{
-			if (IsWindowVisible(CNewTeamTypes::GetHandle()))
+			if (IsWindowVisible(CNewTeamTypes::Preferred().GetHandle()))
 			{
 				TeamSort::CreateFromTeamSort = true;
 				TeamSort::Instance.Menu_AddTrigger();
-				CNewTeamTypes::OnClickNewTeam();
+				CNewTeamTypes::Preferred().OnClickNewTeam();
 				TeamSort::CreateFromTeamSort = false;
 				return TRUE;
 			}
 		}
 		if (nID == (UINT)ScriptSort::MenuItem::AddTrigger)
 		{
-			if (IsWindowVisible(CNewScript::GetHandle()))
+			if (IsWindowVisible(CNewScript::Instance.GetHandle()))
 			{
 				ScriptSort::CreateFromScriptSort = true;
 				ScriptSort::Instance.Menu_AddTrigger();
-				CNewScript::OnClickNewScript();
+				CNewScript::Instance.OnClickNewScript();
 				ScriptSort::CreateFromScriptSort = false;
 				return TRUE;
 			}
 		}
 		if (nID == (UINT)TaskforceSort::MenuItem::AddTrigger)
 		{
-			if (IsWindowVisible(CNewTaskforce::GetHandle()))
+			if (IsWindowVisible(CNewTaskforce::Instance.GetHandle()))
 			{
 				TaskforceSort::CreateFromTaskForceSort = true;
 				TaskforceSort::Instance.Menu_AddTrigger();
-				CNewTaskforce::OnClickNewTaskforce();
+				CNewTaskforce::Instance.OnClickNewTaskforce();
 				TaskforceSort::CreateFromTaskForceSort = false;
 				return TRUE;
 			}

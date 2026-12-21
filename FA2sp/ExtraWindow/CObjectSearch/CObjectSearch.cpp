@@ -489,56 +489,56 @@ void CObjectSearch::ListBoxProc(HWND hWnd, WORD nCode, LPARAM lParam)
             }
             else if (CObjectSearch::bTeamType)
             {
-                if (IsWindowVisible(CNewTeamTypes::GetHandle()))
+                if (IsWindowVisible(CNewTeamTypes::Preferred().GetHandle()))
                 {
-                    auto dlg = GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::SelectedTeam);
+                    auto dlg = GetDlgItem(CNewTeamTypes::Preferred().GetHandle(), CNewTeamTypes::Controls::SelectedTeam);
                     auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, (LPARAM)CObjectSearch::ListBoxTexts[SendMessage(hListBox, LB_GETCURSEL, NULL, NULL)]);
                     if (idx == CB_ERR)
                         break;
                     SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-                    CNewTeamTypes::OnSelchangeTeamtypes();
+                    CNewTeamTypes::Preferred().OnSelchangeTeamtypes();
                 }
             }
             else if (CObjectSearch::bTaskForce)
             {
-                if (IsWindowVisible(CNewTaskforce::GetHandle()))
+                if (IsWindowVisible(CNewTaskforce::Instance.GetHandle()))
                 {
-                    auto dlg = GetDlgItem(CNewTaskforce::GetHandle(), CNewTaskforce::Controls::SelectedTaskforce);
+                    auto dlg = GetDlgItem(CNewTaskforce::Instance.GetHandle(), CNewTaskforce::Controls::SelectedTaskforce);
                     auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, (LPARAM)CObjectSearch::ListBoxTexts[SendMessage(hListBox, LB_GETCURSEL, NULL, NULL)]);
                     if (idx == CB_ERR)
                         break;
                     SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-                    CNewTaskforce::OnSelchangeTaskforce();
+                    CNewTaskforce::Instance.OnSelchangeTaskforce();
                 }
-                else if (IsWindowVisible(CNewTeamTypes::GetHandle()))
+                else if (IsWindowVisible(CNewTeamTypes::Preferred().GetHandle()))
                 {
-                    auto dlg = GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::Taskforce);
+                    auto dlg = GetDlgItem(CNewTeamTypes::Preferred().GetHandle(), CNewTeamTypes::Controls::Taskforce);
                     auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, (LPARAM)CObjectSearch::ListBoxTexts[SendMessage(hListBox, LB_GETCURSEL, NULL, NULL)]);
                     if (idx == CB_ERR)
                         break;
                     SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-                    CNewTeamTypes::OnSelchangeTaskForce();
+                    CNewTeamTypes::Preferred().OnSelchangeTaskForce();
                 }
             }
             else if (CObjectSearch::bScript)
             {
-                if (IsWindowVisible(CNewScript::GetHandle()))
+                if (IsWindowVisible(CNewScript::Instance.GetHandle()))
                 {
-                    auto dlg = GetDlgItem(CNewScript::GetHandle(), CNewScript::Controls::SelectedScript);
+                    auto dlg = GetDlgItem(CNewScript::Instance.GetHandle(), CNewScript::Controls::SelectedScript);
                     auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, (LPARAM)CObjectSearch::ListBoxTexts[SendMessage(hListBox, LB_GETCURSEL, NULL, NULL)]);
                     if (idx == CB_ERR)
                         break;
                     SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-                    CNewScript::OnSelchangeScript();
+                    CNewScript::Instance.OnSelchangeScript();
                 }
-                else if (IsWindowVisible(CNewTeamTypes::GetHandle()))
+                else if (IsWindowVisible(CNewTeamTypes::Preferred().GetHandle()))
                 {
-                    auto dlg = GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::Script);
+                    auto dlg = GetDlgItem(CNewTeamTypes::Preferred().GetHandle(), CNewTeamTypes::Controls::Script);
                     auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, (LPARAM)CObjectSearch::ListBoxTexts[SendMessage(hListBox, LB_GETCURSEL, NULL, NULL)]);
                     if (idx == CB_ERR)
                         break;
                     SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-                    CNewTeamTypes::OnSelchangeScript();
+                    CNewTeamTypes::Preferred().OnSelchangeScript();
                 }
             }
             else if (CObjectSearch::bAITrigger)
@@ -573,7 +573,7 @@ void CObjectSearch::ListBoxProc(HWND hWnd, WORD nCode, LPARAM lParam)
                 }
                 if (!IsWindowVisible(propertyDlg))
                 {
-                    propertyDlg = CNewTeamTypes::GetHandle();
+                    propertyDlg = CNewTeamTypes::Preferred().GetHandle();
                     if (propertyDlg)
                         refresh = true;
                 }
@@ -586,7 +586,7 @@ void CObjectSearch::ListBoxProc(HWND hWnd, WORD nCode, LPARAM lParam)
                 if (idx == CB_ERR)
                     break;
                 cTrigger.SetCurSel(idx);
-                if (refresh) CNewTeamTypes::OnSelchangeTag();
+                if (refresh) CNewTeamTypes::Preferred().OnSelchangeTag();
                 if (refresh2) CFinalSunDlg::Instance->Tags.OnCBCurrentTagSelectedChanged();
             }
 
@@ -938,14 +938,14 @@ void CObjectSearch::OnSearchButtonUp(HWND hWnd)
                 SendMessage(hListBox, LB_SETCURSEL, 0, NULL);
             if (CObjectSearch::ListBoxTexts.size() == 1)
             {
-                if (IsWindowVisible(CNewTeamTypes::GetHandle()))
+                if (IsWindowVisible(CNewTeamTypes::Preferred().GetHandle()))
                 {
-                    auto dlg = GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::SelectedTeam);
+                    auto dlg = GetDlgItem(CNewTeamTypes::Preferred().GetHandle(), CNewTeamTypes::Controls::SelectedTeam);
                     auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, (LPARAM)CObjectSearch::ListBoxTexts[0]);
                     if (idx == CB_ERR)
                         return;
                     SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-                    CNewTeamTypes::OnSelchangeTeamtypes();
+                    CNewTeamTypes::Preferred().OnSelchangeTeamtypes();
                 }
             }
         }
@@ -956,23 +956,23 @@ void CObjectSearch::OnSearchButtonUp(HWND hWnd)
                 SendMessage(hListBox, LB_SETCURSEL, 0, NULL);
             if (CObjectSearch::ListBoxTexts.size() == 1)
             {
-                if (IsWindowVisible(CNewTaskforce::GetHandle()))
+                if (IsWindowVisible(CNewTaskforce::Instance.GetHandle()))
                 {
-                    auto dlg = GetDlgItem(CNewTaskforce::GetHandle(), CNewTaskforce::Controls::SelectedTaskforce);
+                    auto dlg = GetDlgItem(CNewTaskforce::Instance.GetHandle(), CNewTaskforce::Controls::SelectedTaskforce);
                     auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, (LPARAM)CObjectSearch::ListBoxTexts[0]);
                     if (idx == CB_ERR)
                         return;
                     SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-                    CNewTaskforce::OnSelchangeTaskforce();
+                    CNewTaskforce::Instance.OnSelchangeTaskforce();
                 }
-                else if (IsWindowVisible(CNewTeamTypes::GetHandle()))
+                else if (IsWindowVisible(CNewTeamTypes::Preferred().GetHandle()))
                 {
-                    auto dlg = GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::Taskforce);
+                    auto dlg = GetDlgItem(CNewTeamTypes::Preferred().GetHandle(), CNewTeamTypes::Controls::Taskforce);
                     auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, (LPARAM)CObjectSearch::ListBoxTexts[0]);
                     if (idx == CB_ERR)
                         return;
                     SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-                    CNewTeamTypes::OnSelchangeTaskForce();
+                    CNewTeamTypes::Preferred().OnSelchangeTaskForce();
                 }
             }
         }
@@ -983,23 +983,23 @@ void CObjectSearch::OnSearchButtonUp(HWND hWnd)
                 SendMessage(hListBox, LB_SETCURSEL, 0, NULL);
             if (CObjectSearch::ListBoxTexts.size() == 1)
             {
-                if (IsWindowVisible(CNewScript::GetHandle()))
+                if (IsWindowVisible(CNewScript::Instance.GetHandle()))
                 {
-                    auto dlg = GetDlgItem(CNewScript::GetHandle(), CNewScript::Controls::SelectedScript);
+                    auto dlg = GetDlgItem(CNewScript::Instance.GetHandle(), CNewScript::Controls::SelectedScript);
                     auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, (LPARAM)CObjectSearch::ListBoxTexts[0]);
                     if (idx == CB_ERR)
                         return;
                     SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-                    CNewScript::OnSelchangeScript();
+                    CNewScript::Instance.OnSelchangeScript();
                 }
-                else if (IsWindowVisible(CNewTeamTypes::GetHandle()))
+                else if (IsWindowVisible(CNewTeamTypes::Preferred().GetHandle()))
                 {
-                    auto dlg = GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::Script);
+                    auto dlg = GetDlgItem(CNewTeamTypes::Preferred().GetHandle(), CNewTeamTypes::Controls::Script);
                     auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, (LPARAM)CObjectSearch::ListBoxTexts[0]);
                     if (idx == CB_ERR)
                         return;
                     SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-                    CNewTeamTypes::OnSelchangeScript();
+                    CNewTeamTypes::Preferred().OnSelchangeScript();
                 }
             }
         }
@@ -1045,7 +1045,7 @@ void CObjectSearch::OnSearchButtonUp(HWND hWnd)
                 }
                 if (!IsWindowVisible(propertyDlg))
                 {
-                    propertyDlg = CNewTeamTypes::GetHandle();
+                    propertyDlg = CNewTeamTypes::Preferred().GetHandle();
                     if (propertyDlg)
                         refresh = true;
                 }
@@ -1058,7 +1058,7 @@ void CObjectSearch::OnSearchButtonUp(HWND hWnd)
                 if (idx == CB_ERR)
                     return;
                 cTrigger.SetCurSel(idx);
-                if (refresh) CNewTeamTypes::OnSelchangeTag();
+                if (refresh) CNewTeamTypes::Preferred().OnSelchangeTag();
                 if (refresh2) CFinalSunDlg::Instance->Tags.OnCBCurrentTagSelectedChanged();
             }
         }
@@ -1306,10 +1306,10 @@ void CObjectSearch::SearchTriggerParam(HWND hWnd, const char* source)
 
 void CObjectSearch::SearchTeamType(HWND hWnd, const char* source)
 {
-    if (IsWindowVisible(CNewTeamTypes::GetHandle()))
+    if (IsWindowVisible(CNewTeamTypes::Preferred().GetHandle()))
     {
         LabelMatcher matcher(source, bExactMatch);
-        auto dlg = GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::SelectedTeam);
+        auto dlg = GetDlgItem(CNewTeamTypes::Preferred().GetHandle(), CNewTeamTypes::Controls::SelectedTeam);
         char buffer[512]{ 0 };
 
         for (int i = 0; i < SendMessage(dlg, CB_GETCOUNT, 0, 0); i++)
@@ -1339,10 +1339,10 @@ void CObjectSearch::SearchTeamType(HWND hWnd, const char* source)
 
 void CObjectSearch::SearchTaskForce(HWND hWnd, const char* source)
 {
-    if (IsWindowVisible(CNewTaskforce::GetHandle()))
+    if (IsWindowVisible(CNewTaskforce::Instance.GetHandle()))
     {
         LabelMatcher matcher(source, bExactMatch);
-        auto dlg = GetDlgItem(CNewTaskforce::GetHandle(), CNewTaskforce::Controls::SelectedTaskforce);
+        auto dlg = GetDlgItem(CNewTaskforce::Instance.GetHandle(), CNewTaskforce::Controls::SelectedTaskforce);
         char buffer[512]{ 0 };
 
         for (int i = 0; i < SendMessage(dlg, CB_GETCOUNT, 0, 0); i++)
@@ -1366,10 +1366,10 @@ void CObjectSearch::SearchTaskForce(HWND hWnd, const char* source)
             }
         }
     }
-    else if (IsWindowVisible(CNewTeamTypes::GetHandle()))
+    else if (IsWindowVisible(CNewTeamTypes::Preferred().GetHandle()))
     {
         LabelMatcher matcher(source, bExactMatch);
-        auto dlg = GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::Taskforce);
+        auto dlg = GetDlgItem(CNewTeamTypes::Preferred().GetHandle(), CNewTeamTypes::Controls::Taskforce);
         char buffer[512]{ 0 };
 
         for (int i = 0; i < SendMessage(dlg, CB_GETCOUNT, 0, 0); i++)
@@ -1398,10 +1398,10 @@ void CObjectSearch::SearchTaskForce(HWND hWnd, const char* source)
 
 void CObjectSearch::SearchScript(HWND hWnd, const char* source)
 {
-    if (IsWindowVisible(CNewScript::GetHandle()))
+    if (IsWindowVisible(CNewScript::Instance.GetHandle()))
     {
         LabelMatcher matcher(source, bExactMatch);
-        auto dlg = GetDlgItem(CNewScript::GetHandle(), CNewScript::Controls::SelectedScript);
+        auto dlg = GetDlgItem(CNewScript::Instance.GetHandle(), CNewScript::Controls::SelectedScript);
         char buffer[512]{ 0 };
 
         for (int i = 0; i < SendMessage(dlg, CB_GETCOUNT, 0, 0); i++)
@@ -1425,10 +1425,10 @@ void CObjectSearch::SearchScript(HWND hWnd, const char* source)
             }
         }
     }
-    else if (IsWindowVisible(CNewTeamTypes::GetHandle()))
+    else if (IsWindowVisible(CNewTeamTypes::Preferred().GetHandle()))
     {
         LabelMatcher matcher(source, bExactMatch);
-        auto dlg = GetDlgItem(CNewTeamTypes::GetHandle(), CNewTeamTypes::Controls::Script);
+        auto dlg = GetDlgItem(CNewTeamTypes::Preferred().GetHandle(), CNewTeamTypes::Controls::Script);
         char buffer[512]{ 0 };
 
         for (int i = 0; i < SendMessage(dlg, CB_GETCOUNT, 0, 0); i++)
@@ -1468,7 +1468,7 @@ void CObjectSearch::SearchInfoTag(HWND hWnd, const char* source)
     if (!propertyDlg)
         propertyDlg = CFinalSunDlg::Instance->Tags;
     if (!IsWindowVisible(propertyDlg))
-        propertyDlg = CNewTeamTypes::GetHandle();
+        propertyDlg = CNewTeamTypes::Preferred().GetHandle();
     if (!IsWindowVisible(propertyDlg))
         return;
 

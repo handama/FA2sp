@@ -10,6 +10,7 @@
 #include "../Ext/CTileSetBrowserFrame/TabPages/ScriptSort.h"
 #include "../Ext/CTileSetBrowserFrame/TabPages/TaskForceSort.h"
 #include "../Ext/CTileSetBrowserFrame/TabPages/WaypointSort.h"
+#include "../ExtraWindow/CNewTeamTypes/CNewTeamTypes.h"
 #include "LogicHost.h"
 #include "References.h"
 
@@ -109,6 +110,7 @@ namespace Logic
         void Changed(const Changes& changes)
         {
             VirtualComboBoxEx::LogicChanged(changes);
+            CNewTeamTypes::RefreshPanels(&changes);
             unsigned views = 0;
             for (const auto& [key, change] : changes)
             {

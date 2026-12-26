@@ -4359,6 +4359,54 @@ CRect CIsoViewExt::GetVisibleIsoViewRect()
     return destRect;
 }
 
+static void DrawSelectionPolygon(HDC hDC, const RECT& rect)
+{
+    const auto& vertices = MultiSelection::Polygon.Vertices();
+    if (vertices.empty() || !MultiSelection::IsPolygonMode() || CIsoViewExt::RenderingMap)
+        return;
+
+    auto line = [&](MapCoord a, MapCoord b, int color)
+    {
+        if (ExtConfigs::DirectXRendering)
+            CIsoViewExt::DrawLineDirectX(a.X, a.Y, b.X, b.Y, color, 2);
+        else
+            CIsoViewExt::DrawLineHDC(hDC, a.X, a.Y, b.X, b.Y, color, rect, 2);
+    };
+
+    MapCoord previous{};
+    for (size_t i = 0; i < vertices.size(); ++i)
+    {
+        auto vertex = vertices[i];
+        if (!CMapDataExt::IsCoordInFullMap(vertex))
+            return;
+        CIsoViewExt::MapCoord2ScreenCoord(vertex.X, vertex.Y);
+        if (i == 0)
+        {
+            // Mark the cell to click to close the polygon.
+            line({ vertex.X - 5, vertex.Y }, { vertex.X + 5, vertex.Y }, RGB(255, 220, 0));
+            line({ vertex.X, vertex.Y - 5 }, { vertex.X, vertex.Y + 5 }, RGB(255, 220, 0));
+        }
+        else
+            line(previous, vertex, ExtConfigs::MultiSelectionColor);
+        previous = vertex;
+    }
+
+    auto view = CIsoViewExt::GetExtension();
+    auto cursor = view->MouseCurrentPosition;
+    // Scrolling redraws the map without updating MouseCurrentPosition.
+    if (view->IsScrolling)
+    {
+        cursor.x = view->MouseCenterPosition.x;
+        cursor.y = view->MouseCenterPosition.y;
+    }
+    auto point = view->GetCurrentMapCoord(cursor);
+    if (point != vertices.back() && CMapDataExt::IsCoordInFullMap(point))
+    {
+        CIsoViewExt::MapCoord2ScreenCoord(point.X, point.Y);
+        line(previous, point, RGB(255, 220, 0));
+    }
+}
+
 void CIsoViewExt::SpecialDraw(LPDIRECTDRAWSURFACE7 surface, int specialDraw)
 {
     // Mouse moves and canvas redraws end up here, so stop the animation preview
@@ -4417,6 +4465,7 @@ void CIsoViewExt::SpecialDraw(LPDIRECTDRAWSURFACE7 surface, int specialDraw)
             DrawHighBridgeLines(hDC, rect, false);
         }
         DrawRampAnchors(hDC, rect, false);
+        DrawSelectionPolygon(hDC, rect);
         DrawCreditOnMap(hDC, false);
 
         SelectObject(hDC, hOldFont);
@@ -4465,6 +4514,7 @@ void CIsoViewExt::SpecialDraw(LPDIRECTDRAWSURFACE7 surface, int specialDraw)
             DrawHighBridgeLines(hDC, rect, true);
         }
         DrawRampAnchors(hDC, rect, true);
+        DrawSelectionPolygon(hDC, rect);
         DrawMouseMove(hDC, rect);
         DrawCreditOnMap(hDC, true);
 
@@ -4670,6 +4720,7 @@ void CIsoViewExt::SpecialDrawDirectX(int specialDraw)
             DrawHighBridgeLines(hDC, rect, true);
         }     
         DrawRampAnchors(hDC, rect, true);
+        DrawSelectionPolygon(hDC, rect);
         DrawCreditOnMap(hDC, true);
         break;
     }
@@ -4699,6 +4750,7 @@ void CIsoViewExt::SpecialDrawDirectX(int specialDraw)
             DrawHighBridgeLines(hDC, rect, true);
         }
         DrawRampAnchors(hDC, rect, true);
+        DrawSelectionPolygon(hDC, rect);
         DrawMouseMove(hDC, rect);
         DrawCreditOnMap(hDC, true);
 

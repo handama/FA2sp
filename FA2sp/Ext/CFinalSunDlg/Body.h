@@ -253,7 +253,8 @@ public:
 
     enum {
         Add = 0, Delete, AllDelete, batchAdd, batchDelete, TileSetAdd, TileSetDelete,
-        ConnectedAdd, ConnectedDelete, ReplaceHide, squareBatchAdd, squareBatchDelete, InvertSelection
+        ConnectedAdd, ConnectedDelete, ReplaceHide, squareBatchAdd, squareBatchDelete, InvertSelection,
+        PolygonAdd, PolygonDelete
     };
 
     enum

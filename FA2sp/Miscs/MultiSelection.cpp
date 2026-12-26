@@ -74,8 +74,26 @@ size_t MultiSelection::GetCount()
     return SelectedCoords.size();
 }
 
+bool MultiSelection::IsPolygonMode()
+{
+    const auto type = CIsoView::CurrentCommand->Type;
+    return CIsoView::CurrentCommand->Command == 0x1D &&
+        (type == CViewObjectsExt::PolygonAdd || type == CViewObjectsExt::PolygonDelete);
+}
+
+void MultiSelection::ClickPolygon(MapCoord point)
+{
+    if (!CMapDataExt::IsCoordInFullMap(point))
+        return;
+
+    const bool add = CIsoView::CurrentCommand->Type == CViewObjectsExt::PolygonAdd;
+    Polygon.Click(point, add ? AddCoord : RemoveCoord);
+    CIsoView::GetInstance()->RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+}
+
 void MultiSelection::Clear()
 {
+    Polygon.Clear();
     SelectedCoords.clear();
 
     MultiSelection::LastAddedCoord.X = -1;

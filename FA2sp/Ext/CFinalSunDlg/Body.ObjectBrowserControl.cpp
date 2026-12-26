@@ -3104,6 +3104,8 @@ void CViewObjectsExt::Redraw_MultiSelection()
     this->InsertTranslatedString("MultiSelectionBatchDelete", Const_MultiSelection + batchDelete, hMultiSelection);
     this->InsertTranslatedString("MultiSelectionSquareBatchAdd", Const_MultiSelection + squareBatchAdd, hMultiSelection);
     this->InsertTranslatedString("MultiSelectionSquareBatchDelete", Const_MultiSelection + squareBatchDelete, hMultiSelection);
+    this->InsertTranslatedString("MultiSelectionPolygonAdd", Const_MultiSelection + PolygonAdd, hMultiSelection);
+    this->InsertTranslatedString("MultiSelectionPolygonDelete", Const_MultiSelection + PolygonDelete, hMultiSelection);
 
     this->InsertTranslatedString("MultiSelectionCustomAdd", Const_MultiSelection + ConnectedAdd, hMultiSelection);
     this->InsertTranslatedString("MultiSelectionCustomDelete", Const_MultiSelection + ConnectedDelete, hMultiSelection);
@@ -5151,6 +5153,7 @@ bool CViewObjectsExt::UpdateEngine(int nData)
     }
     if (nCode == 13) // MultiSelection
     {
+        MultiSelection::Polygon.Clear();
         if (nData == AllDelete)
         {
             CIsoView::CurrentCommand->Command = 0x1D;

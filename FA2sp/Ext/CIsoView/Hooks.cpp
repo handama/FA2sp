@@ -1317,7 +1317,8 @@ static inline bool commandHasBorderRange(int command, int x = 1919, int y = 810)
 	case 0x1D:
 		// add/delete multi-selection
 		if (ExtConfigs::DisplayObjectsOutside &&
-			(CIsoView::CurrentCommand->Type == 3 || CIsoView::CurrentCommand->Type == 4 || CIsoView::CurrentCommand->Type == 10 || CIsoView::CurrentCommand->Type == 11))
+			(CIsoView::CurrentCommand->Type == 3 || CIsoView::CurrentCommand->Type == 4 || CIsoView::CurrentCommand->Type == 10 || CIsoView::CurrentCommand->Type == 11 ||
+			 MultiSelection::IsPolygonMode()))
 			return (x == 1919 && y == 810) ? true : CMapDataExt::IsCoordInFullMap(x, y);
 		break;
 	case 0x21:
@@ -2285,6 +2286,11 @@ DEFINE_HOOK(45EAF0, CIsoView_OnRButtonUp, 6)
 			pThis->CurrentCellObjectType = -1;
 			if (CIsoView::CurrentCommand->Command != 0x0)
 			{
+				if (MultiSelection::IsPolygonMode())
+				{
+					MultiSelection::Polygon.Clear();
+					pThis->RedrawWindow(nullptr, nullptr, RDW_INVALIDATE);
+				}
 				if (!CopyPaste::PastedCoords.empty())
 				{
 					CopyPaste::PastedCoords.clear();

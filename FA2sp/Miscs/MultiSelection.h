@@ -6,6 +6,7 @@
 #include <concepts>
 #include "../ExtraWindow/CMultiSelectionOptionDlg/CMultiSelectionOptionDlg.h"
 #include "CopyPaste.h"
+#include "SelectionPolygon.h"
 
 class MultiSelection
 {
@@ -34,6 +35,9 @@ public:
         }
     }
 
+    static inline SelectionPolygon Polygon;
+    static bool IsPolygonMode();
+    static void ClickPolygon(MapCoord point);
     static bool IsSquareSelecting;
     static bool Control_D_IsDown;
     static BGRStruct ColorHolder[0x1000];

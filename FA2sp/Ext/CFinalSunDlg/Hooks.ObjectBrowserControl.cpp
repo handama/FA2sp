@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "../../Miscs/MultiSelection.h"
 #include "../../Miscs/Hooks.INI.h"
 
 #include <FA2PP.h>
@@ -1286,6 +1287,11 @@ DEFINE_HOOK(461766, CIsoView_OnLButtonDown_PropertyBrush, 5)
             CViewObjectsExt::RemoveAnnotation(X, Y);
             return 0x466860;
         }
+    }
+    else if (MultiSelection::IsPolygonMode())
+    {
+        MultiSelection::ClickPolygon({ X, Y });
+        return 0x466860;
     }
     else if (CIsoView::CurrentCommand->Command == 0x1D && CIsoView::CurrentCommand->Type == 3)
     {

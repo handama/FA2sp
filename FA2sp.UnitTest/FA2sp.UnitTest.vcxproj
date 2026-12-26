@@ -138,6 +138,7 @@
     <ClCompile Include="..\FA2sp\FScript\Compiler.cpp" />
     <ClCompile Include="..\FA2sp\FScript\Interpreter.cpp" />
     <ClCompile Include="FScriptTest.cpp" />
+    <ClCompile Include="SelectionPolygonTest.cpp" />
     <ClCompile Include="TaskbarTest.cpp" />
     <ClCompile Include="..\FA2sp\Ext\CFinalSunDlg\Taskbar.cpp" />
     <ClCompile Include="LogicObjectsTest.cpp" />

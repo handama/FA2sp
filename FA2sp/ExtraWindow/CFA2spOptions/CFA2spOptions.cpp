@@ -1,5 +1,6 @@
 #include "CFA2spOptions.h"
 #include "../../FA2sp.h"
+#include "../../Helpers/MapThumbnails.h"
 #include "../../Helpers/Translations.h"
 #include <CFinalSunDlg.h>
 #include "../../Ext/CFinalSunDlg/Body.h"
@@ -40,6 +41,8 @@ static std::string GetFileFormat(bool* value)
 
 namespace
 {
+    int thumbnailRow = -1;
+
     void ApplyINISortingOptions()
     {
         CINIExt::SetKeepSectionSorting(ExtConfigs::SaveMap_PreserveINISorting);
@@ -182,6 +185,32 @@ bool IsOpenCommandPointingToMe(const std::string& extension)
     return IsCommandLinePointingToExe(commandLine, currentExe);
 }
 
+static std::wstring ThumbnailDirectory()
+{
+    wchar_t path[MAX_PATH];
+    DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (!length || length >= MAX_PATH) return {};
+    std::wstring directory(path, length);
+    directory.resize(directory.find_last_of(L'\\') + 1);
+
+    return directory;
+}
+
+static std::vector<std::wstring> AssociatedMapIds()
+{
+    std::vector<std::wstring> ids;
+    for (auto& format : ExtConfigs::SupportedFormats)
+    {
+        auto ext = GetFileFormat(&format.second);
+        if (IsFileAssociationOwnedByThisApp(ext) && IsOpenCommandPointingToMe(ext))
+        {
+            auto id = MakeProgID(ext);
+            ids.emplace_back(id.begin(), id.end());
+        }
+    }
+    return ids;
+}
+
 std::string GetCurrentFileAssociationProgID(const std::string& extension)
 {
     if (extension.empty()) return "";
@@ -275,7 +304,9 @@ bool UnassociateFileExtension(const std::string& extension)
     std::string progId = MakeProgID(ext);
 
     std::string key1 = "Software\\Classes\\" + ext;
-    SHDeleteKeyA(HKEY_CURRENT_USER, key1.c_str());
+    // Keep unrelated values and handlers on the extension key.
+    SHDeleteValueA(HKEY_CURRENT_USER, key1.c_str(), "");
+    SHDeleteEmptyKeyA(HKEY_CURRENT_USER, key1.c_str());
 
     std::string key2 = "Software\\Classes\\" + progId;
     SHDeleteKeyA(HKEY_CURRENT_USER, key2.c_str());
@@ -339,6 +370,39 @@ void CFA2spOptions::Initialize(HWND& hWnd)
     Update();
 }
 
+static void ChangeMapRegistration(HWND hwnd, bool* value, bool checked)
+{
+    const auto directory = ThumbnailDirectory();
+    auto ids = AssociatedMapIds();
+    if (value == &MapThumbnails::Checked && checked && ids.empty())
+    {
+        MessageBox(hwnd, Translations::TranslateOrDefault("Options.MapThumbnailsNoFormat",
+            "Associate at least one map format with this copy of FA2 first."), "FA2sp", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    if (value != &MapThumbnails::Checked)
+    {
+        const bool previouslyEnabled = MapThumbnails::IsRegistered(directory, ids);
+        const auto ext = GetFileFormat(value);
+        const bool changed = checked
+            ? AssociateFileExtension(ext, "FinalAlert2 " + ext.substr(1) + " File", 0)
+            : UnassociateFileExtension(ext);
+        if (!changed || !previouslyEnabled) return;
+        ids = AssociatedMapIds();
+        checked = !ids.empty();
+    }
+
+    const bool ok = MapThumbnails::Apply(directory, ids, checked);
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    if (!ok || MapThumbnails::IsRegistered(directory, ids) != checked)
+    {
+        MessageBox(hwnd, Translations::TranslateOrDefault("Options.MapThumbnailsError",
+            "Could not update map thumbnails. Check registry permissions and the thumbnail components."),
+            "FA2sp", MB_OK | MB_ICONWARNING);
+        return;
+    }
+}
+
 void CFA2spOptions::Update(const char* filter)
 {
     initialized = false;
@@ -352,7 +416,10 @@ void CFA2spOptions::Update(const char* filter)
 
     for (const auto& opt : ExtConfigs::Options)
     {
-        *opt.Value = fa2.GetBool("Options", opt.IniKey, *opt.Value);
+        if (opt.Value == &MapThumbnails::Checked)
+            *opt.Value = MapThumbnails::IsRegistered(ThumbnailDirectory(), AssociatedMapIds());
+        else if (!opt.IniKey.IsEmpty())
+            *opt.Value = fa2.GetBool("Options", opt.IniKey, *opt.Value);
     }
 
     ApplyINISortingOptions();
@@ -377,6 +444,7 @@ void CFA2spOptions::Update(const char* filter)
     ListView_InsertColumn(hList, 0, &lvc);
 
     int index = 0;
+    thumbnailRow = -1;
 
     LabelMatcher matcher(filter);
     for (const auto& opt : ExtConfigs::Options)
@@ -391,6 +459,7 @@ void CFA2spOptions::Update(const char* filter)
         lvi.iItem = index;
         lvi.pszText = (char*)opt.DisplayName.c_str();
         ListView_InsertItem(hList, &lvi);
+        if (opt.Value == &MapThumbnails::Checked) thumbnailRow = index;
         if (opt.Type == ExtConfigs::SpecialOptionType::BindFormat)
         {
             auto ext = GetFileFormat(opt.Value);
@@ -443,16 +512,33 @@ BOOL CALLBACK CFA2spOptions::DlgProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
                     ListView_GetItemText(hList, index, 0, buf, 255);
                     BOOL checked = ListView_GetCheckState(hList, index);
 
-                    CINI fa2;
-                    std::string path;
-                    path = CFinalSunAppExt::ExePathExt;
-                    path += "\\FinalAlert.ini";
-                    fa2.ClearAndLoad(path.c_str());
-
                     for (const auto& opt : ExtConfigs::Options)
                     {
                         if (opt.DisplayName == buf)
                         {
+                            if (opt.Value == &MapThumbnails::Checked || opt.Type == ExtConfigs::SpecialOptionType::BindFormat)
+                            {
+                                ChangeMapRegistration(hwnd, opt.Value, checked != FALSE);
+                                // Reflect the registry even when a write failed, without rebuilding the list.
+                                initialized = false;
+                                if (opt.Type == ExtConfigs::SpecialOptionType::BindFormat)
+                                {
+                                    const auto ext = GetFileFormat(opt.Value);
+                                    ListView_SetCheckState(hList, index,
+                                        IsFileAssociationOwnedByThisApp(ext) && IsOpenCommandPointingToMe(ext));
+                                }
+                                MapThumbnails::Checked = MapThumbnails::IsRegistered(ThumbnailDirectory(), AssociatedMapIds());
+                                if (thumbnailRow >= 0)
+                                    ListView_SetCheckState(hList, thumbnailRow, MapThumbnails::Checked);
+                                initialized = true;
+                                return FALSE;
+                            }
+
+                            CINI fa2;
+                            std::string path;
+                            path = CFinalSunAppExt::ExePathExt;
+                            path += "\\FinalAlert.ini";
+                            fa2.ClearAndLoad(path.c_str());
                             *opt.Value = (checked != FALSE);
                             if (!opt.IniKey.IsEmpty())
                                 fa2.WriteBool("Options", opt.IniKey, *opt.Value);
@@ -502,26 +588,10 @@ BOOL CALLBACK CFA2spOptions::DlgProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
                                 }
                                 SaveMapExt::ResetTimer();
                             }
-                            else if (opt.Type == ExtConfigs::SpecialOptionType::BindFormat)
-                            {
-                                auto ext = GetFileFormat(opt.Value);
-                                if (*opt.Value)
-                                {
-                                    std::string ext2 = ext.substr(1);
-                                    bool success = AssociateFileExtension(
-                                        ext,
-                                        "FinalAlert2 " + ext2 + " File",
-                                        0 
-                                    );
-                                }
-                                else
-                                {
-                                    UnassociateFileExtension(ext);
-                                }
-                            }
+                            fa2.WriteToFile(path.c_str());
+                            break;
                         }
                     }
-                    fa2.WriteToFile(path.c_str());
                 }
             }
         }

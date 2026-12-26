@@ -73,7 +73,7 @@ void EditTeamLink(TeamPanelAction action)
         message += Translations::TranslateOrDefault("CombinedTeam.Cancel", "Cancel: keep unchanged.");
         int answer = MessageBox(editor.GetHandle(), message,
             Translations::TranslateOrDefault("CombinedTeam.Title", "Combined Team Editor"),
-            MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3);
+            MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON3);
         if (answer == IDYES || answer == IDNO)
             Link::Detach(store, team->Id, item->Id, answer == IDYES);
         return;

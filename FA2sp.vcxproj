@@ -587,6 +587,7 @@
     <ClInclude Include="FA2sp\resource.h" />
     <ClInclude Include="FA2sp\RunTime.h" />
     <ClInclude Include="FA2sp\Helpers\MutexHelper.h" />
+    <ClInclude Include="FA2sp\Helpers\MapThumbnails.h" />
     <ClInclude Include="FA2sp\Helpers\Translations.h" />
     <ClInclude Include="FA2sp\ExtraWindow\CTileManager\CTileManager.h" />
     <ClInclude Include="MapGenerator\MapGenerator\MapGen.h" />

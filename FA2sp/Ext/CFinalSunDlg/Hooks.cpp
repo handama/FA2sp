@@ -3,6 +3,7 @@
 #include <Helpers/Macro.h>
 #include "../../Helpers/Translations.h"
 #include "../../Helpers/TheaterHelpers.h"
+#include "../../LogicObjects/LogicHost.h"
 #include <CInputMessageBox.h>
 #include <CFinalSunApp.h>
 #include <CMapData.h>
@@ -20,6 +21,9 @@
 DEFINE_HOOK(424654, CFinalSunDlg_OnInitDialog_SetMenuItemStateByDefault, 7)
 {
     GET(CFinalSunDlgExt*, pThis, ESI);
+
+    // The initial document can be edited before a map is loaded.
+    Logic::ConnectEditors();
 
     auto pMenu = pThis->GetMenu();
     const HWND window = pThis->GetSafeHwnd();

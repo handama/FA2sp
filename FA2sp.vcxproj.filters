@@ -39,6 +39,9 @@
     <ClInclude Include="FA2sp\Helpers\MutexHelper.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="FA2sp\Helpers\MapThumbnails.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="FA2sp\Helpers\Helper.h">
       <Filter>头文件</Filter>
     </ClInclude>

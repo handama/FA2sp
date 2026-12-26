@@ -1,5 +1,6 @@
 #include "FA2sp.h"
 #include "FA2sp.Constants.h"
+#include "Helpers/MapThumbnails.h"
 #include "Logger.h"
 
 #include "Helpers/MutexHelper.h"
@@ -620,7 +621,8 @@ void FA2sp::ExtConfigsInitialize()
 
 	for (const auto &opt : ExtConfigs::Options)
 	{
-		*opt.Value = fa2.GetBool("Options", opt.IniKey, *opt.Value);
+		if (!opt.IniKey.IsEmpty())
+			*opt.Value = fa2.GetBool("Options", opt.IniKey, *opt.Value);
 	}
 
 
@@ -1468,6 +1470,12 @@ void ExtConfigs::UpdateOptionTranslations()
 		.IniKey = "StrictExceptionFilter",
 		.Value = &ExtConfigs::StrictExceptionFilter,
 		.Type = ExtConfigs::SpecialOptionType::Restart});
+
+	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
+		.DisplayName = Translations::TranslateOrDefault("Options.MapThumbnails",
+			"Show thumbnails for FA2-associated maps in File Explorer"),
+		.IniKey = "",
+		.Value = &MapThumbnails::Checked});
 
 	for (auto &f : ExtConfigs::SupportedFormats)
 	{

@@ -6,6 +6,7 @@ class HistoryRecord;
 
 namespace Logic
 {
+    void ConnectEditors();
     void Install();
     void MapLinkChanged(bool waypoint);
     void IncludeCellTags(const MapObjects::Checkpoint& cells);

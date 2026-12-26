@@ -146,6 +146,11 @@ namespace Logic
         }
     }
 
+    void ConnectEditors()
+    {
+        Active().Notify = Changed;
+    }
+
     void Install()
     {
         if (viewTimer) KillTimer(nullptr, viewTimer);
@@ -153,7 +158,7 @@ namespace Logic
         pendingCells.reset();
         Active().SetDescriptors(DescribeReferences(CINI::FAData(), ExtraWindow::GetTranslatedSectionName));
         Active().History = SaveHistory;
-        Active().Notify = Changed;
+        ConnectEditors();
     }
 
     void IncludeCellTags(const MapObjects::Checkpoint& cells)

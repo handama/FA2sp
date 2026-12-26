@@ -9,7 +9,7 @@
 class ReferenceParameters
 {
 public:
-    enum class Kind { Other, Waypoint, Team, Trigger, Tag, TaskForce, Script, AITrigger };
+    enum class Kind { Other, Waypoint, Team, Trigger, Tag, TaskForce, Script, AITrigger, Csf };
 
     ReferenceParameters(CINI& data, FString (*translate)(const char*))
         : events(data.GetSection(translate("EventsRA2"))),
@@ -176,6 +176,7 @@ private:
                 if (type == "15" || type == "TeamTypes")
                     it->second = Kind::Team;
                 else if (type == "9" || type == "Triggers") it->second = Kind::Trigger;
+                else if (type == "10") it->second = Kind::Csf;
                 else if (type == "11" || type == "Tags") it->second = Kind::Tag;
                 else if (type == "ScriptTypes") it->second = Kind::Script;
                 else if (type == "TaskForces") it->second = Kind::TaskForce;

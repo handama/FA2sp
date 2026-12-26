@@ -38,6 +38,7 @@ public:
     };
 
     static void Create(CFinalSunDlg* pWnd);
+    static void JumpToSection(CFinalSunDlg* parent, const char* name);
 
 
     static HWND GetHandle()

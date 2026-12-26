@@ -140,6 +140,8 @@ namespace AssetLookup
         Batch& operator=(const Batch&) = delete;
     };
 
+    // Read without cached bytes so the location always describes the returned data.
+    bool ReadLocated(const std::string& name, bool editor, std::string& bytes, std::string& path, std::string& archive);
     void BeginTerrain();
     void FinishTerrain();
     void Invalidate();

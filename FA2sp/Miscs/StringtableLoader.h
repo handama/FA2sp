@@ -1,6 +1,7 @@
 #pragma once
 #include "../FA2sp.h"
 
+#include "CsfDocument.h"
 #include <map>
 #include <fstream>
 
@@ -9,17 +10,15 @@ class StringtableLoader
 public:
     static void LoadCSFFiles();
     static bool LoadCSFFile(const char* pName, bool fa2path = false);
-    static std::vector<FString> GetLinesFromBuffer(char* buffer, DWORD size);
-    static bool ParseCSFFile(char* buffer, DWORD size);
-    static bool ParseLLFFile(std::vector<FString>& ret);
-    static bool ParseECSFile(std::vector<FString>& ret);
-    static bool ParseINIFile(CINI* ini);
-    static void WriteCSFFile();
-    static bool LoadToBuffer();
+    struct File
+    {
+        std::string name, path, archive, original;
+        Csf::Document data;
+    };
+    static inline std::vector<File> Files;
+    static inline unsigned Revision = 0;
     static FString QueryUIName(const char* pRegName, bool bOnlyOneLine = false);
 
     static FMap<FString> CSFFiles_Stringtable;
-    static char* pEDIBuffer;
     static wchar_t pStringBuffer[0x400];
-    static bool bLoadRes;
 };

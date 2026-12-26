@@ -23,8 +23,19 @@ public:
         Save = 1011, 
         SetLabel = 1013, 
         Reload = 1015,
-        Apply = 1016
+        Apply = 1016,
+        MapOnly = 1017, Objects, Rename, References, Source, Status, SaveAs, SaveAll
     };
+    struct Reference
+    {
+        enum class Kind { Section, Event, Action };
+        std::string target;
+        std::string location;
+        bool indirect = false;
+        Kind kind = Kind::Section;
+        int line = 0;
+    };
+    static std::vector<Reference> FindReferences(const std::string& key);
     static void Create(CFinalSunDlg* pWnd);
 
     static HWND GetHandle()
@@ -68,10 +79,10 @@ public:
     static FString CurrentSelectedCSFApply;
     static bool NeedUpdate;
     static int TriggerCaller;
-    static int TriggerParamIndex;
+    static HWND TriggerParameter;
     static WNDPROC g_pOriginalListViewProc;
 
-    static std::vector<std::pair<FString, FString>> m_DisplayData; 
+
     static FString m_SearchText; 
 
     static TransparencyHelper m_transparency;

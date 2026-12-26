@@ -138,6 +138,7 @@ namespace AssetLookup
 
         struct ReadBuffer
         {
+            std::string path;
             uint8_t* data = nullptr;
             size_t size = 0;
             uint8_t* Allocate(size_t length)
@@ -189,6 +190,7 @@ namespace AssetLookup
                 read->Reset();
                 return false;
             }
+            read->path = directory;
             return true;
         }
 
@@ -341,6 +343,34 @@ namespace AssetLookup
                 *length = static_cast<DWORD>(buffer.size);
             return buffer.data;
         }
+    }
+
+    bool ReadLocated(const std::string& name, bool editor, std::string& bytes, std::string& path, std::string& archive)
+    {
+        ReadBuffer buffer;
+        // Reuse the directory listing within this batch, never a cached byte buffer.
+        ++state.stats.requests;
+        auto loc = Find(name, editor, -114, false, &buffer, true);
+        ++state.stats.sources[static_cast<int>(loc.source)];
+        state.stats.readBytes += buffer.size;
+        if (!buffer.data)
+            return false;
+        bytes.assign(reinterpret_cast<char*>(buffer.data), buffer.size);
+        buffer.Reset();
+        path = buffer.path;
+        archive.clear();
+        if (loc.source == Source::ExtendedMix)
+        {
+            auto& manager = MixLoader::Instance();
+            archive = manager.ArchivePath(manager.QueryFileIndex(BaseName(name.c_str())));
+            if (archive.empty())
+                archive = "MIX";
+        }
+        else if (loc.source == Source::OriginalMix)
+            archive = "MIX #" + std::to_string(loc.index);
+        else if (loc.source == Source::Pack)
+            archive = "Resource pack";
+        return true;
     }
 
     Batch::Batch(const char* label) { state.Begin(label); }

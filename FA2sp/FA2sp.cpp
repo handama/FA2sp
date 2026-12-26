@@ -725,7 +725,7 @@ void ExtConfigs::UpdateOptionTranslations()
 		.Type = ExtConfigs::SpecialOptionType::None});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.TutorialTexts.Viewer", "Open CSF Viewer when editing CSF params in Trigger editor"),
+		.DisplayName = Translations::TranslateOrDefault("Options.TutorialTexts.Viewer", "Open CSF Editor when editing CSF params in Trigger editor"),
 		.IniKey = "TutorialTexts.Viewer",
 		.Value = &ExtConfigs::TutorialTexts_Viewer,
 		.Type = ExtConfigs::SpecialOptionType::None});

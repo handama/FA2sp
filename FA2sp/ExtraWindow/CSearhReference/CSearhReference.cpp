@@ -1,4 +1,6 @@
 #include "CSearhReference.h"
+#include "../CCsfEditor/CCsfEditor.h"
+#include "../CNewINIEditor/CNewINIEditor.h"
 #include "../CNewTeamTypes/CNewTeamTypes.h"
 #include "../CNewTag/CNewTag.h"
 #include "../CNewTrigger/CNewTrigger.h"
@@ -16,6 +18,12 @@
 #include <CIsoView.h>
 #include "../../Ext/CFinalSunDlg/Body.h"
 #include "../../Ext/CMapData/Body.h"
+
+namespace
+{
+    // Row data indexes this snapshot, independent of label text and subsequent CSF scans.
+    std::vector<CCsfEditor::Reference> csfHits;
+}
 
 HWND CSearhReference::m_hwnd;
 CFinalSunDlg* CSearhReference::m_parent;
@@ -96,6 +104,7 @@ void CSearhReference::Close(HWND& hWnd)
     CSearhReference::m_hwnd = NULL;
     CSearhReference::m_parent = NULL;
     CSearhReference::SearchID = "";
+    csfHits.clear();
 
 }
 
@@ -227,6 +236,25 @@ void CSearhReference::ListBoxProc(HWND hWnd, WORD nCode, LPARAM lParam)
     }
 
 }
+void CSearhReference::JumpToTrigger(const FString& id, int eventIndex, int actionIndex)
+{
+    if (!CMapDataExt::Triggers().contains(id))
+        return;
+    const int caller = TriggerCaller >= 0 && TriggerCaller < TRIGGER_EDITOR_MAX_COUNT ? TriggerCaller : 0;
+    auto& editor = CNewTrigger::Instance[caller];
+    if (!editor.GetHandle())
+        editor.Create(m_parent);
+    if (!editor.GetHandle())
+        return;
+    auto combo = GetDlgItem(editor.GetHandle(), CNewTrigger::Controls::SelectedTrigger);
+    auto index = SendMessage(combo, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTriggerDisplayName(id));
+    if (index == CB_ERR)
+        return;
+    SendMessage(combo, CB_SETCURSEL, index, 0);
+    editor.OnSelchangeTrigger(false, eventIndex, actionIndex);
+    SetWindowPos(editor.GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+}
+
 void CSearhReference::OnSelchangeListbox(HWND hWnd)
 {
     if (SendMessage(hListbox, LB_GETCURSEL, NULL, NULL) < 0 || SendMessage(hListbox, LB_GETCOUNT, NULL, NULL) <= 0)
@@ -235,6 +263,21 @@ void CSearhReference::OnSelchangeListbox(HWND hWnd)
     }
 
     int idx = SendMessage(hListbox, LB_GETCURSEL, 0, NULL);
+    if (IsCsf)
+    {
+        const auto pos = SendMessage(hListbox, LB_GETITEMDATA, idx, 0);
+        if (pos < 0 || pos >= csfHits.size())
+            return;
+        // Opening another editor can synchronously replace this list in follow mode.
+        const auto hit = csfHits[pos];
+        using Kind = CCsfEditor::Reference::Kind;
+        if (hit.kind == Kind::Section)
+            CNewINIEditor::JumpToSection(m_parent, hit.target.c_str());
+        else
+            JumpToTrigger(hit.target.c_str(), hit.kind == Kind::Event ? hit.line : 0,
+                hit.kind == Kind::Action ? hit.line : 0);
+        return;
+    }
     const int length = SendMessage(hListbox, LB_GETTEXTLEN, idx, 0);
     if (length < 0) return;
     std::vector<char> buffer(length + 1);
@@ -249,16 +292,7 @@ void CSearhReference::OnSelchangeListbox(HWND hWnd)
         int data = SendMessage(hListbox, LB_GETITEMDATA, idx, 0);
         if (data >= 1000 && data < 3000)
         {
-            if (CNewTrigger::Instance[TriggerCaller].GetHandle() == NULL)
-                CNewTrigger::Instance[TriggerCaller].Create(m_parent);
-
-            auto dlg = GetDlgItem(CNewTrigger::Instance[TriggerCaller].GetHandle(), CNewTrigger::Controls::SelectedTrigger);
-            auto idx = SendMessage(dlg, CB_FINDSTRINGEXACT, 0, ExtraWindow::GetTriggerDisplayName(ID));
-            if (idx == CB_ERR)
-                return;
-            SendMessage(dlg, CB_SETCURSEL, idx, NULL);
-            CNewTrigger::Instance[TriggerCaller].OnSelchangeTrigger(false, data < 2000 ? (data - 1000) : 0, data >= 2000 ? (data - 2000) : 0);
-            SetWindowPos(CNewTrigger::Instance[TriggerCaller].GetHandle(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            JumpToTrigger(ID, data < 2000 ? data - 1000 : 0, data >= 2000 ? data - 2000 : 0);
         }
         else if (data == 2)
         {
@@ -345,6 +379,28 @@ void CSearhReference::Update(bool top)
         const int row = SendMessage(hListbox, LB_INSERTSTRING, idx++, text);
         if (row >= 0) SendMessage(hListbox, LB_SETITEMDATA, row, data);
     };
+    csfHits.clear();
+    if (IsCsf)
+    {
+        SetWindowText(hObjectText, SearchID.c_str());
+        csfHits = CCsfEditor::FindReferences(SearchID);
+        for (int i = 0; i < csfHits.size(); ++i)
+        {
+            const auto& hit = csfHits[i];
+            using Kind = CCsfEditor::Reference::Kind;
+            if (hit.kind == Kind::Section)
+                append(hit.location.c_str(), i);
+            else
+            {
+                const char* label = hit.kind == Kind::Event ? "Event" : "Action";
+                FString text;
+                text.Format("%s%s %s[%d]", GetPrefix(1), ExtraWindow::GetTriggerDisplayName(hit.target.c_str()),
+                    Translations::TranslateOrDefault(label, label), hit.line);
+                append(text, i);
+            }
+        }
+        return;
+    }
     if (IsTeamType || IsTrigger || IsTag)
     {
         if (IsTeamType)

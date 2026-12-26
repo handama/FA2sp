@@ -31,13 +31,15 @@ public:
     {
         SearchID = id;
     }
-    static void SetTriggerCaller(bool second) 
+    static void SetTriggerCaller(int index)
     {
-        TriggerCaller = second;
+        TriggerCaller = index;
     }
-    // 0 team, 1 trigger, 2 taskforce/script, 3 variable, 4 tag
+    static constexpr int CsfSearch = 5;
+    // 0 team, 1 trigger, 2 taskforce/script, 3 variable, 4 tag, 5 CSF
     static void SetSearchType(int idx) 
     {
+        IsCsf = idx == CsfSearch;
         IsTeamType = false;
         IsTrigger = false;
         IsTag = false;
@@ -88,6 +90,8 @@ private:
     static int minWndHeight;
     static bool minSizeSet;
     static int TriggerCaller;
+    static inline bool IsCsf = false;
+    static void JumpToTrigger(const FString& id, int eventIndex, int actionIndex);
 public:
     static bool IsTeamType;
     static bool IsTrigger;

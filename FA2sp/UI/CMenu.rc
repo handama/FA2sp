@@ -56,7 +56,7 @@ POPUP "Edit"
 	MENUITEM "Singleplayer settings\tCtrl+Shift+M",  40037
 	MENUITEM SEPARATOR
 	MENUITEM "INI editing\tCtrl+I",  40154
-	MENUITEM "CSF viewer\tCtrl+Alt+C",  40155
+	MENUITEM "CSF Editor\tCtrl+Alt+C",  40155
 	MENUITEM "Trigger Annotation\tCtrl+Alt+A",  40164
 }
 POPUP "Terrain"

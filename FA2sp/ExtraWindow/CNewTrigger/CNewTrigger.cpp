@@ -1686,6 +1686,13 @@ BOOL CALLBACK CNewTrigger::HandleMsg(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
     {
     case WM_ACTIVATE:
     {
+        if (!HeadlessMode && LOWORD(wParam) != WA_INACTIVE)
+        {
+            const int caller = GetCurrentInstanceIndex();
+            if (caller != CCsfEditor::TriggerCaller)
+                CCsfEditor::TriggerParameter = nullptr;
+            CCsfEditor::TriggerCaller = caller;
+        }
         if (CurrentTrigger)
         {    
             if (CTriggerAnnotation::GetHandle())
@@ -1722,6 +1729,13 @@ BOOL CALLBACK CNewTrigger::HandleMsg(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM 
     {
         WORD ID = LOWORD(wParam);
         WORD CODE = HIWORD(wParam);
+        if (!HeadlessMode && CODE == CBN_SETFOCUS &&
+            ((ID >= Controls::EventParameter1 && ID <= Controls::EventParameter2) ||
+             (ID >= Controls::ActionParameter1 && ID <= Controls::ActionParameter6)))
+        {
+            CCsfEditor::TriggerCaller = GetCurrentInstanceIndex();
+            CCsfEditor::TriggerParameter = reinterpret_cast<HWND>(lParam);
+        }
         switch (ID)
         {
         case Controls::EventList:
@@ -2077,6 +2091,9 @@ void CNewTrigger::OnSelchangeEventListbox(bool changeCursel)
     int idx = SendMessage(hEventList, LB_GETCARETINDEX, 0, NULL);
     if (!CurrentTrigger || idx < 0 || idx >= CurrentTrigger->Events.size()) return;
     SelectedEventIndex = idx;
+    if (SelectedEventSerial != CurrentTrigger->Events[idx].Serial &&
+        !HeadlessMode && CCsfEditor::TriggerCaller == GetCurrentInstanceIndex())
+        CCsfEditor::TriggerParameter = nullptr;
     SelectedEventSerial = CurrentTrigger->Events[idx].Serial;
 
     UpdateEventAndParam(-1, changeCursel);
@@ -2143,6 +2160,9 @@ void CNewTrigger::OnSelchangeActionListbox(bool changeCursel, int index)
     }
 
     if (!CurrentTrigger || SelectedActionIndex < 0 || SelectedActionIndex >= CurrentTrigger->Actions.size()) return;
+    if (SelectedActionSerial != CurrentTrigger->Actions[SelectedActionIndex].Serial &&
+        !HeadlessMode && CCsfEditor::TriggerCaller == GetCurrentInstanceIndex())
+        CCsfEditor::TriggerParameter = nullptr;
     SelectedActionSerial = CurrentTrigger->Actions[SelectedActionIndex].Serial;
     UpdateActionAndParam(-1, changeCursel);
 
@@ -2312,6 +2332,8 @@ void CNewTrigger::OnSelchangeType(bool edited)
 
 void CNewTrigger::OnSelchangeEventType(bool edited)
 {
+    if (!HeadlessMode && CCsfEditor::TriggerCaller == GetCurrentInstanceIndex())
+        CCsfEditor::TriggerParameter = nullptr;
     if (SelectedTriggerIndex < 0 || !CurrentTrigger)
         return;
 
@@ -2332,6 +2354,8 @@ void CNewTrigger::OnSelchangeEventType(bool edited)
 
 void CNewTrigger::OnSelchangeActionType(bool edited)
 {
+    if (!HeadlessMode && CCsfEditor::TriggerCaller == GetCurrentInstanceIndex())
+        CCsfEditor::TriggerParameter = nullptr;
     if (SelectedTriggerIndex < 0 || !CurrentTrigger)
         return;
     int listSel = SendMessage(hActionList, LB_GETCARETINDEX, NULL, NULL);
@@ -2483,6 +2507,8 @@ void CNewTrigger::UpdateParamAffectedParam_Event(int index)
 
 void CNewTrigger::OnSelchangeTrigger(bool edited, int eventListCur, int actionListCur, bool reloadTrigger)
 {
+    if (!HeadlessMode && CCsfEditor::TriggerCaller == GetCurrentInstanceIndex())
+        CCsfEditor::TriggerParameter = nullptr;
     SelectedTriggerIndex = vcbSelectedTrigger.GetCurSel();
     if (SelectedTriggerIndex < 0 && vcbSelectedTrigger.GetCount() > 0)
     {
@@ -3408,7 +3434,7 @@ void CNewTrigger::OnDropdownCComboBox(int index, bool isEvent)
         HWND hParam = isEvent ? hEventParameter[index] : hActionParameter[index];
         PostMessage(hParam, CB_SHOWDROPDOWN, FALSE, 0);
         CCsfEditor::TriggerCaller = GetCurrentInstanceIndex();
-        CCsfEditor::TriggerParamIndex = index;
+        CCsfEditor::TriggerParameter = hParam;
         if (CCsfEditor::GetHandle() == NULL)
             CCsfEditor::Create(m_parent);
         else
@@ -4017,7 +4043,7 @@ void CNewTrigger::OnClickParamJump(bool isEvent, int index)
     {
         FString::TrimIndex(value);
         CCsfEditor::TriggerCaller = GetCurrentInstanceIndex();
-        CCsfEditor::TriggerParamIndex = index;
+        CCsfEditor::TriggerParameter = isEvent ? hEventParameter[index] : hActionParameter[index];
         if (CCsfEditor::GetHandle() == NULL)
             CCsfEditor::Create(m_parent);
         else

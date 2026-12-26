@@ -9,6 +9,10 @@
 #include <Ext/CIsoView/BaseTilePixels.h>
 #include <Ext/CMapData/MinimapObjects.h>
 #include <Ext/CLoading/AssetLookup.h>
+#include <Miscs/CsfStorage.h>
+#include <ExtraWindow/CCsfEditor/CsfTriggerTarget.h>
+#include <ExtraWindow/CCsfEditor/CsfListOrder.h>
+#include <ExtraWindow/CCsfEditor/CsfFileState.h>
 
 extern std::unordered_map<std::string, std::string> TestIncludeFiles;
 
@@ -101,6 +105,311 @@ TEST(MapLabelLookupTest, BoundsProbesForLargeLists)
         ASSERT_EQ(row, i);
         ASSERT_LE(probes, 14);
     }
+}
+
+TEST_F(ReferenceTest, CsfReferencesFollowActionAndEventMetadata)
+{
+    using Kind = ReferenceParameters::Kind;
+    data.WriteString("ActionsRA2", "11", "Text,0,T,0,0,0,0,0");
+    data.WriteString("EventsRA2", "4", "Event,0,T");
+    data.WriteString("ParamTypes", "T", "Label,10");
+    ReferenceParameters types(data, SectionName);
+    const FString args[] = {"0", "MiSSion:01", "", "", "", "", ""};
+    auto label = [](const FString& value) { return Csf::Key(value) == "mission:01"; };
+    EXPECT_TRUE(types.GetAction("11").Matches(args, Kind::Csf, label));
+    EXPECT_FALSE(types.GetAction("12").Matches(args, Kind::Csf, label));
+    const FString event[] = {"1", "MISSION:01", ""};
+    EXPECT_TRUE(types.MatchEvent("4", event, Kind::Csf, label));
+}
+
+TEST(CsfEditor, NewDocumentInheritsOnlyMainLanguage)
+{
+    struct Source { std::string name; Csf::Document data; };
+    std::vector<Source> sources{{"stringtable00.csf"}, {"Ra2MD.CSF"}};
+    sources[0].data.language = 5;
+    auto& main = sources[1].data;
+    main.language = 9;
+    main.entries.push_back({"NAME:UNIT"});
+    auto doc = Csf::NewDocument(sources);
+    EXPECT_EQ(doc.language, 9u);
+    EXPECT_TRUE(doc.entries.empty());
+    main.entries.push_back({"CSFLANG", {{L"old"}}});
+    main.entries.push_back({"csflang", {{L"Chinese", true, "extra"}}});
+    ASSERT_TRUE(doc.Parse(Csf::NewDocument(sources).Encode()));
+    ASSERT_EQ(doc.entries.size(), 1u);
+    EXPECT_EQ(doc.entries.front().label, "csflang");
+    EXPECT_EQ(doc.entries.front().Text(), L"Chinese");
+    ASSERT_FALSE(doc.entries.front().values.empty());
+    EXPECT_EQ(doc.entries.front().values.front().extra, "extra");
+    sources.pop_back();
+    EXPECT_EQ(Csf::NewDocument(sources).language, 0u);
+}
+
+TEST(CsfEditor, RevertingAllEditsClearsPendingState)
+{
+    Csf::Document doc;
+    doc.entries = {{"one", {{L"a"}}}, {"two", {{L"b"}}}};
+    Csf::EditState edits;
+    EXPECT_FALSE(edits.Changed(doc));
+    auto& rows = edits.Edit(doc);
+    rows[0].SetText(L"new");
+    EXPECT_TRUE(edits.Changed(doc, 0));
+    edits.Edit(doc)[1].label = "renamed";
+    rows[0].SetText(L"a");
+    EXPECT_TRUE(edits.Changed(doc, 0));
+    rows[1].label = "two";
+    EXPECT_FALSE(edits.Changed(doc));
+    rows.push_back({"added"});
+    EXPECT_TRUE(edits.Changed(doc));
+    rows.pop_back();
+    EXPECT_FALSE(edits.Changed(doc));
+}
+
+TEST(CsfListOrder, AllHeadersToggleAndKeepSelectionWithoutChangingFileOrder)
+{
+    struct File { std::string name; Csf::Document data; };
+    File files[] = {{"Z.csf"}, {"a.llf"}};
+    files[0].data.entries = {{"A", {{L"Beta"}}}, {"B", {{L"alpha"}}}};
+    files[1].data.entries = {{"C", {{L"Alpha"}}}};
+    std::vector<Csf::ListRow> rows = {{0, 0, "a"}, {0, 1, "b"}, {1, 0, "c"}, {-1, -1, "d"}};
+    Csf::ListOrder order;
+    int selected = 1;
+    auto click = [&](int column, const char* expected) {
+        order.Click(column);
+        selected = order.Apply(rows, files, selected, [](const std::string& key) {
+            return key == "b" ? 12 : key == "a" ? 2 : 0;
+        });
+        ASSERT_GE(selected, 0);
+        EXPECT_EQ(rows[selected].key, "b");
+        std::string labels;
+        for (const auto& row : rows) labels += row.key;
+        EXPECT_EQ(labels, expected);
+    };
+    click(Csf::ListOrder::Label, "dcba");
+    click(Csf::ListOrder::Label, "abcd");
+    click(Csf::ListOrder::Text, "bcad");
+    click(Csf::ListOrder::Text, "abcd");
+    click(Csf::ListOrder::Source, "cabd");
+    click(Csf::ListOrder::Source, "abcd");
+    click(Csf::ListOrder::References, "bacd");
+    click(Csf::ListOrder::References, "cdab");
+    EXPECT_EQ(files[0].data.entries[0].label, "A");
+}
+
+TEST(CsfListOrder, DistinguishesDuplicateAndMissingLabels)
+{
+    struct File { std::string name; Csf::Document data; };
+    File files[] = {{"a.csf"}};
+    files[0].data.entries = {{"A", {{L"z"}}}, {"a", {{L"a"}}}};
+    std::vector<Csf::ListRow> rows = {{0, 0, "a"}, {0, 1, "a"}, {-1, -1, "c"}, {-1, -1, "b"}};
+    Csf::ListOrder order;
+    order.Click(Csf::ListOrder::Text);
+    auto count = [](const std::string&) { return 0; };
+    EXPECT_EQ(order.Apply(rows, files, 0, count), 1);
+    order.Click(Csf::ListOrder::Label);
+    order.Click(Csf::ListOrder::Label);
+    EXPECT_EQ(order.Apply(rows, files, 2, count), 1);
+    EXPECT_EQ(rows[1].key, "b");
+}
+
+TEST(CsfApply, ResolvesNewTriggerWithoutOpeningTheParameterDropdown)
+{
+    std::vector<Csf::TriggerTarget> targets;
+    EXPECT_EQ(Csf::ChooseTarget(targets, -1, nullptr), nullptr);
+    auto action = reinterpret_cast<HWND>(1);
+    targets.push_back({2, false, 3, action});
+    EXPECT_EQ(Csf::ChooseTarget(targets, 2, nullptr), &targets[0]);
+    EXPECT_EQ(Csf::ChooseTarget(targets, -1, nullptr), &targets[0]);
+    EXPECT_EQ(Csf::ChooseTarget(targets, 2, reinterpret_cast<HWND>(9)), &targets[0]);
+    EXPECT_EQ(Csf::ChooseTarget(targets, 0, nullptr), nullptr);
+}
+
+TEST(CsfApply, UsesFocusedParameterAndNeverWritesToAnotherVisibleEditor)
+{
+    auto action = reinterpret_cast<HWND>(1);
+    auto event = reinterpret_cast<HWND>(2);
+    auto other = reinterpret_cast<HWND>(3);
+    const Csf::TriggerTarget targets[] = {{1, false, 2, action}, {1, true, 0, event}, {3, false, 1, other}};
+    EXPECT_EQ(Csf::ChooseTarget(targets, 1, nullptr), nullptr);
+    EXPECT_EQ(Csf::ChooseTarget(targets, 1, other), nullptr);
+    EXPECT_EQ(Csf::ChooseTarget(targets, 1, action), &targets[0]);
+    EXPECT_EQ(Csf::ChooseTarget(targets, 1, event), &targets[1]);
+    EXPECT_EQ(Csf::ChooseTarget(targets, 3, action), &targets[2]);
+}
+
+TEST(StringTables, PriorityMatchesOverrideOrderAndExcludesHelpersByStem)
+{
+    struct File { std::string name; bool detached = false; };
+    const std::vector<File> files = {{"RA2MD.CSF"}, {"stringtable00.csf"}, {"stringtable01.llf"},
+        {"Chinese-fa2extra.csf"}, {"English-fa2civilian.ECS"}, {"export.ini", true}};
+    auto order = Csf::Priority(files);
+    EXPECT_EQ(order, (std::vector<int>{4, 3, 2, 1, 0, 5}));
+    EXPECT_EQ(Csf::DefaultTarget(files, [](auto&) { return true; }), 2);
+    EXPECT_EQ(Csf::DefaultTarget(files, [](auto& f) { return !f.name.ends_with(".llf"); }), 1);
+    EXPECT_EQ(Csf::DefaultTarget(files, [](auto&) { return false; }), -1);
+    EXPECT_TRUE(Csf::Auxiliary("FA2EXTRA.ini"));
+    EXPECT_TRUE(Csf::Auxiliary("fa2civilian.llf"));
+    EXPECT_FALSE(Csf::Auxiliary("fa2extra2.csf"));
+}
+
+TEST(StringTables, EditsMultilineTextWithoutRewritingUnrelatedRecords)
+{
+    using F = Csf::Format;
+    for (auto type : {F::Llf, F::Ecs, F::Ini})
+    {
+        SCOPED_TRACE(static_cast<int>(type));
+        std::string first, untouched;
+        if (type == F::Llf)
+        {
+            first = "# header\nMission:1: >-\n  old\n  text # keep\n";
+            untouched = "NAME:TANK: vehicle\n";
+        }
+        else if (type == F::Ecs)
+        {
+            first = "# header\nMission:1>>\n  old\n  text\n# keep\n";
+            untouched = "NAME:TANK> vehicle\n";
+        }
+        else
+        {
+            first = "; header\n[Mission:1]\nValue = old\nValueLine2=text ; keep\nMeta=1\n";
+            untouched = "[NAME:TANK]\nValue=vehicle\n";
+        }
+        std::string original = "\xef\xbb\xbf" + first + untouched;
+        Csf::Document doc;
+        ASSERT_TRUE(Csf::TextTable::Parse(type, original, doc));
+        ASSERT_EQ(doc.entries.size(), 2u);
+        EXPECT_EQ(doc.entries[0].label, "Mission:1");
+        EXPECT_EQ(doc.entries[0].Text(), L"old\ntext");
+        std::string bytes;
+        ASSERT_TRUE(Csf::TextTable(type).Encode(doc, original, bytes));
+        EXPECT_EQ(bytes, original);
+        doc.entries.front().label = "Mission:2";
+        doc.entries.front().SetText(L"\u4e2d\u6587\n\ntext: 2\n");
+        doc.entries.push_back({"NEW", {{L"\U0001f30f"}}});
+        ASSERT_TRUE(Csf::TextTable(type).Encode(doc, original, bytes));
+        EXPECT_TRUE(bytes.starts_with("\xef\xbb\xbf"));
+        EXPECT_NE(bytes.find(untouched), std::string::npos);
+        EXPECT_NE(bytes.find("keep"), std::string::npos);
+        EXPECT_EQ(bytes.find('\r'), std::string::npos);
+        if (type == F::Ini) EXPECT_NE(bytes.find("Meta=1\n"), std::string::npos);
+        ASSERT_TRUE(Csf::TextTable::Parse(type, bytes, doc));
+        ASSERT_EQ(doc.entries.size(), 3u);
+        EXPECT_EQ(doc.entries[0].Text(), L"\u4e2d\u6587\n\ntext: 2\n");
+        EXPECT_EQ(doc.entries[2].Text(), L"\U0001f30f");
+        doc.entries.erase(doc.entries.begin() + 1);
+        std::string removed;
+        ASSERT_TRUE(Csf::TextTable(type).Encode(doc, bytes, removed));
+        EXPECT_EQ(removed.find("NAME:TANK"), std::string::npos);
+    }
+}
+
+TEST(StringTables, IniDeletionDoesNotMoveMetadataToThePreviousSection)
+{
+    const std::string input = "[First]\r\nValue=one\r\n[Second]\r\nValue=two\r\nMeta=keep\r\n";
+    Csf::Document doc;
+    ASSERT_TRUE(Csf::TextTable::Parse(Csf::Format::Ini, input, doc));
+    ASSERT_EQ(doc.entries.size(), 2u);
+    doc.entries.pop_back();
+    std::string bytes;
+    ASSERT_TRUE(Csf::TextTable(Csf::Format::Ini).Encode(doc, input, bytes));
+    EXPECT_EQ(bytes, "[First]\r\nValue=one\r\n[Second]\r\nMeta=keep\r\n");
+}
+
+TEST(StringTables, NewTextTablesRoundTripAndRejectLossySyntax)
+{
+    using F = Csf::Format;
+    for (auto type : {F::Llf, F::Ecs, F::Ini})
+    {
+        Csf::Document doc;
+        std::string bytes;
+        ASSERT_TRUE(Csf::TextTable(type).Encode(doc, {}, bytes));
+        EXPECT_FALSE(bytes.empty());
+        doc.entries = {{"A", {{L"one\ntwo"}}}, {"B", {{L""}}}};
+        ASSERT_TRUE(Csf::TextTable(type).Encode(doc, {}, bytes));
+        EXPECT_NE(bytes.find("\r\n"), std::string::npos);
+        ASSERT_TRUE(Csf::TextTable::Parse(type, bytes, doc));
+        ASSERT_EQ(doc.entries.size(), 2u);
+        EXPECT_EQ(doc.entries[0].Text(), L"one\ntwo");
+        EXPECT_EQ(doc.entries[1].Text(), L"");
+    }
+    Csf::Document invalid;
+    invalid.entries = {{"A", {{L"text # ambiguous"}}}};
+    std::string bytes;
+    EXPECT_FALSE(Csf::TextTable(F::Llf).Encode(invalid, {}, bytes));
+    invalid.entries[0].SetText(L"text; comment");
+    EXPECT_FALSE(Csf::TextTable(F::Ini).Encode(invalid, {}, bytes));
+}
+
+TEST(CsfDocument, PreservesExtendedValuesAndUnrelatedEntries)
+{
+    Csf::Document doc;
+    doc.language = 9;
+    doc.reserved = 123;
+    doc.entries = {{"Name:One", {{L"\u4e2d\n\u6587", true, std::string("a\0b", 3)}, {L"alternate"}}},
+        {"Empty", {}}, {"Other", {{L"unchanged"}}}};
+    doc.trailer = "tail";
+    auto bytes = doc.Encode();
+    EXPECT_EQ(bytes.substr(0, 4), " FSC");
+    EXPECT_EQ(bytes.substr(44, 4), "WRTS");
+    Csf::Document parsed;
+    ASSERT_TRUE(parsed.Parse(bytes));
+    EXPECT_EQ(parsed.Encode(), bytes);
+    parsed.entries[0].SetText(L"\U0001f30f");
+    Csf::Document saved;
+    ASSERT_TRUE(saved.Parse(parsed.Encode()));
+    EXPECT_EQ(saved.entries[0].Text(), L"\U0001f30f");
+    EXPECT_EQ(saved.entries[0].values[0].extra, std::string("a\0b", 3));
+    EXPECT_EQ(saved.entries[0].values[1].text, L"alternate");
+    EXPECT_EQ(saved.entries[2].Text(), L"unchanged");
+    EXPECT_EQ(saved.language, 9u);
+}
+
+TEST(CsfDocument, BundledStringTablesRoundTripByteForByte)
+{
+    for (auto folder : {"Resources/HighPriority/", "MentalOmega/Resources/HighPriority/"})
+        for (auto name : {"chinese-fa2extra.csf", "chinese-fa2civilian.csf",
+            "english-fa2extra.csf", "english-fa2civilian.csf"})
+        {
+            std::string path = std::string(folder) + name;
+            SCOPED_TRACE(path);
+            std::ifstream input(path, std::ios::binary);
+            ASSERT_TRUE(input);
+            std::string bytes(std::istreambuf_iterator<char>(input), {});
+            Csf::Document doc;
+            ASSERT_TRUE(doc.Parse(bytes));
+            ASSERT_FALSE(doc.entries.empty());
+            EXPECT_EQ(doc.Encode(), bytes);
+        }
+}
+
+TEST(CsfDocument, RejectsTruncationWithoutChangingDocument)
+{
+    Csf::Document doc;
+    doc.entries = {{"X", {{L"test", true, "extra"}}}};
+    auto bytes = doc.Encode();
+    for (size_t n = 0; n < bytes.size(); ++n)
+        ASSERT_FALSE(doc.Parse(std::string_view(bytes).substr(0, n)));
+    EXPECT_EQ(doc.Encode(), bytes);
+    bytes.replace(32, 4, 4, '\xff');
+    EXPECT_FALSE(doc.Parse(bytes));
+}
+
+TEST(CsfDocument, ReplacesOnlyValidatedFilesAndDetectsExternalChanges)
+{
+    char dir[MAX_PATH], path[MAX_PATH];
+    ASSERT_TRUE(GetTempPathA(MAX_PATH, dir));
+    ASSERT_TRUE(GetTempFileNameA(dir, "csf", 0, path));
+    Csf::Document doc;
+    auto before = doc.Encode();
+    EXPECT_TRUE(Csf::Write(path, before, true));
+    doc.entries = {{"MSG:1", {{L"new"}}}};
+    EXPECT_FALSE(Csf::Write(path, doc.Encode(), false));
+    EXPECT_FALSE(Csf::Write(path, "broken", true));
+    EXPECT_TRUE(Csf::Matches(path, before));
+    EXPECT_TRUE(Csf::Write(path, doc.Encode(), true));
+    EXPECT_FALSE(Csf::Matches(path, before));
+    EXPECT_TRUE(Csf::Matches(path, doc.Encode()));
+    EXPECT_TRUE(DeleteFileA(path));
 }
 
 TEST_F(ReferenceTest, MatchesOneAndTwoArgumentEventsAndCustomTeams)

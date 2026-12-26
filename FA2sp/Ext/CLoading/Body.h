@@ -530,6 +530,7 @@ public:
 	MixLoader(const MixLoader&) = delete;
 	MixLoader& operator=(const MixLoader&) = delete;
 
+	std::string ArchivePath(int index) const { return index >= 0 && index < static_cast<int>(mixFiles.size()) ? mixFiles[index].path : ""; }
 	bool LoadTopMix(const std::string& path);
 	bool LoadNestedMix(MixFile& parent, const MixEntry& entry);
 	int LoadMixFile(const std::string& path, int* parentIndex = nullptr);

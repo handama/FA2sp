@@ -166,6 +166,34 @@ void CNewINIEditor::InitializeImporter(HWND& hWnd)
     ::SendMessage(hImporterText, SCI_SETMARGINWIDTHN, 0, marginWidth);
 }
 
+void CNewINIEditor::JumpToSection(CFinalSunDlg* parent, const char* name)
+{
+    // A UIName inherited from rules must never create an override on the map.
+    auto it = map.Dict.find(name);
+    if (it == map.Dict.end() || Logic::Current().RemovedSection(name) || IsMapPack(name)
+        || (ExtConfigs::INIEditor_IgnoreTeams && IsTeam(name)))
+        return;
+
+    const FString section = it->first;
+    if (!m_hwnd)
+        Create(parent);
+    if (!m_hwnd)
+        return;
+
+    CommitPendingEdit();
+    if (GetWindowTextLength(hSearchText))
+        SetWindowText(hSearchText, "");
+    RefreshSections(false);
+    const int index = FindLBTextCaseSensitive(hSectionList, section);
+    if (index == LB_ERR)
+        return;
+    if (CurrentSection != section)
+        OnSelchangeListbox(index);
+    ShowWindow(m_hwnd, IsIconic(m_hwnd) ? SW_RESTORE : SW_SHOW);
+    SetWindowPos(m_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    SetFocus(hINIEdit);
+}
+
 void CNewINIEditor::Update(HWND& hWnd)
 {
     CommitPendingEdit();

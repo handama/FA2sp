@@ -491,6 +491,25 @@ LRESULT CALLBACK DarkTheme::HeaderSubclassProc(
                 else
                     format |= DT_LEFT;
 
+                // Custom painting bypasses the native header's sort indicator.
+                if (hdi.fmt & (HDF_SORTUP | HDF_SORTDOWN))
+                {
+                    const int size = ScalePixels(3);
+                    const int x = textRect.right - size;
+                    const int y = (textRect.top + textRect.bottom) / 2;
+                    const int dy = hdi.fmt & HDF_SORTDOWN ? size : -size;
+                    if (x - size > textRect.left)
+                    {
+                        POINT arrow[] = {{x - size, y - dy / 2}, {x, y + dy - dy / 2}, {x + size, y - dy / 2}};
+                        auto oldPen = SelectObject(hdc, GetStockObject(DC_PEN));
+                        auto oldColor = SetDCPenColor(hdc, DarkColors::LightText);
+                        Polyline(hdc, arrow, 3);
+                        SetDCPenColor(hdc, oldColor);
+                        SelectObject(hdc, oldPen);
+                        textRect.right -= 3 * size;
+                        format |= DT_END_ELLIPSIS;
+                    }
+                }
                 DrawText(hdc, text, -1, &textRect, format);
             }
         }

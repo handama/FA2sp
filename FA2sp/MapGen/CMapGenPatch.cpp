@@ -1,22 +1,22 @@
 #include "CMapGenPatch.h"
 
 #include <algorithm>
-#include <functional>
 #include <memory>
 #include <set>
+#include <stdexcept>
 
 #include "../Ext/CMapData/Body.h"
-#include "../Logger.h"
 
 namespace
 {
-    using MapGenConnections::Cell;
-    using MapGenConnections::XY;
+    using Cell = MapGenCell;
+    using XY = std::pair<int, int>;
 
     struct CellEdit
     {
         int x, y, index;
         Cell surface;
+        MapGenChanges changes;
     };
 
     struct ObjectPlacement
@@ -25,24 +25,21 @@ namespace
         const char* type;
     };
 
-    struct WaypointPlacement
-    {
-        int id;
-        int packedCell;
-        int index;
-    };
-
     struct MapPatch
     {
         const MapGenTarget& target;
+        const MapGenSelection* selection;
         std::vector<int> offsets;
         std::vector<CellEdit> cells;
-        std::vector<int> oldWaypoints;
-        std::vector<WaypointPlacement> waypoints;
         std::vector<int> oldTrees;
         std::vector<int> smudges, infantry, units, aircraft, buildings;
         std::vector<ObjectPlacement> trees, structures;
-        std::vector<std::vector<XY>> keptFoundations, removedFoundations, newFoundations;
+
+        bool HasChanges() const
+        {
+            return !trees.empty() || !structures.empty() || std::any_of(cells.begin(), cells.end(),
+                [](const CellEdit& edit) { return edit.changes.Any(); });
+        }
 
         int Offset(int x, int y) const
         {
@@ -65,20 +62,14 @@ namespace
         return MapGenTileFrame(CMapDataExt::TileData[tile], sub);
     }
 
-    Cell ReadSurface(CMapDataExt& map, int x, int y, int greenTile)
+    Cell ReadSurface(CMapDataExt& map, int x, int y)
     {
         const int index = map.GetCoordIndex(x, y);
         const auto& cell = *map.GetCellAt(index);
         const auto* frame = FrameAt(cell.TileIndex, cell.TileSubIndex);
         const WORD overlay = map.GetOverlayAt(index);
-        return {cell.TileIndex, cell.TileSubIndex, cell.Height, frame ? frame->RampType : 0,
-                false, cell.TileIndex == greenTile, false,
-                overlay == 0xFFFF ? -1 : overlay, cell.OverlayData};
-    }
-
-    bool SameFrame(const Cell& cell, int tile, int sub, int level)
-    {
-        return cell.tile == tile && cell.sub == sub && cell.level == level;
+        return {cell.TileIndex, cell.TileSubIndex, cell.Height,
+                overlay == 0xFFFF ? -1 : overlay, cell.OverlayData, frame ? frame->RampType : 0};
     }
 
     bool CheckFootprint(CMapDataExt& map, const MapPatch& patch, const CellEdit& edit,
@@ -89,15 +80,16 @@ namespace
         return CheckMapGenFootprint(map, type, edit.x, edit.y, image, original,
             [&](int x, int y) -> const Cell* {
                 const auto* replacement = patch.Find(x, y);
-                return replacement ? &replacement->surface : nullptr;
+                return replacement && replacement->changes.ground ? &replacement->surface : nullptr;
             }, reason);
     }
 
-    bool CheckPatchFootprints(CMapDataExt& map, const MapPatch& patch, bool selection, std::string& reason)
+    bool CheckPatchFootprints(CMapDataExt& map, const MapPatch& patch, std::string& reason)
     {
         for (const auto& edit : patch.cells)
         {
-            if (selection && !CheckFootprint(map, patch, edit, ReadSurface(map, edit.x, edit.y, -1), true, reason))
+            if (!edit.changes.ground) continue;
+            if (patch.selection && !CheckFootprint(map, patch, edit, ReadSurface(map, edit.x, edit.y), true, reason))
                 return false;
             if (!CheckFootprint(map, patch, edit, edit.surface, false, reason))
                 return false;
@@ -111,32 +103,19 @@ namespace
         const auto found = CMapDataExt::BuildingDataExts.find(type);
         if (type < 0 || found == CMapDataExt::BuildingDataExts.end())
             return {};
-        const auto& data = found->second;
         std::vector<XY> footprint;
-        if (data.IsCustomFoundation())
-        {
-            for (const auto& block : *data.Foundations)
-                footprint.emplace_back(y + block.X, x + block.Y);
-        }
-        else
-        {
-            for (int dy = 0; dy < data.Width; ++dy)
-                for (int dx = 0; dx < data.Height; ++dx)
-                    footprint.emplace_back(y + dy, x + dx);
-        }
+        found->second.VisitFoundation([&](int dx, int dy) { footprint.emplace_back(x + dx, y + dy); });
         return footprint;
     }
 
-    bool PrepareObjects(CMapDataExt& map, const RandomMapGenerator& generator,
-                        const MapGenRequest& request, MapPatch& patch, std::string& reason)
+    void CollectForRebuild(CMapDataExt& map, MapPatch& patch)
     {
-        const auto& target = patch.target;
         auto collect = [&](MapObjects::Kind kind, std::vector<int>& result) {
             const auto& pool = MapObjects::Objects(kind);
             for (int slot : pool.Ordered())
             {
                 const auto* obj = pool.At(slot);
-                if ((request.wholeMap && kind == MapObjects::Kind::Terrain) || patch.Find(obj->X, obj->Y))
+                if (kind == MapObjects::Kind::Terrain || patch.Find(obj->X, obj->Y))
                     result.push_back(slot);
             }
         };
@@ -156,45 +135,40 @@ namespace
             const auto& building = *buildings.At(index);
             auto footprint = BuildingFootprint(building.TypeID, building.X, building.Y);
             if (footprint.empty())
-                footprint.emplace_back(building.Y, building.X);
-            bool inside = false, outside = false;
-            for (const auto& [y, x] : footprint)
-            {
-                if (patch.Find(x, y))
-                    inside = true;
-                else if (map.IsCoordInMap(x, y))
-                    outside = true;
-            }
-            if (inside && outside)
-            {
-                reason = MapGenPatchLocation("selection_splits_existing_building", building.X, building.Y);
-                return false;
-            }
-            if (inside)
-            {
+                footprint.emplace_back(building.X, building.Y);
+            if (std::any_of(footprint.begin(), footprint.end(),
+                [&](const XY& pos) { return patch.Find(pos.first, pos.second) != nullptr; }))
                 patch.buildings.push_back(index);
-                patch.removedFoundations.push_back(std::move(footprint));
-            }
-            else
-                patch.keptFoundations.push_back(std::move(footprint));
         }
+    }
 
-        const auto generatedCell = [&](const CellStruct& coords) {
-            return patch.Find(coords.Y + target.dy, coords.X + target.dx);
+    bool PrepareObjects(const GeneratedMap& generator, MapPatch& patch, std::string& reason)
+    {
+        const auto freeObjectCell = [&](int x, int y) -> const CellEdit* {
+            const auto* cell = patch.Find(x, y);
+            if (cell && patch.selection && !patch.selection->At(x, y).CanPlaceObjects())
+                return nullptr;
+            return cell;
+        };
+        const auto generatedCell = [&](const MapCoord& coords) {
+            return freeObjectCell(coords.Y, coords.X);
         };
         std::set<int> occupied;
-        for (const auto& building : generator.GetStructures())
+        for (const auto& building : generator.structures)
         {
             const auto* base = generatedCell(building.coords);
-            if (!base || !building.typeName || !building.ShouldExport(request.withTech))
+            if (!base)
                 continue;
-            auto footprint = BuildingFootprint(building.typeName, base->x, base->y);
+            auto footprint = BuildingFootprint(building.type.c_str(), base->x, base->y);
             if (footprint.empty())
             {
                 reason = MapGenPatchLocation("missing_building_foundation", base->x, base->y);
                 return false;
             }
-            for (const auto& [y, x] : footprint)
+            if (patch.selection && std::any_of(footprint.begin(), footprint.end(),
+                [&](const XY& pos) { return !freeObjectCell(pos.first, pos.second); }))
+                continue;
+            for (const auto& [x, y] : footprint)
             {
                 const auto* cell = patch.Find(x, y);
                 if (!cell)
@@ -209,13 +183,12 @@ namespace
                     return false;
                 }
             }
-            patch.structures.push_back({base->index, building.typeName});
-            patch.newFoundations.push_back(std::move(footprint));
+            patch.structures.push_back({base->index, building.type.c_str()});
         }
-        for (const auto& tree : generator.GetTerrainObjects())
+        for (const auto& tree : generator.trees)
         {
             const auto* cell = generatedCell(tree.coords);
-            if (!cell || !tree.typeName)
+            if (!cell)
                 continue;
             if (cell->y >= 1000)
             {
@@ -227,107 +200,23 @@ namespace
                 reason = MapGenPatchLocation("terrain_object_overlaps_occupied_cell", cell->x, cell->y);
                 return false;
             }
-            patch.trees.push_back({cell->index, tree.typeName});
+            patch.trees.push_back({cell->index, tree.type.c_str()});
         }
         return true;
     }
 
-    bool CheckSelection(CMapDataExt& map, const RandomMapGenerator& generator,
-                        MapPatch& patch, std::string& reason)
+    bool CanAccessCell(CMapDataExt& map, int x, int y)
     {
-        auto before = generator.CaptureTerrainConnections();
-        before.cells.clear();
-        before.foundations = patch.keptFoundations;
-        before.foundations.insert(before.foundations.end(), patch.removedFoundations.begin(),
-                                  patch.removedFoundations.end());
-        for (int y = 1; y < map.MapWidthPlusHeight; ++y)
-        {
-            for (int x = 1; x < map.MapWidthPlusHeight; ++x)
-            {
-                if (!map.IsCoordInMap(x, y))
-                    continue;
-                auto surface = ReadSurface(map, x, y, before.beachTile);
-                surface.locked = patch.Find(x, y) == nullptr;
-                before.cells.emplace(XY{y, x}, surface);
-            }
-        }
-        auto after = before;
-        after.foundations = patch.keptFoundations;
-        after.foundations.insert(after.foundations.end(), patch.newFoundations.begin(),
-                                 patch.newFoundations.end());
-        for (const auto& cell : patch.cells)
-            after.cells.at({cell.y, cell.x}) = cell.surface;
-
-        // A flat seam can establish a common datum for the entire selection.
-        // Translate complete pieces together, then validate the result to be written.
-        if (const int offset = MapGenSelectionLevelOffset(after))
-        {
-            for (auto& cell : patch.cells)
-            {
-                cell.surface.level += offset;
-                after.cells.at({cell.y, cell.x}).level = cell.surface.level;
-            }
-        }
-        if (!CheckPatchFootprints(map, patch, true, reason))
-            return false;
-
-        MapGenConnections::Issue failure;
-        if (MapGenConnections::ValidateSelectionTerrain(before, after, failure))
-            return true;
-
-        reason = failure.code.empty() ? "Selection breaks a checked terrain structure"
-            : MapGenPatchLocation(failure.code.c_str(), failure.y, failure.x);
-        return false;
+        const int index = map.GetCoordIndex(x, y);
+        const int overlayIndex = y + x * CMapDataExt::X_PLUS_Y_LIMIT;
+        return map.CellDatas && index >= 0 && index < map.CellDataCount
+            && static_cast<size_t>(index) < CMapDataExt::CellDataExts.size()
+            && overlayIndex >= 0 && static_cast<size_t>(overlayIndex) < CMapDataExt::NewOverlay.size()
+            && static_cast<size_t>(overlayIndex) < CMapDataExt::NewOverlayData.size();
     }
 
-    bool PrepareStartingContent(CMapDataExt& map, const RandomMapGenerator& generator,
-                                const MapGenRequest& request, MapPatch& patch, std::string& reason)
-    {
-        const auto& target = patch.target;
-        for (const auto& area : generator.GetStartingAreas()) for (const auto& cell : area) {
-            const int x = cell.second+target.dy, y = cell.first+target.dx;
-            const auto* edit = patch.Find(x,y);
-            if (!edit) {
-                reason = MapGenPatchLocation("starting_area_crosses_selection",x,y);
-                return false;
-            }
-        }
-        const auto& starts = generator.GetStartingPoints();
-        if (starts.empty() || !map.IsMultiOnly()) return true;
-
-        std::array<bool,MapGenControls::MaximumPlayers> taken{};
-        std::set<int> keptCells;
-        const auto& waypoints = MapObjects::Objects(MapObjects::Kind::Waypoint);
-        for (int slot : waypoints.Ordered()) {
-            const auto& wp = *waypoints.At(slot);
-            char* end = nullptr;
-            const char* name = wp.Key.c_str();
-            const long id = std::strtol(name, &end, 10);
-            const bool player = end != name && !*end && id >= 0 && id < MapGenControls::MaximumPlayers;
-            if (player && (request.wholeMap || patch.Find(wp.X, wp.Y))) {
-                patch.oldWaypoints.push_back(slot);
-                continue;
-            }
-            if (player) taken[id] = true;
-            keptCells.insert(wp.PackedCell());
-        }
-        for (const auto& start : starts) {
-            const int x = start.coords.Y+target.dy, y = start.coords.X+target.dx;
-            const auto* edit = patch.Find(x,y);
-            const int packed = 1000*x+y;
-            const auto id = std::find(taken.begin(),taken.end(),false);
-            if (!edit || y >= 1000 || keptCells.count(packed) || id == taken.end()) {
-                reason = MapGenPatchLocation("starting_waypoint_slot_or_position_unavailable",x,y);
-                return false;
-            }
-            *id = true;
-            patch.waypoints.push_back({static_cast<int>(id-taken.begin()),packed,edit->index});
-        }
-        return true;
-    }
-
-    bool PreparePatch(CMapDataExt& map, const RandomMapGenerator& generator,
-                      const MapGenRequest& request, MapPatch& patch, std::string& reason)
+    bool PreparePatch(CMapDataExt& map, const GeneratedMap& generator,
+                      MapPatch& patch, std::string& reason)
     {
         const auto& target = patch.target;
         const int width = target.right - target.left + 1;
@@ -337,44 +226,41 @@ namespace
         {
             for (int x = target.left; x <= target.right; ++x)
             {
-                if (!map.IsCoordInMap(x, y))
+                if (!target.Contains(x, y) || !map.IsCoordInMap(x, y))
                     continue;
-                const auto* source = generator.GetCellAt(y - target.dx, x - target.dy);
-                const int index = map.GetCoordIndex(x, y);
-                const int overlayIndex = y + x * CMapDataExt::X_PLUS_Y_LIMIT;
-                if (!source || index < 0 || index >= map.CellDataCount || !map.GetCellAt(index)
-                    || static_cast<size_t>(index) >= CMapDataExt::CellDataExts.size()
-                    || overlayIndex < 0 || static_cast<size_t>(overlayIndex) >= CMapDataExt::NewOverlay.size()
-                    || static_cast<size_t>(overlayIndex) >= CMapDataExt::NewOverlayData.size())
+                const auto* before = patch.selection ? &patch.selection->At(x, y) : nullptr;
+                if (before && !before->Editable())
+                    continue;
+                if (x >= generator.stride || y >= generator.stride || !CanAccessCell(map, x, y))
                 {
                     reason = MapGenPatchLocation("invalid_map_patch_coordinate", x, y);
                     return false;
                 }
-                const auto* frame = FrameAt(source->IsoTileTypeIndex, source->Height);
-                const int overlay = source->OverlayTypeIndex >= 0 ? source->OverlayTypeIndex : -1;
-                if (overlay >= 0xFFFF || source->Level < 0 || source->Level > MapGenMaxEditorLevel)
+                const auto& source = generator.cells[y + x * generator.stride];
+                const auto* frame = FrameAt(source.tile, source.sub);
+                if (!frame || source.level < 0 || source.level > MapGenMaxEditorLevel)
                 {
-                    reason = MapGenPatchLocation("invalid_ground_or_overlay", x, y);
+                    reason = MapGenPatchLocation("invalid_generated_tile", x, y);
                     return false;
                 }
+                if (before && !before->Accepts(source))
+                {
+                    reason = MapGenPatchLocation("selection_replaces_existing_terrain", x, y);
+                    return false;
+                }
+                // Keep unchanged writable cells available for new object foundations.
+                // Only the differences participate in ground validation and writes.
+                const auto changes = before ? before->Changes(source) : MapGenChanges{true, true};
                 patch.offsets[patch.Offset(x, y)] = static_cast<int>(patch.cells.size());
-                patch.cells.push_back({x, y, index, {source->IsoTileTypeIndex, source->Height,
-                    source->Level, frame ? frame->RampType : 0, false,
-                    source->IsoTileTypeIndex == generator.GetGreenTileDebug(), false, overlay,
-                    source->OverlayData}});
+                patch.cells.push_back({x, y, map.GetCoordIndex(x, y), source, changes});
+                patch.cells.back().surface.ramp = frame->RampType;
             }
         }
-        if (patch.cells.empty())
-        {
-            reason = "The selection contains no editable map cells";
+        if (!CheckPatchFootprints(map, patch, reason))
             return false;
-        }
-        if (request.wholeMap && !CheckPatchFootprints(map, patch, false, reason))
-            return false;
-        if (!PrepareObjects(map, generator, request, patch, reason)
-            || !PrepareStartingContent(map, generator, request, patch, reason))
-            return false;
-        return request.wholeMap || CheckSelection(map, generator, patch, reason);
+        if (!patch.selection)
+            CollectForRebuild(map, patch);
+        return PrepareObjects(generator, patch, reason);
     }
 
     FString ResolveHouseName(CINI& ini)
@@ -411,57 +297,108 @@ namespace
 
         for (const auto& edit : patch.cells)
         {
+            if (!edit.changes.Any()) continue;
             auto& dst = *map.GetCellAt(edit.index);
             const auto& src = edit.surface;
-            dst.Structure = dst.Terrain = dst.Smudge = dst.Unit = dst.Aircraft = -1;
-            dst.Infantry[0] = dst.Infantry[1] = dst.Infantry[2] = -1;
-            dst.TileIndex = static_cast<WORD>(src.tile);
-            dst.TileIndexHiPart = 0;
-            dst.TileSubIndex = static_cast<BYTE>(src.sub);
-            if (CMapDataExt::IsBridgeTerrainTile(src.tile))
-                dst.Flag.AltIndex = 0;
-            dst.Height = static_cast<BYTE>(src.level);
-            dst.IceGrowth = 0;
-            map.SetNewOverlayAt(edit.x, edit.y, src.overlay >= 0 ? static_cast<WORD>(src.overlay) : 0xFFFF, false);
-            if (src.overlay >= 0)
-                map.SetNewOverlayDataAt(edit.x, edit.y, static_cast<BYTE>(src.overlayData), false);
+            if (!patch.selection)
+            {
+                dst.Structure = dst.Terrain = dst.Smudge = dst.Unit = dst.Aircraft = -1;
+                dst.Infantry[0] = dst.Infantry[1] = dst.Infantry[2] = -1;
+                dst.IceGrowth = 0;
+            }
+            if (edit.changes.ground)
+            {
+                // Preserve implicit clear land (0xFFFF) under a waypoint.
+                if (!patch.selection || !patch.selection->At(edit.x, edit.y).heightOnly)
+                {
+                    dst.TileIndex = static_cast<WORD>(src.tile);
+                    dst.TileIndexHiPart = 0;
+                    dst.TileSubIndex = static_cast<BYTE>(src.sub);
+                    if (CMapDataExt::IsBridgeTerrainTile(src.tile))
+                        dst.Flag.AltIndex = 0;
+                }
+                dst.Height = static_cast<BYTE>(src.level);
+            }
+            if (edit.changes.overlay)
+            {
+                // Generated mineral fields already carry their final smoothed data.
+                map.SetNewOverlayAt(edit.x, edit.y, src.overlay >= 0 ? static_cast<WORD>(src.overlay) : 0xFFFF, false);
+                if (src.overlay >= 0)
+                    map.SetNewOverlayDataAt(edit.x, edit.y, static_cast<BYTE>(src.overlayData), false);
+            }
         }
-        // Generated mineral fields already carry their final smoothed data.
-        // Smoothing against the live map here would change the player budgets.
         for (const auto& edit : patch.cells)
-            map.UpdateMapPreviewAt(edit.x, edit.y);
+            if (edit.changes.Any())
+                map.UpdateMapPreviewAt(edit.x, edit.y);
         for (const auto& tree : patch.trees)
             map.SetTerrainData(tree.type, tree.index);
         for (const auto& building : patch.structures)
             map.SetBuildingData(nullptr, building.type, house, building.index, "");
-
-        if (!patch.waypoints.empty()) {
-            auto& waypoints = MapObjects::Objects(MapObjects::Kind::Waypoint);
-            for (int slot : patch.oldWaypoints) waypoints.Remove(slot);
-            for (const auto& wp : patch.waypoints)
-                MapObjects::SetWaypoint(std::to_string(wp.id).c_str(), wp.packedCell / 1000, wp.packedCell % 1000);
-        }
     }
 }
 
-MapGenError ApplyGeneratedMap(const RandomMapGenerator& generator, const MapGenRequest& request,
-                              const MapGenTarget& target, std::string* failureDetail)
+MapGenSelection CaptureMapGenSelection(const MapGenTarget& target)
+{
+    auto& map = *CMapDataExt::GetExtension();
+    MapGenSelection selection(map.Size.Width, map.Size.Height);
+    const bool protectWaypoints = map.IsMultiOnly();
+    selection.ForEach([&](int x, int y) {
+        if (!CanAccessCell(map, x, y))
+            throw std::runtime_error(MapGenPatchLocation("invalid_map_snapshot_coordinate", x, y));
+        const int index = map.GetCoordIndex(x, y);
+        auto& cell = *map.GetCellAt(index);
+        const int tile = cell.TileIndex == 0xFFFF ? 0 : cell.TileIndex;
+        const auto* extra = CMapDataExt::GetColdOrNull(index);
+        const bool occupied = !FrameAt(tile, cell.TileSubIndex) || cell.Height > MapGenMaxEditorLevel
+            || CMapDataExt::IsHiddenCell(&cell) || CMapDataExt::HasAnnotation(index)
+            || (extra && (!extra->BaseNodes.empty() || !extra->Structures.empty()
+                || !extra->Terrains.empty() || !extra->Smudges.empty() || !extra->SmudgeParts.empty()));
+        selection.At(x, y) = MapGenSelection::Entry::Read(cell, map.GetOverlayAt(index),
+            target.Contains(x, y), occupied, protectWaypoints);
+    });
+
+    // Include stacked objects and complete foundations, even for anchors outside
+    // a sparse selection. Imported custom foundations may omit their own anchor.
+    for (const auto& pool : MapObjects::Current())
+        for (const int slot : pool.Ordered())
+        {
+            const auto& obj = *pool.At(slot);
+            selection.Occupy(obj.X, obj.Y);
+            if (pool.Type() == MapObjects::Kind::Building)
+                for (const auto& [x, y] : BuildingFootprint(obj.TypeID, obj.X, obj.Y))
+                    selection.Occupy(x, y);
+        }
+    for (const auto& smudge : map.SmudgeDatas)
+        if (!smudge.Flag)
+            selection.Occupy(smudge.Y, smudge.X);
+    return selection;
+}
+
+MapGenError ApplyGeneratedMap(const GeneratedMap& generator, const MapGenTarget& target,
+                              const MapGenSelection* selection, std::string* failureDetail)
 {
     auto& map = *CMapDataExt::GetExtension();
     const auto fail = [&](MapGenError error, const std::string& reason) {
-        Logger::Error("[MapGen] writeback refused: %s\n", reason.c_str());
         if (failureDetail)
             *failureDetail = reason;
         return error;
     };
-    MapPatch patch{target};
+    MapPatch patch{target, selection};
     std::string reason;
-    if (!PreparePatch(map, generator, request, patch, reason))
+    if (!PreparePatch(map, generator, patch, reason))
         return fail(MapGenError::PatchRejected, reason);
+    if (!patch.HasChanges())
+        return MapGenError::None;
 
-    const int flags = ObjectRecord::Terrain | ObjectRecord::Smudge | ObjectRecord::Building
-        | ObjectRecord::Unit | ObjectRecord::Aircraft | ObjectRecord::Infantry
-        | (patch.waypoints.empty() ? 0 : ObjectRecord::Waypoint);
+    int flags = 0;
+    if (!selection)
+        flags = ObjectRecord::Terrain | ObjectRecord::Smudge | ObjectRecord::Building
+            | ObjectRecord::Unit | ObjectRecord::Aircraft | ObjectRecord::Infantry;
+    else
+    {
+        if (!patch.trees.empty()) flags |= ObjectRecord::Terrain;
+        if (!patch.structures.empty()) flags |= ObjectRecord::Building;
+    }
     auto record = std::make_unique<MixedRecord>();
     record->record(target.left, target.top, target.right + 1, target.bottom + 1, flags, true);
     map.UndoRedoDatas.reserve(map.UndoRedoDatas.size() + 1);
@@ -469,13 +406,15 @@ MapGenError ApplyGeneratedMap(const RandomMapGenerator& generator, const MapGenR
     const auto write = [&] {
         WritePatch(map, patch, house);
         // Transaction verification below explicitly checks the serialized data.
-        MapObjects::Flush(MapObjects::Kind::Terrain);
-        if (!patch.waypoints.empty()) MapObjects::Flush(MapObjects::Kind::Waypoint);
+        if (flags & ObjectRecord::Terrain)
+            MapObjects::Flush(MapObjects::Kind::Terrain);
         for (const auto& edit : patch.cells)
         {
-            const auto actual = ReadSurface(map, edit.x, edit.y, -1);
-            if (!SameFrame(actual, edit.surface.tile, edit.surface.sub, edit.surface.level)
-                || (CMapDataExt::IsBridgeTerrainTile(actual.tile) && map.GetCellAt(edit.index)->Flag.AltIndex != 0)
+            if (!edit.changes.Any()) continue;
+            const auto actual = ReadSurface(map, edit.x, edit.y);
+            const int tile = actual.tile == 0xFFFF ? 0 : actual.tile;
+            if (tile != edit.surface.tile || actual.sub != edit.surface.sub || actual.level != edit.surface.level
+                || (edit.changes.ground && CMapDataExt::IsBridgeTerrainTile(tile) && map.GetCellAt(edit.index)->Flag.AltIndex != 0)
                 || actual.overlay != edit.surface.overlay
                 || (actual.overlay >= 0 && actual.overlayData != edit.surface.overlayData))
             {
@@ -497,13 +436,6 @@ MapGenError ApplyGeneratedMap(const RandomMapGenerator& generator, const MapGenR
                 reason = MapGenPatchLocation("terrain_object_write_mismatch", x, y);
                 return;
             }
-        }
-        for (const auto& waypoint : patch.waypoints) {
-            const auto key = std::to_string(waypoint.id);
-            if (map.INI.GetInteger("Waypoints",key.c_str(),-1) == waypoint.packedCell
-                && map.GetCellAt(waypoint.index)->Waypoint >= 0) continue;
-            reason = "The generated starting waypoint could not be written";
-            return;
         }
         const auto& placed = CMapDataExt::BuildingRenderDatasFix;
         for (const auto& building : patch.structures)

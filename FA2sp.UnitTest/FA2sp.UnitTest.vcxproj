@@ -121,10 +121,14 @@
     <ClCompile Include="RenderingPipelineTest.cpp" />
     <ClCompile Include="EditorPerformanceTest.cpp" />
     <ClCompile Include="MapReplayTest.cpp" />
-    <ClCompile Include="MapGenDataFeedTest.cpp" />
+    <ClCompile Include="MapGenProtocolTest.cpp" />
     <ClCompile Include="MapGenPatchTest.cpp" />
     <ClCompile Include="MapFormatTest.cpp" />
     <ClCompile Include="BoardGamesTest.cpp" />
+    <ClCompile Include="..\FA2sp\Algorithms\base64.cpp" />
+    <ClCompile Include="..\FA2sp\Algorithms\lcw.cpp" />
+    <ClCompile Include="..\FA2sp\Algorithms\lcw_c.cpp" />
+    <ClCompile Include="..\FA2sp\Algorithms\lcw_d.cpp" />
     <ClCompile Include="..\FA2sp\Algorithms\lzo.cpp" />
     <ClCompile Include="..\FA2sp\Algorithms\lzo1x_c.cpp" />
     <ClCompile Include="..\FA2sp\Algorithms\lzo1x_d.cpp" />

@@ -1,221 +1,175 @@
 #include "CMapGenBridge.h"
 #include "CMapGenPatch.h"
-
-#include <algorithm>
-#include <iterator>
-#include <string>
-
-#include "../Logger.h"
+#include "NewGeneratorResult.h"
+#include "../Ext/CLoading/AssetLookup.h"
 #include "../Ext/CMapData/Body.h"
-#include "CMapGenDataFeed.h"
+#include "../FA2sp.h"
+
+#include <filesystem>
+#include <fstream>
+#include <optional>
 
 namespace
 {
-    // RmLandType, in declaration order; the log prints the value and this name.
-    const char* LandTypeName(int land)
+    namespace fs = std::filesystem;
+
+    struct Job
     {
-        static const char* const names[] =
+        fs::path path;
+        Job()
         {
-            "archipelago", "continent", "team-continent", "inland", "mountain"
+            GUID id{};
+            wchar_t name[40]{};
+            if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, name, 40))
+                throw std::runtime_error("Unable to allocate generator job");
+            std::error_code ec;
+            const auto temp = fs::temp_directory_path(ec);
+            if (!ec && fs::create_directory(temp / name, ec))
+            {
+                path = temp / name;
+                return;
+            }
+            path = fs::absolute(name);
+            if (!fs::create_directory(path))
+                throw std::runtime_error("Unable to create generator directory");
+        }
+        ~Job()
+        {
+            std::error_code ec;
+            fs::remove_all(path, ec);
+        }
+    };
+
+    // Use the editor's active theater, including assets inside game MIX files.
+    void ExportAssets(const fs::path& path)
+    {
+        AssetLookup::Batch batch;
+        auto extract = [&](const std::string& name) {
+            std::string bytes, source, archive;
+            if (!AssetLookup::ReadLocated(name, false, bytes, source, archive))
+                return;
+            std::ofstream out(path / name, std::ios::binary);
+            out.exceptions(std::ios::badbit | std::ios::failbit);
+            out << bytes;
         };
-        return land >= 0 && land < static_cast<int>(std::size(names)) ? names[land] : "?";
+        extract("rulesmd.ini");
+        extract("rmgmd.ini");
+        CINI* theater = CINI::CurrentTheater;
+        if (!theater)
+            theater = &CINI::Temperate();
+        std::ofstream ini(path / "temperatmd.ini");
+        ini.exceptions(std::ios::badbit | std::ios::failbit);
+        for (auto& [section, entries] : theater->Dict)
+        {
+            const char* name = section.GetString();
+            const bool tiles = !_strnicmp(name, "TileSet", 7);
+            if (!tiles && _stricmp(name, "General")) continue;
+            ini << '[' << name << "]\n";
+            for (const auto& [key, value] : entries.GetEntities())
+                // FA2 inserts blank defaults for missing theater keys.
+                if (value.GetLength() != 0)
+                    ini << key.GetString() << '=' << value.GetString() << '\n';
+            if (!tiles) continue;
+            const std::string prefix = entries.GetString("FileName", "").GetString();
+            if (prefix.empty() || prefix.find_first_of("/\\:") != std::string::npos) continue;
+            const int count = theater->GetInteger(name, "TilesInSet", 0);
+            for (int i = 1; i <= count && i <= CMapDataExt::TileDataCount; ++i)
+                extract(prefix + (i < 10 ? "0" : "") + std::to_string(i) + ".tem");
+        }
+    }
+
+    void Generate(const fs::path& path, const std::string& args)
+    {
+        wchar_t module[MAX_PATH]{};
+        const auto length = GetModuleFileNameW(static_cast<HMODULE>(FA2sp::hInstance), module, MAX_PATH);
+        if (!length || length >= MAX_PATH) throw std::runtime_error("Cannot locate FA2sp.dll");
+        const auto exe = fs::path(module).parent_path() / "NewGeneratorCli.exe";
+        auto command = NewGeneratorCommand(args);
+        SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+        // Keep the CLI's failure reason in memory for the dialog.
+        HANDLE reader{}, writer{};
+        if (!CreatePipe(&reader, &writer, &sa, 0))
+            throw std::runtime_error("Cannot open generator output pipe");
+        SetHandleInformation(reader, HANDLE_FLAG_INHERIT, 0);
+        STARTUPINFOW start{sizeof(start)};
+        start.dwFlags = STARTF_USESTDHANDLES;
+        start.hStdOutput = start.hStdError = writer;
+        PROCESS_INFORMATION process{};
+        const BOOL launched = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE,
+            CREATE_NO_WINDOW, nullptr, path.c_str(), &start, &process);
+        const DWORD error = GetLastError();
+        CloseHandle(writer);
+        if (!launched)
+        {
+            CloseHandle(reader);
+            throw std::runtime_error("Cannot run NewGeneratorCli.exe beside FA2sp.dll (Windows error "
+                                     + std::to_string(error) + ")");
+        }
+        CloseHandle(process.hThread);
+        std::string message;
+        char buffer[1024];
+        DWORD count{};
+        while (ReadFile(reader, buffer, sizeof(buffer), &count, nullptr) && count)
+            message.append(buffer, count);
+        CloseHandle(reader);
+        DWORD result = 1;
+        if (WaitForSingleObject(process.hProcess, INFINITE) == WAIT_OBJECT_0)
+            GetExitCodeProcess(process.hProcess, &result);
+        CloseHandle(process.hProcess);
+        if (result)
+        {
+            throw std::runtime_error(message.empty() ? "NewGenerator exit code " + std::to_string(result) : message);
+        }
     }
 }
 
 MapGenError CMapGenBridge::Run(const MapGenRequest& req,
                                int ax1, int ay1, int ax2, int ay2,
-                               std::string* failureDetail, std::string* shoreWarning)
+                               std::string* failureDetail)
 {
     if (failureDetail)
         failureDetail->clear();
-    if (shoreWarning)
-        shoreWarning->clear();
     if (CMapData::Instance->MapNotLoaded)
         return MapGenError::NoMap;
 
-    const int theater = CMapGenDataFeed::CurrentTheaterIndex();
-    if (theater < 0)
+    const auto theater = CMapData::Instance->INI.GetString("Map", "Theater", "TEMPERATE");
+    if (_stricmp(theater.GetString(), "TEMPERATE") != 0)
         return MapGenError::Theater;
 
     if (CMapDataExt::TileData == nullptr || CMapDataExt::TileDataCount <= 0)
         return MapGenError::NoTileData;
 
-    // ---- selection -> generator extent ------------------------------------
-    int dx = 0;
-    int dy = 0;
-    int mapWidth = 0;    // W'
-    int mapHeight = 0;   // H'
-
-    if (req.wholeMap)
+    const int mapWidth = CMapData::Instance->Size.Width;
+    const int mapHeight = CMapData::Instance->Size.Height;
+    if (mapWidth + mapHeight >= 512)
+        return MapGenError::RegionTooLarge;
+    // Let the local catch handle generator errors before the host fatal handler.
+    VEHGuard guard(false);
+    try
     {
-        mapWidth = CMapData::Instance->Size.Width;
-        mapHeight = CMapData::Instance->Size.Height;
-        dx = 0;
-        dy = 0;
-
-        // The generator sizes its slot array from the map (see slotStride_),
-        // so the only limit is the editor's own w+h < 2048.
-        if (mapWidth <= 0 || mapHeight <= 0 || mapWidth + mapHeight > 2048)
-            return MapGenError::RegionTooLarge;
+        const auto target = GetMapGenTarget(req, mapWidth, mapHeight, ax1, ay1, ax2, ay2);
+        std::optional<MapGenSelection> selection;
+        Job job;
+        if (!req.wholeMap)
+        {
+            selection.emplace(CaptureMapGenSelection(target));
+            if (!selection->HasEditableCells())
+                return MapGenError::None;
+            std::ofstream out(job.path / "selection.tsv", std::ios::binary);
+            out.exceptions(std::ios::badbit | std::ios::failbit);
+            selection->Write(out);
+            out.close();
+        }
+        const auto args = NewGeneratorArguments(req, mapWidth, mapHeight);
+        ExportAssets(job.path);
+        Generate(job.path, args);
+        std::ifstream result(job.path / "result.yrm");
+        const auto map = NewGeneratorImport::ReadResult(result, mapWidth + mapHeight);
+        return ApplyGeneratedMap(map, target, selection ? &*selection : nullptr, failureDetail);
     }
-    else
+    catch (const std::exception& ex)
     {
-        if (ax1 > ax2) std::swap(ax1, ax2);
-        if (ay1 > ay2) std::swap(ay1, ay2);
-
-        const int w = ax2 - ax1 + 1;
-        const int h = ay2 - ay1 + 1;
-        if (w < kMinRegionSide || h < kMinRegionSide)
-            return MapGenError::RegionTooSmall;
-
-        // In generator space the rectangle is [ay1..ay2] x [ax1..ax2].
-        const int gw = h;
-        const int gh = w;
-
-        // Pick the smallest diamond that strictly contains the rectangle:
-        //   W' < a+b                 (a = b = k, k = W'/2 + 1)
-        //   (a+gw-1)+(b+gh-1) <= W'+2H'
-        // and W' >= max(gw, gh) so |x-y| < W' holds everywhere inside it.
-        mapWidth = std::max(gw, gh);
-        const int k = mapWidth / 2 + 1;
-        mapHeight = (2 * k + gw + gh - 1 - mapWidth) / 2;
-        if (mapHeight < 1)
-            mapHeight = 1;
-
-        // Editor limit: w + h stays below 2048, matching MapSizeExt.
-        if (mapWidth + mapHeight > 2048)
-            return MapGenError::RegionTooLarge;
-
-        dx = ay1 - k;
-        dy = ax1 - k;
-    }
-
-    // ---- run the generator ------------------------------------------------
-    RandomMapGenerator rmg;
-    if (!CMapGenDataFeed::Apply(rmg))
-        return MapGenError::NoTileData;
-
-    // Pin the legacy budget to the ore slider. AddTiberium then prices the
-    // smoothed ore and gem fields using the loaded economy rules.
-    const int orePercent = std::clamp(req.oreAmount, 0, 100);
-
-    RMGSettings settings = rmg.GetSettings();
-    settings.MinTiberium = orePercent * 55 / 2;
-    settings.MaxTiberium = orePercent * 55 / 2;
-    auto* mapData = CMapDataExt::GetExtension();
-    const int oreValue = mapData->GetOreValue(102,1);
-    const int gemValue = mapData->GetOreValue(27,1);
-    if (oreValue > 0) settings.OreValuePerUnit = oreValue;
-    if (gemValue > 0) settings.GemValuePerUnit = gemValue;
-    settings.VegetationMinimums.assign(5, std::clamp(req.vegetation, 0, 100));
-    settings.VegetationMaximums.assign(5, std::clamp(req.vegetation, 0, 100));
-    rmg.SetSettings(settings);   // must precede RollGlobalOptions()
-
-    MapGenConfig cfg = MapGenConfig();
-    cfg.landType = req.landType;
-    cfg.theater = theater;
-    cfg.timeOfDay = 1;
-    cfg.sizeSlider = 1;          // unused: overrideMapWidth/Height replace CalcMapSize
-    cfg.playerCount = req.playerCount;
-    cfg.startingArea = req.startingArea;
-    cfg.oreDensity = std::clamp(orePercent * 3 / 100, 0, 3);
-    cfg.multiplayer = CMapData::Instance->IsMultiOnly();
-    cfg.overrideMapWidth = mapWidth;
-    cfg.overrideMapHeight = mapHeight;
-
-    // Both seeds are used verbatim - 0 is a perfectly valid seed, and it is
-    // what the retail build always used for the map's own Randomizer.
-    const unsigned globalSeed = req.globalSeed;
-
-    cfg.global = rmg.RollGlobalOptions(globalSeed);
-    cfg.randomSeed = static_cast<unsigned>(cfg.global.seed04C);
-
-    // The map's own Randomizer. Vanilla pins this to the constant 0 (0x58b770),
-    // which is why the island skeleton never moved; the derived terrain seed
-    // makes the shape follow the seed the user picked.
-    cfg.mapRngSeed = req.mapSeed;
-    cfg.waterAmount = cfg.global.waterAmount;
-
-    // Apply the user's controls after rolling the generator defaults.
-    cfg.global.cliffDensity = std::clamp(req.cliffDensity, 0, 100);
-    cfg.connectivity = std::clamp(req.connectivity, 0, 100);
-    cfg.SetEditorControls(req.slopeDensity, req.vegetation, req.withTech, req.roadDensity);
-    cfg.highwayDensity = MapGenControls::Percent(req.highwayDensity);
-    cfg.surfaceDensity = MapGenControls::Percent(req.surfaceDensity);
-    cfg.wetness = MapGenControls::Percent(req.wetness);
-    if (!req.wholeMap)
-        cfg.editorSelection = {ay1-dx, ax1-dy, ay2-dx, ax2-dy};
-    cfg.waterAmount = MapGenControls::Percent(req.waterAmount);
-    cfg.global.waterAmount = cfg.waterAmount;
-
-    // Every control of the editor dialog, verbatim, so a log line is enough to
-    // reproduce a map. Seeds stay decimal: they are the number the seed box
-    // shows and the value the derivation starts from.
-    Logger::Info("[MapGen] start land=%d(%s) theater=%d players=%d area=%d whole=%d tech=%d "
-                 "water=%d cliffs=%d connectivity=%d slopes=%d roads=%d highways=%d "
-                 "ore=%d vegetation=%d surface-density=%d wetness=%d ext=%dx%d seeds global=%u map=%u\n",
-                 static_cast<int>(cfg.landType), LandTypeName(static_cast<int>(cfg.landType)),
-                 theater, req.playerCount, req.startingArea,
-                 req.wholeMap ? 1 : 0, req.withTech ? 1 : 0,
-                 req.waterAmount, req.cliffDensity, req.connectivity, req.slopeDensity,
-                 req.roadDensity, req.highwayDensity, req.oreAmount, req.vegetation,
-                 cfg.surfaceDensity, cfg.wetness, mapWidth, mapHeight, globalSeed, cfg.mapRngSeed);
-
-    const auto generation = rmg.GenerateMap(cfg);
-    if (!generation.Succeeded())
-    {
-        const auto stage = MapGenerationStageName(generation.stage);
-        Logger::Error("[MapGen] generation failed stage=%s reason=%s hard=%d\n",
-                      stage, generation.reason.c_str(), generation.audit.HardErrors());
-        if (failureDetail)
-            *failureDetail = std::string(stage) + ": " + generation.reason;
+        if (failureDetail) *failureDetail = ex.what();
         return MapGenError::GenFailed;
     }
-    if (generation.terrainAttempt)
-        Logger::Info("[MapGen] recovered generation attempt=%d mapSeed=%08X\n",
-                     generation.terrainAttempt, generation.mapSeed);
-
-    if (req.wholeMap)
-    {
-        const int side = CMapData::Instance->Size.Width + CMapData::Instance->Size.Height;
-        ax1 = ay1 = 1;
-        ax2 = ay2 = side;
-    }
-
-    const auto applied = ApplyGeneratedMap(rmg, req, {ax1, ay1, ax2, ay2, dx, dy}, failureDetail);
-    if (applied == MapGenError::None)
-    {
-        const auto& fallback = generation.fallback;
-        if (fallback.mode != MapFallbackMode::None)
-        {
-            const auto mode = MapFallbackModeName(fallback.mode);
-            Logger::Info("[MapGen] fallback=%s stage=%s hard=%d reason=%s\n", mode,
-                         MapGenerationStageName(fallback.rejectedStage), fallback.hardErrors, fallback.reason.c_str());
-            if (failureDetail)
-                *failureDetail = std::string(mode) + "\n" + fallback.reason;
-        }
-        int longest = 0;
-        for (const auto& issue : generation.audit.issues)
-        {
-            if (issue.hard || issue.code.compare(0, 6, "shore_") != 0) continue;
-            const int x = issue.x + dx, y = issue.y + dy;
-            if (y < ax1 || y > ax2 || x < ay1 || x > ay2) continue;
-            const int slot = rmg.ShoreSlot(issue.tile);
-            Logger::Info("[MapGen] shore-warning code=%s x=%d y=%d slot=%d actual=%d limit=%d\n",
-                         issue.code.c_str(), x, y, slot, issue.actual, issue.expected);
-            if (shoreWarning && slot && issue.code == "shore_geometry_run" && issue.actual > longest)
-            {
-                longest = issue.actual;
-                *shoreWarning = "SH" + std::to_string(slot) + " (" + std::to_string(x) + ","
-                    + std::to_string(y) + ")  " + std::to_string(longest) + " > " + std::to_string(issue.expected);
-            }
-        }
-        const TerrainAuditStats& stats = rmg.GetTerrainAuditStats();
-        Logger::Info("[MapGen] done ext=%dx%d cells=%d water=%d shore=%d cliff=%d ramp=%d "
-                     "hard=%d fallback=%d seam=%d\n",
-                     mapWidth, mapHeight, stats.cells, stats.waterCells, stats.shoreCells,
-                     stats.cliffCells, stats.rampCells, generation.audit.HardErrors(),
-                     stats.fallbackPieces, stats.seamFixes);
-    }
-    return applied;
 }

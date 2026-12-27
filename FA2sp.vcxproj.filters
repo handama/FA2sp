@@ -13,7 +13,7 @@
       <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
       <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
     </Filter>
-    <Filter Include="MapGenerator">
+    <Filter Include="MapGen">
       <UniqueIdentifier>{2B0F5C71-9E44-4D3A-8C16-7A1D6E9F3B52}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
@@ -82,23 +82,14 @@
     <ClInclude Include="FA2sp\ExtraWindow\CTileManager\CTileManager.h">
       <Filter>头文件</Filter>
     </ClInclude>
-    <ClInclude Include="MapGenerator\MapGenerator\MapGen.h">
-      <Filter>MapGenerator</Filter>
-    </ClInclude>
-    <ClInclude Include="MapGenerator\MapGenerator\MapGenFastSqrt.h">
-      <Filter>MapGenerator</Filter>
-    </ClInclude>
-    <ClInclude Include="MapGenerator\MapGenerator\MapGenAtanTable.h">
-      <Filter>MapGenerator</Filter>
-    </ClInclude>
-    <ClInclude Include="FA2sp\MapGen\CMapGenDataFeed.h">
-      <Filter>MapGenerator</Filter>
-    </ClInclude>
     <ClInclude Include="FA2sp\MapGen\CMapGenBridge.h">
-      <Filter>MapGenerator</Filter>
+      <Filter>MapGen</Filter>
     </ClInclude>
     <ClInclude Include="FA2sp\MapGen\CMapGenPatch.h">
-      <Filter>MapGenerator</Filter>
+      <Filter>MapGen</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\MapGen\NewGeneratorResult.h">
+      <Filter>MapGen</Filter>
     </ClInclude>
     <ClInclude Include="FA2sp\Helpers\Templates.hpp">
       <Filter>头文件</Filter>
@@ -513,9 +504,6 @@
     <ClInclude Include="FA2sp\Ext\CTileSetBrowserFrame\TabPages\MapObjectList.h">
       <Filter>头文件</Filter>
     </ClInclude>
-    <ClInclude Include="MapGenerator\MapGenerator\MapGenDiag.h">
-      <Filter>头文件</Filter>
-    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="FA2sp\FA2sp.cpp">
@@ -578,62 +566,11 @@
     <ClCompile Include="FA2sp\ExtraWindow\CTileManager\CTileManager.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGen.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="FA2sp\MapGen\CMapGenDataFeed.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
     <ClCompile Include="FA2sp\MapGen\CMapGenBridge.cpp">
-      <Filter>MapGenerator</Filter>
+      <Filter>MapGen</Filter>
     </ClCompile>
     <ClCompile Include="FA2sp\MapGen\CMapGenPatch.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenCleanup.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenDone.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenPipeline.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenHills.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenLAT.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenLake.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenMaking.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenMakingSub.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenRecalc.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenRegion.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenRiver.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenStartpoint.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenTech.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenTerrainShape.cpp">
-      <Filter>MapGenerator</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenTiberium.cpp">
-      <Filter>MapGenerator</Filter>
+      <Filter>MapGen</Filter>
     </ClCompile>
     <ClCompile Include="FA2sp\Miscs\Hooks.Performance.cpp">
       <Filter>源文件</Filter>
@@ -1151,30 +1088,6 @@
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="FA2sp\Ext\CTileSetBrowserFrame\TabPages\MapObjectList.cpp">
-      <Filter>源文件</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenOrganicHills.cpp">
-      <Filter>源文件</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenIslandLayout.cpp">
-      <Filter>源文件</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenConnectionAudit.cpp">
-      <Filter>源文件</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenRoads.cpp">
-      <Filter>源文件</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenHighways.cpp">
-      <Filter>源文件</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenWoodBridges.cpp">
-      <Filter>源文件</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenWaterCliffs.cpp">
-      <Filter>源文件</Filter>
-    </ClCompile>
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenCoastalCliffs.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
   </ItemGroup>

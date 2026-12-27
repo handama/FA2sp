@@ -2,72 +2,70 @@
 
 #include <FA2PP.h>
 #include <CINI.h>
-#include <cstdlib>
+#include <CMapData.h>
+#include <algorithm>
+#include <set>
 #include <string>
 #include <vector>
-
-#include "../../MapGenerator/MapGenerator/MapGen.h"
-
-struct MapGenSeedPair
-{
-    uint32_t globalSeed;
-    uint32_t mapSeed;
-};
-
-constexpr MapGenSeedPair DeriveMapGenSeeds(uint32_t seed)
-{
-    const auto mix = [](uint32_t value) constexpr {
-        value ^= value >> 16;
-        value *= 0x85EBCA6Bu;
-        value ^= value >> 13;
-        value *= 0xC2B2AE35u;
-        return value ^ (value >> 16);
-    };
-    return {mix(seed ^ 0x243F6A88u), mix(seed ^ 0xB7E15162u)};
-}
 
 // Parameters collected by the "Map Generator" tab of the terrain generator.
 struct MapGenRequest
 {
-    RmLandType  landType = RmLandType::Continent;
-
-    // Internal seeds derived from the UI seed; callers may also supply a legacy pair.
-    //   globalSeed  drives RollGlobalOptions: water amount, vegetation, ore
-    //               layout, region sizing and the other map-wide knobs.
-    //   mapSeed     drives the map's own Randomizer, i.e. the terrain body -
-    //               the island skeleton and the mountain ranges.
-    // Both are used verbatim, 0 included.
-    unsigned    globalSeed = 0;
-    unsigned    mapSeed = 0;
-
+    std::set<MapCoord> selected;
+    unsigned    seed = 0;
     bool        wholeMap = false;     // ignore the selection, regenerate everything
     bool        withTech = true;
-    int         playerCount = 2;
-    int         startingArea = MapGenControls::DefaultStartingArea;
-
+    int         terrainWave = 50;
     int         oreAmount = 50;       // 0..100 slider
     int         vegetation = 60;      // 0..100 slider
 
-    // Water sets the river and lake budget on inland maps and the initial
-    // sea coverage and river width on island maps. Cliff density applies to both.
     int         waterAmount = 50;     // 0..100 slider
     int         cliffDensity = 50;    // 0..100 slider
-    int         connectivity = 100;   // 0 = none; >=50 preserve main-region access
+    int         connectivity = 100;
     int         slopeDensity = 50;
-    int         roadDensity = 70;    // previous trail density
+    int         roadDensity = 70;
     int         highwayDensity = 0;
-    int         surfaceDensity = MapGenControls::DefaultSurfaceDensity;
-    int         wetness = MapGenControls::DefaultWetness;
+    int         surfaceDensity = 50;
+    int         wetness = 50;
 };
+
+inline std::string NewGeneratorArguments(const MapGenRequest& r, int width, int height)
+{
+    std::string args = "--width " + std::to_string(width) + " --height " + std::to_string(height)
+        + " --user-seed " + std::to_string(r.seed) + " --players 0 --tech " + (r.withTech ? "1" : "0");
+    auto add = [&](const char* name, int value) {
+        args += std::string(" --") + name + " " + std::to_string(std::clamp(value, 0, 100));
+    };
+    add("ore", r.oreAmount);
+    add("slopes", r.slopeDensity);
+    add("vegetation", r.vegetation);
+    add("roads", r.roadDensity);
+    add("water", r.waterAmount);
+    add("highways", r.highwayDensity);
+    add("cliffs", r.cliffDensity);
+    add("connectivity", r.connectivity);
+    add("surface-density", r.surfaceDensity);
+    add("wetness", r.wetness);
+    add("terrain-wave", r.terrainWave);
+    if (!r.wholeMap)
+        args += " --complete selection.tsv";
+    return args;
+}
+
+inline std::wstring NewGeneratorCommand(const std::string& args)
+{
+    // CreateProcessW receives the absolute executable path separately.
+    return L"NewGeneratorCli.exe " + std::wstring(args.begin(), args.end())
+        + L" --ini temperatmd.ini --tiles . --out result.yrm";
+}
 
 // Why Run() refused or failed - the caller turns this into a translated string.
 enum class MapGenError
 {
     None = 0,
     NoMap,          // no document loaded
-    Theater,        // theater is not Temperate / Snow
+    Theater,        // theater is not Temperate
     NoTileData,     // CMapDataExt::TileData is empty
-    RegionTooSmall, // selection below kMinRegionSide
     RegionTooLarge, // generation extent exceeds the editor map limit
     GenFailed,      // initialization or final terrain audit rejected the request
     PatchRejected,  // the proposed write conflicts with the editor map
@@ -75,20 +73,11 @@ enum class MapGenError
 };
 
 // Runs the random map generator and writes the result straight into CMapData.
-//
-// The generator reproduces the retail RMG, so it always produces a complete
-// diamond map of its own. To paint a sub-region we size that diamond so the
-// selection fits strictly inside it, then copy only the selected cells across.
-// The patch adapter translates between generator and editor coordinates.
 class CMapGenBridge
 {
 public:
-    // Generate and write into the FA2 rectangle [ax1..ax2] x [ay1..ay2].
-    // `wholeMap` in the request makes the rectangle irrelevant.
+    // Complete the selection or rectangle in place, or rebuild the whole map.
     static MapGenError Run(const MapGenRequest& req,
                            int ax1, int ay1, int ax2, int ay2,
-                           std::string* failureDetail = nullptr, std::string* shoreWarning = nullptr);
-
-    // Smallest selection the generator can work with, in cells.
-    static constexpr int kMinRegionSide = 40;
+                           std::string* failureDetail = nullptr);
 };

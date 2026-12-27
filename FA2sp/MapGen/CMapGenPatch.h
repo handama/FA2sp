@@ -5,8 +5,10 @@
 #include <CMapData.h>
 #include <CTileTypeClass.h>
 #include <algorithm>
+#include <cstdlib>
 #include <exception>
-#include <optional>
+#include <ostream>
+#include <utility>
 #include "../Miscs/Hooks.INI.h"
 
 struct MapGenTarget
@@ -15,47 +17,174 @@ struct MapGenTarget
     int top;
     int right;
     int bottom;
-    // Generator X/Y offsets, in the map file's coordinate order.
-    int dx;
-    int dy;
+    const std::set<MapCoord>* mask = nullptr;
 
     bool Contains(int x, int y) const
     {
-        return x >= left && x <= right && y >= top && y <= bottom;
+        return x >= left && x <= right && y >= top && y <= bottom
+            && (!mask || mask->contains({x, y}));
     }
 };
 
-// Terrain keys encode editor coordinates, independently of CTerrainData's
-// historical Y/X field order. Clear the saved source before rebuilding caches.
-inline std::vector<ppmfc::CString> FindMapGenTerrainKeys(CINI& ini, int x1, int y1, int x2, int y2)
+inline MapGenTarget GetMapGenTarget(const MapGenRequest& req, int width, int height,
+                                   int x1, int y1, int x2, int y2)
 {
-    std::vector<ppmfc::CString> keys;
-    auto* section = ini.GetSection("Terrain");
-    if (!section)
-        return keys;
-    for (const auto& [key, value] : section->GetEntities())
+    const int last = width + height - 1;
+    if (req.wholeMap)
+        return {1, 1, last, last};
+
+    const auto* mask = req.selected.empty() ? nullptr : &req.selected;
+    if (mask)
     {
-        char* end = nullptr;
-        const long encoded = std::strtol(key.GetString(), &end, 10);
-        if (end == key.GetString() || *end || encoded < 0)
-            continue;
-        const int x = encoded / 1000;
-        const int y = encoded % 1000;
-        if (x >= x1 && x <= x2 && y >= y1 && y <= y2)
-            keys.push_back(key);
+        x1 = x2 = mask->begin()->X;
+        y1 = y2 = mask->begin()->Y;
+        for (const auto& point : *mask)
+        {
+            x1 = (std::min)(x1, point.X);
+            x2 = (std::max)(x2, point.X);
+            y1 = (std::min)(y1, point.Y);
+            y2 = (std::max)(y2, point.Y);
+        }
     }
-    return keys;
+    if (x1 > x2) std::swap(x1, x2);
+    if (y1 > y2) std::swap(y1, y2);
+    return {(std::max)(x1, 1), (std::max)(y1, 1), (std::min)(x2, last), (std::min)(y2, last), mask};
 }
 
-inline void RemoveMapGenTerrain(CINIExt& ini, const std::vector<ppmfc::CString>& keys, bool wholeMap)
+// Only the YRM fields the editor consumes, plus the ramp from its own TMP.
+struct MapGenCell
 {
-    if (wholeMap)
-        ini.DeleteSection("Terrain");
-    else
-        for (const auto& key : keys)
-            ini.DeleteKey("Terrain", key);
+    int tile = -1, sub = 0, level = 0, overlay = -1, overlayData = 0, ramp = 0;
+};
+
+// The CLI can add these native high and low bridge overlays over existing
+// artwork. Other overlays, including custom bridge types, remain protected.
+inline constexpr bool IsMapGenBridgeDeck(int overlay)
+{
+    return overlay == 24 || overlay == 25 || overlay == 237 || overlay == 238
+        || (overlay >= 74 && overlay <= 101) || (overlay >= 205 && overlay <= 232);
 }
 
+struct MapGenChanges
+{
+    bool ground, overlay;
+    bool Any() const { return ground || overlay; }
+};
+
+inline constexpr int MapGenMaxEditorLevel = 14;
+
+// Keep the original editor state while the CLI runs. YRM has no representation
+// for extended overlays and cannot distinguish implicit from explicit clear land.
+struct MapGenSelection
+{
+    struct Entry
+    {
+        int tile = 0, sub = 0, level = 0, overlay = -1, overlayData = 0;
+        bool selected = false, occupied = false, heightOnly = false;
+
+        bool Editable() const { return selected && (!occupied || heightOnly) && overlay < 0; }
+        bool CanPlaceObjects() const { return Editable() && !occupied && !tile && !sub; }
+        bool Accepts(const MapGenCell& result) const
+        {
+            // Existing artwork is immutable. A bridge can add a deck
+            // over a retained water or shore cell without changing it.
+            if (heightOnly)
+                return Editable() && !result.tile && !result.sub && result.overlay < 0
+                    && result.level >= 0 && result.level <= MapGenMaxEditorLevel;
+            if (CanPlaceObjects()) return true;
+            return Editable() && tile == result.tile && sub == result.sub && level == result.level
+                && (result.overlay < 0 || IsMapGenBridgeDeck(result.overlay));
+        }
+        MapGenChanges Changes(const MapGenCell& result) const
+        {
+            if (!Accepts(result))
+                return {};
+            return {tile != result.tile || sub != result.sub || level != result.level,
+                    result.overlay >= 0};
+        }
+
+        static Entry Read(const CellData& cell, WORD overlay, bool selected, bool occupied,
+                          bool protectWaypoints = true)
+        {
+            occupied |= cell.Structure >= 0 || cell.Terrain >= 0 || cell.Smudge >= 0
+                || cell.Aircraft >= 0 || cell.Unit >= 0 || cell.Infantry[0] >= 0
+                || cell.Infantry[1] >= 0 || cell.Infantry[2] >= 0
+                || cell.CellTag >= 0 || cell.BaseNode.BasenodeID >= 0 || cell.Tube >= 0
+                || (cell.TileIndex != 0xFFFF && cell.TileIndexHiPart != 0)
+                || cell.Flag.NotAValidCell || cell.Flag.IsHiddenCell;
+            // Multiplayer markers need dry ground. Campaign waypoints are
+            // coordinates and may sit on any terrain, including water.
+            const int tile = cell.TileIndex == 0xFFFF ? 0 : cell.TileIndex;
+            const bool marker = protectWaypoints && cell.Waypoint >= 0;
+            const bool lift = marker && selected && !occupied && !tile && !cell.TileSubIndex
+                && overlay == 0xFFFF && cell.Height <= MapGenMaxEditorLevel;
+            return {tile, cell.TileSubIndex, cell.Height, overlay == 0xFFFF ? -1 : overlay,
+                    cell.OverlayData, selected, occupied || marker, lift};
+        }
+    };
+
+    MapGenSelection(int width, int height)
+        : width(width), height(height), stride(width + height), cells(stride * stride) {}
+
+    // All callers use editor X/Y. In the file, X is editor Y and Y is editor X.
+    Entry& At(int x, int y) { return cells[y + x * stride]; }
+    const Entry& At(int x, int y) const { return cells[y + x * stride]; }
+
+    void Occupy(int x, int y)
+    {
+        if (x <= 0 || x >= stride) return;
+        const auto [first, last] = EditorYRange(x);
+        if (y >= first && y <= last)
+        {
+            auto& entry = At(x, y);
+            entry.occupied = true;
+            entry.heightOnly = false;
+        }
+    }
+
+    template<class Visit>
+    void ForEach(Visit visit) const
+    {
+        for (int x = 1; x < stride; ++x)
+        {
+            const auto [first, last] = EditorYRange(x);
+            for (int y = first; y <= last; ++y)
+                visit(x, y);
+        }
+    }
+
+    bool HasEditableCells() const
+    {
+        return std::any_of(cells.begin(), cells.end(), [](const Entry& c) { return c.Editable(); });
+    }
+
+    void Write(std::ostream& out) const
+    {
+        const bool hasMarkers = std::any_of(cells.begin(), cells.end(), [](const Entry& c) { return c.heightOnly; });
+        out << "FA2SP_SELECTION\t" << (hasMarkers ? 2 : 1) << '\t' << width << '\t' << height << '\t'
+            << (2 * width - 1) * height << '\n';
+        ForEach([&](int x, int y) {
+            const auto& c = At(x, y);
+            out << y << '\t' << x << '\t' << c.tile << '\t' << c.sub << '\t' << c.level << '\t'
+                << c.overlay << '\t' << c.overlayData << '\t' << int(c.selected) << '\t'
+                << (c.heightOnly ? 2 : int(c.occupied)) << '\n';
+        });
+    }
+
+private:
+    // Solve CMapData::IsCoordInMap for editor Y at a fixed editor X.
+    std::pair<int, int> EditorYRange(int x) const
+    {
+        return {1 + std::abs(width - x), (std::min)(width + x - 1, width + 2 * height - x)};
+    }
+
+    int width, height, stride;
+    std::vector<Entry> cells;
+};
+
+MapGenSelection CaptureMapGenSelection(const MapGenTarget& target);
+
+// Terrain keys encode editor coordinates, independently of CTerrainData's Y/X field order.
 inline std::string MapGenTerrainKey(int x, int y)
 {
     return std::to_string(1000 * x + y);
@@ -79,40 +208,6 @@ inline std::string MapGenPatchLocation(const char* code, int x, int y)
     return std::string(code) + " at (" + std::to_string(x) + "," + std::to_string(y) + ")";
 }
 
-inline constexpr int MapGenMaxEditorLevel = 14;
-
-inline int MapGenSelectionLevelOffset(const MapGenConnections::Snapshot& scene)
-{
-    using namespace MapGenConnections;
-    constexpr XY directions[] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-    const auto isFlat = [&](const Cell& cell) {
-        return cell.ramp == 0 && !scene.shapes.contains(cell.tile) && !scene.roadShapes.contains(cell.tile);
-    };
-    std::optional<int> offset;
-    int lowest = MapGenMaxEditorLevel;
-    int highest = 0;
-    for (const auto& [point, cell] : scene.cells)
-    {
-        if (cell.locked)
-            continue;
-        lowest = (std::min)(lowest, cell.level);
-        highest = (std::max)(highest, cell.level);
-        for (const auto& direction : directions)
-        {
-            const auto neighbor = scene.cells.find({point.first + direction.first, point.second + direction.second});
-            if (neighbor == scene.cells.end() || !neighbor->second.locked)
-                continue;
-            const auto& edge = neighbor->second;
-            const int difference = edge.level - cell.level;
-            if (!isFlat(cell) || !isFlat(edge) || (offset && *offset != difference))
-                return 0;
-            offset = difference;
-        }
-    }
-    if (!offset || lowest + *offset < 0 || highest + *offset > MapGenMaxEditorLevel)
-        return 0;
-    return *offset;
-}
 
 inline const CTileBlockClass* MapGenTileFrame(const CTileTypeClass& image, int sub)
 {
@@ -125,7 +220,7 @@ inline const CTileBlockClass* MapGenTileFrame(const CTileTypeClass& image, int s
 
 template<class FindReplacement>
 bool CheckMapGenFootprint(CMapData& map, const CTileTypeClass* type, int x, int y,
-                          const MapGenConnections::Cell& image, bool original,
+                          const MapGenCell& image, bool original,
                           const FindReplacement& findReplacement, std::string& reason)
 {
     if (image.tile == 0xFFFF)
@@ -204,5 +299,13 @@ bool WriteMapGenTransaction(Write&& write, Restore&& restore, std::string& reaso
     return true;
 }
 
-MapGenError ApplyGeneratedMap(const RandomMapGenerator& generator, const MapGenRequest& request,
-                              const MapGenTarget& target, std::string* failureDetail);
+struct GeneratedMap
+{
+    struct Object { MapCoord coords; std::string type; };
+    std::vector<Object> structures, trees;
+    std::vector<MapGenCell> cells;
+    int stride = 0;
+};
+
+MapGenError ApplyGeneratedMap(const GeneratedMap& generator, const MapGenTarget& target,
+                              const MapGenSelection* selection, std::string* failureDetail);

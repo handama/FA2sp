@@ -5,11 +5,12 @@
 
 #include <array>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 
 namespace
 {
-    using MapGenConnections::Cell;
+    using Cell = MapGenCell;
 
     std::vector<std::string> Keys(const SequencedKeyList* sequence)
     {
@@ -98,6 +99,254 @@ namespace
     };
 }
 
+TEST(MapGenSelection, UsesExactMaskAndIgnoresStaleRange)
+{
+    MapGenRequest req;
+    req.selected = {{105, 96}, {105, 98}, {106, 96}};
+    const auto target = GetMapGenTarget(req, 80, 120, -1, -1, -1, -1);
+    EXPECT_TRUE(target.Contains(105, 98));
+    EXPECT_FALSE(target.Contains(105, 97));
+    EXPECT_FALSE(target.Contains(106, 98));
+    req.wholeMap = true;
+    const auto whole = GetMapGenTarget(req, 80, 120, -1, -1, -1, -1);
+    EXPECT_TRUE(whole.Contains(105, 97));
+    EXPECT_TRUE(whole.Contains(1, 80));
+    EXPECT_TRUE(whole.Contains(199, 121));
+}
+
+TEST(MapGenSelection, KeepsSingleCellsAndReversedRectanglesAtTheirOriginalCoordinates)
+{
+    for (int width : {1, 2, 9, 39, 40, 64, 67, 120})
+        for (int height : {1, 2, 23, 31, 64, 65, 100})
+        {
+            const auto target = GetMapGenTarget({}, 150, 150, 50 + width, 60 + height, 51, 61);
+            EXPECT_FALSE(target.Contains(50, 61));
+            EXPECT_FALSE(target.Contains(51, 60 + height + 1));
+            for (int x : {51, 50 + width})
+                for (int y : {61, 60 + height})
+                    EXPECT_TRUE(target.Contains(x, y));
+        }
+}
+
+TEST_F(MapGenPatchTest, SnapshotExportsEveryNativeCellAndOnlyTheExactMaskInFileOrder)
+{
+    MapGenRequest req;
+    req.selected = {{CliffX, CliffY}, {CliffX, CliffY + 2}, {CliffX + 1, CliffY}};
+    const auto target = GetMapGenTarget(req, 80, 120, -1, -1, -1, -1);
+    MapGenSelection selection(80, 120);
+    Ground(CliffX, CliffY + 2, 0xFFFF, 0, 6);
+    SetOverlay(CliffX, CliffY + 2, 0x124, 7);
+    for (int x = 1; x < 200; ++x)
+        for (int y = 1; y < 200; ++y)
+            if (map->IsCoordInMap(x, y))
+            {
+                const int index = map->GetCoordIndex(x, y);
+                selection.At(x, y) = MapGenSelection::Entry::Read(cells[index],
+                    extensions[index].NewOverlay, target.Contains(x, y), false);
+            }
+    selection.Occupy(CliffX + 1, CliffY);
+
+    std::stringstream file;
+    selection.Write(file);
+    std::string magic;
+    int version, width, height, count;
+    ASSERT_TRUE(file >> magic >> version >> width >> height >> count);
+    EXPECT_EQ(magic, "FA2SP_SELECTION");
+    EXPECT_EQ(version, 1);
+    EXPECT_EQ(width, 80);
+    EXPECT_EQ(height, 120);
+    EXPECT_EQ(count, 159 * 120);
+    std::set<MapCoord> seen, selected;
+    for (int i = 0; i < count; ++i)
+    {
+        int x, y, tile, sub, level, overlay, frame, inMask, occupied;
+        ASSERT_TRUE(file >> x >> y >> tile >> sub >> level >> overlay >> frame >> inMask >> occupied);
+        ASSERT_TRUE(map->IsCoordInMap(y, x));
+        ASSERT_TRUE(seen.insert({y, x}).second);
+        if (inMask) selected.insert({y, x});
+        if (x == CliffY && y == CliffX)
+        {
+            EXPECT_EQ(tile, Cliff24);
+            EXPECT_EQ(sub, 0);
+            EXPECT_EQ(level, 4);
+            EXPECT_EQ(overlay, -1);
+        }
+        if (x == CliffY + 1 && y == CliffX)
+        {
+            EXPECT_EQ(tile, Cliff24);
+            EXPECT_EQ(sub, 1);
+            EXPECT_EQ(inMask, 0);
+        }
+        if (x == CliffY + 2 && y == CliffX)
+        {
+            EXPECT_EQ(tile, 0);
+            EXPECT_EQ(level, 6);
+            EXPECT_EQ(overlay, 0x124);
+            EXPECT_EQ(frame, 7);
+        }
+        if (x == CliffY && y == CliffX + 1)
+            EXPECT_EQ(occupied, 1);
+    }
+    EXPECT_EQ(selected, req.selected);
+    EXPECT_FALSE(file >> magic);
+}
+
+TEST_F(MapGenPatchTest, ProtectsObjectsAndExtendedOverlaysEvenWhenResultOmitsThem)
+{
+    Ground(CliffX, CliffY, 0xFFFF, 0, 4);
+    auto& cell = *map->GetCellAt(CliffX, CliffY);
+    const auto read = [&] { return MapGenSelection::Entry::Read(cell, 0xFFFF, true, false); };
+    const Cell changed{Cliff24, 0, 4};
+    ASSERT_TRUE(read().Editable());
+    for (auto* slot : {&cell.Structure, &cell.Terrain, &cell.Smudge, &cell.Aircraft, &cell.Unit,
+                       &cell.Infantry[0], &cell.Infantry[1], &cell.Infantry[2], &cell.Tube,
+                       &cell.CellTag, &cell.Waypoint})
+    {
+        *slot = 0;
+        EXPECT_TRUE(read().occupied);
+        EXPECT_FALSE(read().Changes(changed).Any());
+        *slot = -1;
+    }
+    cell.Flag.IsHiddenCell = TRUE;
+    EXPECT_FALSE(read().Editable());
+    cell.Flag.IsHiddenCell = FALSE;
+    for (int overlay : {0, 40, 255, 0x124})
+    {
+        const auto existing = MapGenSelection::Entry::Read(cell, static_cast<WORD>(overlay), true, false);
+        EXPECT_FALSE(existing.Editable());
+        EXPECT_FALSE(existing.Changes(changed).Any());
+    }
+    EXPECT_FALSE(MapGenSelection::Entry::Read(cell, 0xFFFF, false, false).Changes(changed).Any());
+    EXPECT_FALSE(MapGenSelection::Entry::Read(cell, 0xFFFF, true, true).Changes(changed).Any());
+}
+
+TEST_F(MapGenPatchTest, WaypointOnSelectedClearGroundCanOnlyFollowThePlateau)
+{
+    Ground(CliffX, CliffY, 0xFFFF, 0, 0);
+    auto& cell = *map->GetCellAt(CliffX, CliffY);
+    cell.Waypoint = 0;
+    const auto read = [&] { return MapGenSelection::Entry::Read(cell, 0xFFFF, true, false); };
+    MapGenSelection selection(80, 120);
+    auto& entry = selection.At(CliffX, CliffY);
+    entry = read();
+    ASSERT_TRUE(entry.heightOnly);
+    EXPECT_TRUE(entry.occupied);
+    EXPECT_FALSE(entry.CanPlaceObjects());
+    const Cell raised{0, 0, 4};
+    EXPECT_TRUE(entry.Changes(raised).ground);
+    EXPECT_FALSE(entry.Changes(raised).overlay);
+    EXPECT_FALSE(entry.Changes(Cell{0, 0, 0}).Any());
+    EXPECT_FALSE(entry.Accepts(Cell{Cliff24, 0, 4}));
+    EXPECT_FALSE(entry.Accepts(Cell{0, 0, 15}));
+    Cell deck = raised;
+    deck.overlay = 238;
+    EXPECT_FALSE(entry.Accepts(deck));
+
+    std::stringstream file;
+    selection.Write(file);
+    std::string magic;
+    int version, w, h, count;
+    ASSERT_TRUE(file >> magic >> version >> w >> h >> count);
+    EXPECT_EQ(version, 2);
+    int permitted = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        int x, y, tile, sub, level, overlay, frame, inMask, occupied;
+        ASSERT_TRUE(file >> x >> y >> tile >> sub >> level >> overlay >> frame >> inMask >> occupied);
+        if (occupied != 2) continue;
+        ++permitted;
+        EXPECT_EQ(x, CliffY);
+        EXPECT_EQ(y, CliffX);
+        EXPECT_EQ(tile, 0);
+        EXPECT_EQ(inMask, 1);
+    }
+    EXPECT_EQ(permitted, 1);
+
+    selection.Occupy(CliffX, CliffY);
+    EXPECT_FALSE(entry.heightOnly);
+    EXPECT_FALSE(entry.Editable());
+    EXPECT_FALSE(MapGenSelection::Entry::Read(cell, 0xFFFF, false, false).Accepts(raised));
+    EXPECT_FALSE(MapGenSelection::Entry::Read(cell, 0xFFFF, true, true).Accepts(raised));
+    EXPECT_FALSE(MapGenSelection::Entry::Read(cell, 18, true, false).Accepts(raised));
+    cell.CellTag = 2;
+    EXPECT_FALSE(read().Accepts(raised));
+    cell.CellTag = -1;
+    Ground(CliffX, CliffY, Cliff24, 0, 4);
+    EXPECT_FALSE(read().Editable());
+}
+
+TEST_F(MapGenPatchTest, CampaignWaypointsDoNotReserveGroundOrChangeTheCoordinates)
+{
+    Ground(CliffX, CliffY, 0xFFFF, 0, 0);
+    auto& cell = *map->GetCellAt(CliffX, CliffY);
+    cell.Waypoint = 37;
+    const auto read = [&](bool multiplayer) {
+        return MapGenSelection::Entry::Read(cell, 0xFFFF, true, false, multiplayer);
+    };
+    const Cell water{322, 0, 0};
+    const auto campaign = read(false);
+    EXPECT_FALSE(campaign.heightOnly);
+    EXPECT_FALSE(campaign.occupied);
+    EXPECT_TRUE(campaign.Changes(water).ground);
+    EXPECT_TRUE(campaign.Accepts(Cell{Cliff24, 0, 4}));
+    EXPECT_TRUE(read(true).heightOnly);
+    EXPECT_FALSE(read(true).Accepts(water));
+    EXPECT_EQ(cell.Waypoint, 37);
+
+    // A tag, an overlay or a foundation still owns that cell in a mission.
+    cell.CellTag = 3;
+    EXPECT_FALSE(read(false).Editable());
+    cell.CellTag = -1;
+    EXPECT_FALSE(MapGenSelection::Entry::Read(cell, 18, true, false, false).Editable());
+    EXPECT_FALSE(MapGenSelection::Entry::Read(cell, 0xFFFF, true, true, false).Editable());
+    EXPECT_FALSE(MapGenSelection::Entry::Read(cell, 0xFFFF, false, false, false).Editable());
+    Ground(CliffX, CliffY, Cliff24, 0, 4);
+    cell.Waypoint = 37;
+    EXPECT_FALSE(read(false).Accepts(water));
+}
+
+TEST(MapGenSelection, ExportsHeightPermissionOnlyForUnoccupiedMultiplayerWaypoints)
+{
+    CellData cell{};
+    cell.Waypoint = 37;
+    cell.TileIndex = 0xFFFF;
+    cell.TileSubIndex = 0;
+    cell.Height = 4;
+    cell.OverlayData = 0;
+    auto snapshot = [&](bool multiplayer, bool occupied) {
+        MapGenSelection selection(1, 1);
+        selection.At(1, 1) = MapGenSelection::Entry::Read(cell, 0xFFFF, true, occupied, multiplayer);
+        std::ostringstream output;
+        selection.Write(output);
+        return output.str();
+    };
+
+    EXPECT_EQ(snapshot(false, false), "FA2SP_SELECTION\t1\t1\t1\t1\n1\t1\t0\t0\t4\t-1\t0\t1\t0\n");
+    EXPECT_EQ(snapshot(true, false),  "FA2SP_SELECTION\t2\t1\t1\t1\n1\t1\t0\t0\t4\t-1\t0\t1\t2\n");
+    EXPECT_EQ(snapshot(true, true),   "FA2SP_SELECTION\t1\t1\t1\t1\n1\t1\t0\t0\t4\t-1\t0\t1\t1\n");
+    EXPECT_EQ(cell.Waypoint, 37);
+}
+
+TEST_F(MapGenPatchTest, ReservesWholeFoundationsWhenOnlyOnePartIsSelected)
+{
+    MapGenSelection selection(80, 120);
+    auto& selected = selection.At(CliffX, CliffY + 1);
+    selected.selected = true;
+    ASSERT_TRUE(selection.HasEditableCells());
+    BuildingDataExt building;
+    building.Width = 2;
+    building.Height = 1;
+    const auto reserve = [&](int dx, int dy) { selection.Occupy(CliffX + dx, CliffY + dy); };
+    building.VisitFoundation(reserve);
+    EXPECT_FALSE(selection.HasEditableCells());
+    EXPECT_FALSE(selection.At(CliffX + 1, CliffY).occupied);
+    building.Foundations = new std::vector<MapCoord>{{0, 1}, {2, 1}};
+    building.VisitFoundation(reserve);
+    EXPECT_TRUE(selection.At(CliffX + 1, CliffY).occupied);
+    EXPECT_TRUE(selection.At(CliffX + 1, CliffY + 2).occupied);
+    EXPECT_FALSE(selection.At(CliffX + 1, CliffY + 1).occupied);
+}
+
 TEST_F(MapGenPatchTest, SelectionRejectsOldSplitAndIncompleteReplacement)
 {
     Cell replacement{0, 0, 0};
@@ -122,6 +371,7 @@ TEST_F(MapGenPatchTest, SelectionRejectsOldSplitAndIncompleteReplacement)
 
 TEST_F(MapGenPatchTest, ReplacementCanUseMatchingOutsideFrameOrTrueMapEdge)
 {
+    Ground(CliffX, CliffY + 1, 0, 0, 0);
     const Cell replacement{Cliff24, 1, 4};
     const auto selected = [&](int x, int y) -> const Cell* {
         return (x == CliffX && y == CliffY + 1) || (x == 2 && y == 79) ? &replacement : nullptr;
@@ -135,63 +385,63 @@ TEST_F(MapGenPatchTest, ReplacementCanUseMatchingOutsideFrameOrTrueMapEdge)
     EXPECT_TRUE(reason.empty());
 }
 
-TEST(MapGenSelectionDatum, AlignsConsistentFlatEdgesWithinEditorRange)
+TEST(MapGenSelection, PreservesAnExistingBankWhenAddingABridgeDeck)
 {
-    MapGenConnections::Snapshot scene;
-    scene.cells[{0, 0}] = {0, 0, 4};
-    scene.cells[{1, 0}] = {0, 0, 12};
-    scene.cells[{-1, 0}] = {0, 0, 0, 0, true};
-    scene.cells[{0, -1}] = {0, 0, 0, 0, true};
-    EXPECT_EQ(MapGenSelectionLevelOffset(scene), -4);
-
-    scene.cells.at({1, 0}).level = 2;
-    EXPECT_EQ(MapGenSelectionLevelOffset(scene), 0);
-
-    scene.cells.at({-1, 0}).level = 8;
-    scene.cells.at({0, -1}).level = 8;
-    scene.cells.at({1, 0}).level = 12;
-    EXPECT_EQ(MapGenSelectionLevelOffset(scene), 0);
-    scene.cells.at({1, 0}).level = 8;
-    EXPECT_EQ(MapGenSelectionLevelOffset(scene), 4);
+    const MapGenSelection::Entry bank{92, 1, 4, -1, 0, true, false};
+    Cell result{92, 1, 4};
+    EXPECT_FALSE(bank.CanPlaceObjects());
+    ASSERT_TRUE(bank.Accepts(result));
+    EXPECT_FALSE(bank.Changes(result).Any());
+    for (int overlay : {24, 25, 237, 238, 74, 75, 101, 205, 232})
+    {
+        result.overlay = overlay;
+        ASSERT_TRUE(bank.Accepts(result));
+        EXPECT_TRUE(bank.Changes(result).overlay);
+        EXPECT_FALSE(bank.Changes(result).ground);
+    }
+    for (int overlay : {0, 23, 26, 73, 102, 204, 233, 236, 239})
+    {
+        result.overlay = overlay;
+        EXPECT_FALSE(bank.Accepts(result));
+    }
+    result.overlay = 237;
+    result.level++;
+    EXPECT_FALSE(bank.Accepts(result));
+    result.level--;
+    result.sub = 0;
+    EXPECT_FALSE(bank.Accepts(result));
+    result.tile = 0;
+    EXPECT_FALSE(bank.Changes(result).Any());
 }
 
-TEST(MapGenSelectionDatum, LeavesMixedOrStructuralSeamsForPreflight)
+TEST_F(MapGenPatchTest, CompletionChangesOnlyNewLayersAndIsIdempotentAfterReapplying)
 {
-    MapGenConnections::Snapshot scene;
-    scene.cells[{0, 0}] = {0, 0, 4};
-    scene.cells[{-1, 0}] = {0, 0, 0, 0, true};
-    scene.cells[{0, -1}] = {0, 0, 1, 0, true};
-    EXPECT_EQ(MapGenSelectionLevelOffset(scene), 0);
+    const int x = 105, y = 95;
+    Ground(x, y, 0xFFFF, 0, 6);
+    SetOverlay(x, y, 0xFFFF, 0);
+    Ground(x, y + 1, 82, 2, 4);
+    SetOverlay(x, y + 1, 0x124, 7);
+    const auto current = [&] {
+        const int index = map->GetCoordIndex(x, y);
+        return MapGenSelection::Entry::Read(cells[index], extensions[index].NewOverlay, true, false);
+    };
+    Cell result{0, 0, 6};
+    EXPECT_FALSE(current().Changes(result).Any());
+    result.level = 4;
+    EXPECT_TRUE(current().Changes(result).ground);
+    EXPECT_FALSE(current().Changes(result).overlay);
+    result.level = 6;
+    result.overlay = 0;
+    result.overlayData = 9;
+    const auto changes = current().Changes(result);
+    ASSERT_FALSE(changes.ground);
+    ASSERT_TRUE(changes.overlay);
 
-    auto& edge = scene.cells.at({0, -1});
-    edge.level = 0;
-    edge.ramp = 1;
-    EXPECT_EQ(MapGenSelectionLevelOffset(scene), 0);
-    edge.ramp = 0;
-    edge.tile = 72;
-    scene.shapes[edge.tile].kind = MapGenConnections::Kind::Cliff;
-    EXPECT_EQ(MapGenSelectionLevelOffset(scene), 0);
-}
-
-TEST_F(MapGenPatchTest, OrdinarySelectionCanBeReappliedAndUndone)
-{
-    const MapGenTarget target{105, 95, 144, 134, 0, 0};
     CINIExt ini;
-    ini.WriteString("Terrain", "105095", "TREE01");
-    ini.WriteString("Terrain", "104095", "TREE05");
-    ini.WriteString("Waypoints", "0", "105095");
-    for (int y = target.top; y <= target.bottom; ++y)
-        for (int x = target.left; x <= target.right; ++x)
-        {
-            ASSERT_TRUE(map->IsCoordInMap(x, y));
-            Ground(x, y, 0, 0, 0);
-            SetOverlay(x, y, 0xFFFF, 0);
-        }
-    Ground(target.left - 1, target.top, 82, 2, 4);
-    SetOverlay(target.left - 1, target.top, 44, 6);
-
+    ini.WriteString("Terrain", "105096", "TREE01");
+    ini.WriteString("Waypoints", "0", "105096");
     TerrainRecord terrain;
-    terrain.record(view, target.left, target.top, target.right + 1, target.bottom + 1, true);
+    terrain.record(view, x, y, x + 1, y + 2, true);
     INISectionSnapshot objects;
     objects.Record(ini, "Terrain");
     const auto undo = [&] {
@@ -199,34 +449,24 @@ TEST_F(MapGenPatchTest, OrdinarySelectionCanBeReappliedAndUndone)
         objects.RestoreSection(ini, "Terrain");
         objects.RestoreOrder(ini);
     };
-    for (const auto* tree : {"TREE02", "TREE03"})
-    {
-        std::string reason;
-        const bool applied = WriteMapGenTransaction([&] {
-            RemoveMapGenTerrain(ini, FindMapGenTerrainKeys(ini, target.left, target.top,
-                target.right, target.bottom), false);
-            for (int y = target.top; y <= target.bottom; ++y)
-                for (int x = target.left; x <= target.right; ++x)
-                    Ground(x, y, 0, 0, 1);
-            SetOverlay(target.right, target.bottom, 0, 9);
-            WriteMapGenTerrain(ini, target.right, target.bottom, tree);
-        }, undo, reason);
-        ASSERT_TRUE(applied);
-        EXPECT_FALSE(ini.KeyExists("Terrain", "105095"));
-        EXPECT_TRUE(MatchesMapGenTerrain(ini, target.right, target.bottom, tree));
-        EXPECT_FALSE(MatchesMapGenTerrain(ini, target.bottom, target.right, tree));
-        EXPECT_EQ(map->GetCellAt(target.right, target.bottom)->Height, 1);
-        EXPECT_EQ(map->GetCellAt(target.right, target.bottom)->Overlay, 0);
-        EXPECT_EQ(map->GetCellAt(target.left - 1, target.top)->TileIndex, 82);
-        EXPECT_EQ(map->GetCellAt(target.left - 1, target.top)->OverlayData, 6);
-        EXPECT_STREQ(ini.GetString("Terrain", "104095"), "TREE05");
-    }
+    std::string reason;
+    ASSERT_TRUE(WriteMapGenTransaction([&] {
+        if (changes.overlay) SetOverlay(x, y, 0, 9);
+        WriteMapGenTerrain(ini, x, y, "TREE03");
+    }, undo, reason));
+    EXPECT_FALSE(current().Changes(result).Any());
+    EXPECT_EQ(map->GetCellAt(x, y)->TileIndex, 0xFFFF);
+    EXPECT_TRUE(MatchesMapGenTerrain(ini, x, y, "TREE03"));
+    EXPECT_TRUE(MatchesMapGenTerrain(ini, x, y + 1, "TREE01"));
+    EXPECT_EQ(extensions[map->GetCoordIndex(x, y + 1)].NewOverlay, 0x124);
     undo();
-    EXPECT_EQ(map->GetCellAt(target.right, target.bottom)->Height, 0);
-    EXPECT_EQ(map->GetCellAt(target.right, target.bottom)->Overlay, 0xFF);
-    EXPECT_STREQ(ini.GetString("Terrain", "105095"), "TREE01");
-    EXPECT_FALSE(ini.KeyExists("Terrain", "144134"));
-    EXPECT_STREQ(ini.GetString("Waypoints", "0"), "105095");
+    EXPECT_EQ(map->GetCellAt(x, y)->TileIndex, 0xFFFF);
+    EXPECT_EQ(map->GetCellAt(x, y)->Height, 6);
+    EXPECT_EQ(map->GetCellAt(x, y)->Overlay, 0xFF);
+    EXPECT_EQ(map->GetCellAt(x, y + 1)->OverlayData, 7);
+    EXPECT_STREQ(ini.GetString("Terrain", "105096"), "TREE01");
+    EXPECT_FALSE(ini.KeyExists("Terrain", "105095"));
+    EXPECT_STREQ(ini.GetString("Waypoints", "0"), "105096");
     CINIOrderTracker::Clear(&ini);
 }
 
@@ -270,7 +510,6 @@ TEST_F(MapGenPatchTest, RollbackRestoresGroundOverlayAndObjectRowsAfterPartialWr
             // These edits have reached the native field and document when the write stops.
             Ground(x, y, 35, 1, 8);
             SetOverlay(x + 1, y, 80, 2);
-            RemoveMapGenTerrain(ini, FindMapGenTerrainKeys(ini, x, y, x + 1, y), false);
             WriteMapGenTerrain(ini, x, y, "TREE06");
             ini.DeleteSection("Smudge");
             ini.WriteString("Structures", "3", "Neutral,CAOILD,256,42,91");

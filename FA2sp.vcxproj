@@ -400,33 +400,12 @@
     <ClCompile Include="FA2sp\Helpers\MutexHelper.cpp" />
     <ClCompile Include="FA2sp\Helpers\Translations.cpp" />
     <ClCompile Include="FA2sp\ExtraWindow\CTileManager\CTileManager.cpp" />
-    <ClCompile Include="FA2sp\MapGen\CMapGenDataFeed.cpp" />
-    <ClCompile Include="FA2sp\MapGen\CMapGenBridge.cpp" />
-    <ClCompile Include="FA2sp\MapGen\CMapGenPatch.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGen.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenCleanup.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenDone.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenPipeline.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenHills.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenOrganicHills.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenLAT.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenLake.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenMaking.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenMakingSub.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenRecalc.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenRegion.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenRiver.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenStartpoint.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenIslandLayout.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenTech.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenTerrainShape.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenConnectionAudit.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenTiberium.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenRoads.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenHighways.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenWoodBridges.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenWaterCliffs.cpp" />
-    <ClCompile Include="MapGenerator\MapGenerator\MapGenCoastalCliffs.cpp" />
+    <ClCompile Include="FA2sp\MapGen\CMapGenBridge.cpp">
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="FA2sp\MapGen\CMapGenPatch.cpp">
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="FA2sp\Algorithms\base64.h" />
@@ -597,13 +576,9 @@
     <ClInclude Include="FA2sp\Helpers\MapThumbnails.h" />
     <ClInclude Include="FA2sp\Helpers\Translations.h" />
     <ClInclude Include="FA2sp\ExtraWindow\CTileManager\CTileManager.h" />
-    <ClInclude Include="MapGenerator\MapGenerator\MapGen.h" />
-    <ClInclude Include="MapGenerator\MapGenerator\MapGenDiag.h" />
-    <ClInclude Include="MapGenerator\MapGenerator\MapGenFastSqrt.h" />
-    <ClInclude Include="MapGenerator\MapGenerator\MapGenAtanTable.h" />
-    <ClInclude Include="FA2sp\MapGen\CMapGenDataFeed.h" />
     <ClInclude Include="FA2sp\MapGen\CMapGenBridge.h" />
     <ClInclude Include="FA2sp\MapGen\CMapGenPatch.h" />
+    <ClInclude Include="FA2sp\MapGen\NewGeneratorResult.h" />
     <ClInclude Include="FA2sp\Algorithms\sha1x86.h" />
     <ClInclude Include="FA2sp\Source\CIsoView.h" />
     <ClInclude Include="FA2sp\CncVxlRenderText.h" />

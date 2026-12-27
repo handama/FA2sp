@@ -10,6 +10,7 @@
 
 .PARAMETER BinDir
     Directory containing compiled FA2sp.dll and FA2sp.pdb.
+    A separately built NewGeneratorCli.exe in this directory is bundled if present.
     If not specified, auto-detects from 'bin_output', 'Release', or 'Supplementary'.
 
 .PARAMETER OutputDir
@@ -140,6 +141,10 @@ foreach ($t in $targetsToProcess) {
         $pdbPath = Join-Path $BinDir "FA2sp.pdb"
         if (Test-Path $dllPath) {
             Copy-Item -Force $dllPath "$stageDir/FA2sp.dll"
+        }
+        $generatorPath = Join-Path $BinDir "NewGeneratorCli.exe"
+        if (Test-Path -LiteralPath $generatorPath -PathType Leaf) {
+            Copy-Item -LiteralPath $generatorPath -Destination "$stageDir/NewGeneratorCli.exe" -Force
         }
         if (Test-Path $pdbPath) {
             Copy-Item -Force $pdbPath "$stageDir/FA2sp.pdb"

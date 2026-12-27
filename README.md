@@ -15,6 +15,15 @@ Due to the limited energy of developers, starting from version 1.6.0, FA2sp will
 
 You can also try the other modern map editors launched by the community, for example, [World Altering Editor](https://github.com/Rampastring/WorldAlteringEditor) .
 
+Optional map generator
+----------------------
+
+The editor and its tests build without the MapGenerator checkout or executable. To initialize just the host dependencies, run `git submodule update --init --recursive -- FA2pp MFC42 googletest lexilla scintilla` before restoring NuGet packages.
+
+For whole-map generation and selection completion on Temperate maps, install a compatible `NewGeneratorCli.exe` beside `FA2sp.dll`. The editor runs it in a temporary directory with the current theater assets and reads `result.yrm`. Selection completion also passes `--complete selection.tsv` using `FA2SP_SELECTION` v1 or v2. Version 2 permits height-only edits at protected multiplayer waypoints.
+
+The host build leaves the executable untouched. To include it in release archives, place it next to the built DLL in the binary directory used by `Scripts/PackageRelease.ps1`.
+
 Downloads
 ---------
 

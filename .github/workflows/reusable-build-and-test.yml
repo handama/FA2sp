@@ -28,12 +28,14 @@ jobs:
       artifact_name: FA2sp_${{ inputs.configuration }}_${{ github.sha }}
 
     steps:
-      - name: Checkout repository (with submodules)
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
-          submodules: recursive
           lfs: true
+
+      - name: Initialize host build dependencies
+        run: git submodule update --init --recursive -- FA2pp MFC42 googletest lexilla scintilla
 
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v1.0.2

@@ -16,6 +16,9 @@ MFC42
 /FA2sp/Debug/*
 /FA2sp/Release/*
 .vscode/
+/.codebuddy/
+/.workbuddy/
+/.zcode/
 .clang-format
 
 !Release/libssl.lib

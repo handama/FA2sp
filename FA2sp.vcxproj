@@ -476,6 +476,7 @@
     <ClInclude Include="FA2sp\Ext\CFinalSunDlg\Taskbar.h" />
     <ClInclude Include="FA2sp\Ext\CHouses\Body.h" />
     <ClInclude Include="FA2sp\Ext\CIsoView\Body.h" />
+    <ClInclude Include="FA2sp\Ext\CIsoView\ConnectedGround.h" />
     <ClInclude Include="FA2sp\Ext\CIsoView\MapExport.h" />
     <ClInclude Include="FA2sp\Ext\CIsoView\MapPngEncoder.h" />
     <ClInclude Include="FA2sp\Ext\CIsoView\DirectXCore.h" />
@@ -495,6 +496,7 @@
     <ClInclude Include="FA2sp\Ext\CLoading\BuildingAnimation.h" />
     <ClInclude Include="FA2sp\Ext\CLoading\BuildingAnimationData.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\Body.h" />
+    <ClInclude Include="FA2sp\Ext\CMapData\WaterSmoothing.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\MapFormat.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\IndexedCellStore.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\MinimapObjects.h" />

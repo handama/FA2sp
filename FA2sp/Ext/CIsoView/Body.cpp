@@ -18,7 +18,7 @@
 #include <immintrin.h>
 #include <mutex>
 #include "../../Miscs/TheaterInfo.h"
-#include <stack>
+#include "ConnectedGround.h"
 #include "../../ExtraWindow/CNewScript/CNewScript.h"
 #include "../../ExtraWindow/CTerrainGenerator/CTerrainGenerator.h"
 #include "../CFinalSunApp/Body.h"
@@ -2016,137 +2016,43 @@ void CIsoViewExt::DrawWaypointFlag(int X, int Y, LPDDSURFACEDESC2 lpDesc)
     this->BlitTransparentDesc(image->lpSurface, GetBackBuffer(), lpDesc, X + 5 + 25 - image->FullWidth / 2, Y + 12 - image->FullHeight / 2, -1, -1);
 }
 
-void CIsoViewExt::GetSameConnectedCells(int X, int Y, int oriX, int oriY, std::set<MapCoord> *selectedCoords)
+std::set<MapCoord> CIsoViewExt::GetSameConnectedCells(int X, int Y, int oriX, int oriY)
 {
-    if (!selectedCoords)
-        return;
-
-    auto &map = CMapData::Instance;
-    if (!map->IsCoordInMap(X, Y))
-        return;
-
-    std::stack<MapCoord> stk;
-    stk.push({X, Y});
-
-    while (!stk.empty())
-    {
-        auto cur = stk.top();
-        stk.pop();
-        int x = cur.X;
-        int y = cur.Y;
-
-        auto cell = map->TryGetCellAt(x, y);
-        if (cell->Flag.NotAValidCell)
-            continue;
-        cell->Flag.NotAValidCell = TRUE;
-
-        if (CMapDataExt::IsHiddenCell(cell))
-            continue;
-
-        if (MultiSelection::SelectedCoords.size() > 0 && MultiSelection::IsSelected(oriX, oriY))
+    const auto* mask = MultiSelection::IsSelected(oriX, oriY) ? &MultiSelection::SelectedCoords : nullptr;
+    const auto matches = [](const CellData& a, const CellData& b) {
+        const int first = CMapDataExt::GetSafeTileIndex(a.TileIndex);
+        const int second = CMapDataExt::GetSafeTileIndex(b.TileIndex);
+        const bool sameSub = a.TileSubIndex == b.TileSubIndex;
+        if (first == second && (sameSub || ExtConfigs::FillArea_ConsiderWholeTile))
+            return true;
+        const int firstSet = CMapDataExt::TileData[first].TileSet;
+        const int secondSet = CMapDataExt::TileData[second].TileSet;
+        if (ExtConfigs::FillArea_ConsiderWater && firstSet == CMapDataExt::WaterSet && secondSet == firstSet)
+            return true;
+        if (ExtConfigs::FillArea_ConsiderLAT && sameSub)
         {
-            bool skip = true;
-            for (const auto &coord : MultiSelection::SelectedCoords)
-            {
-                if (coord.X == x && coord.Y == y)
-                {
-                    skip = false;
-                    break;
-                }
-            }
-            if (skip)
-                continue;
+            const auto count = CMapDataExt::TileSet_starts.size();
+            for (const auto& lat : CMapDataExt::Tile_to_lat)
+                if (lat.SmoothSet >= 0 && lat.LatSet >= 0 && lat.SmoothSet < count && lat.LatSet < count
+                    && (firstSet == lat.SmoothSet || firstSet == lat.LatSet)
+                    && (secondSet == lat.SmoothSet || secondSet == lat.LatSet))
+                    return true;
         }
-
-        selectedCoords->insert({x, y});
-
-        int tileIndex_cell = CMapDataExt::GetSafeTileIndex(cell->TileIndex);
-
-        static const int dx[4] = {-1, 1, 0, 0};
-        static const int dy[4] = {0, 0, -1, 1};
-
-        for (int k = 0; k < 4; k++)
-        {
-            int nx = x + dx[k];
-            int ny = y + dy[k];
-
-            if (!map->IsCoordInMap(nx, ny))
-                continue;
-
-            auto cell2 = map->TryGetCellAt(nx, ny);
-            if (cell2->Flag.NotAValidCell)
-                continue;
-
-            bool match = false;
-
-            int tileIndex_cell2 = CMapDataExt::GetSafeTileIndex(cell2->TileIndex);
-            match = tileIndex_cell2 == tileIndex_cell && cell2->TileSubIndex == cell->TileSubIndex;
-
-            if (ExtConfigs::FillArea_ConsiderLAT && !match)
-            {
-                for (const auto &latInfo : CMapDataExt::Tile_to_lat)
-                {
-                    int iSmoothSet = latInfo.SmoothSet;
-                    int iLatSet = latInfo.LatSet;
-
-                    if (iLatSet >= 0 && iSmoothSet >= 0 &&
-                        iSmoothSet < CMapDataExt::TileSet_starts.size() &&
-                        iLatSet < CMapDataExt::TileSet_starts.size() &&
-                        (CMapDataExt::TileData[tileIndex_cell2].TileSet == iSmoothSet || CMapDataExt::TileData[tileIndex_cell2].TileSet == iLatSet) &&
-                        (CMapDataExt::TileData[tileIndex_cell].TileSet == iSmoothSet || CMapDataExt::TileData[tileIndex_cell].TileSet == iLatSet))
-                    {
-                        if (cell2->TileSubIndex == cell->TileSubIndex)
-                        {
-                            match = true;
-                            break;
-                        }
-                    }
-                }
-            }
-
-            if (ExtConfigs::FillArea_ConsiderWater && !match)
-            {
-                if (CMapDataExt::TileData[tileIndex_cell2].TileSet == CMapDataExt::WaterSet &&
-                    CMapDataExt::TileData[tileIndex_cell].TileSet == CMapDataExt::WaterSet)
-                {
-                    match = true;
-                }
-            }
-
-            if (ExtConfigs::FillArea_ConsiderWholeTile && !match)
-            {
-                if (tileIndex_cell2 == tileIndex_cell)
-                {
-                    match = true;
-                }
-            }
-
-            if (match)
-            {
-                stk.push({nx, ny});
-            }
-        }
-    }
+        return false;
+    };
+    return FindConnectedGround(CMapData::Instance(), {X, Y}, mask, CMapDataExt::IsHiddenCell, matches);
 }
 
 void CIsoViewExt::FillArea(int X, int Y, int ID, int Subtile, int oriX, int oriY)
 {
-    std::unique_ptr<std::set<MapCoord>> recordCoords = std::make_unique<std::set<MapCoord>>();
-    auto &map = CMapData::Instance;
-    for (int i = 0; i < map->CellDataCount; ++i)
-    {
-        auto &cell = map->CellDatas[i];
-        cell.Flag.NotAValidCell = FALSE;
-    }
-    GetSameConnectedCells(X, Y, oriX, oriY, recordCoords.get());
-
+    const auto recordCoords = GetSameConnectedCells(X, Y, oriX, oriY);
     if (ID >= 0 && ID < CMapDataExt::TileDataCount)
     {
         std::map<int, std::vector<TilePlacement>> placements;
         auto &tile = CMapDataExt::TileData[ID];
         int tileOriginX = oriY - (tile.Width - 1);
         int tileOriginY = oriX - (tile.Height - 1);
-        for (const auto &coord : *recordCoords)
+        for (const auto &coord : recordCoords)
         {
             int localY = ((coord.Y - tileOriginX) % tile.Width + tile.Width) % tile.Width;
             int localX = ((coord.X - tileOriginY) % tile.Height + tile.Height) % tile.Height;
@@ -2176,6 +2082,7 @@ void CIsoViewExt::FillArea(int X, int Y, int ID, int Subtile, int oriX, int oriY
                         if (tile.TileBlockDatas[coord.SubtileIndex].ImageData != NULL)
                         {
                             cell->TileIndex = index;
+                            cell->TileIndexHiPart = 0;
                             cell->TileSubIndex = coord.SubtileIndex;
                             cell->Flag.AltIndex = CMapDataExt::IsBridgeTerrainTile(index)
                                 ? 0 : STDHelpers::RandomSelectInt(0, tile.AltTypeCount + 1);
@@ -2185,6 +2092,7 @@ void CIsoViewExt::FillArea(int X, int Y, int ID, int Subtile, int oriX, int oriY
                     else
                     {
                         cell->TileIndex = ID;
+                        cell->TileIndexHiPart = 0;
                         cell->TileSubIndex = coord.SubtileIndex;
                         cell->Flag.AltIndex = CMapDataExt::IsBridgeTerrainTile(ID)
                             ? 0 : STDHelpers::RandomSelectInt(0, tile.AltTypeCount + 1);
@@ -2198,7 +2106,7 @@ void CIsoViewExt::FillArea(int X, int Y, int ID, int Subtile, int oriX, int oriY
         if (!CFinalSunApp::Instance->DisableAutoLat)
         {
             std::set<MapCoord> editedLatCoords;
-            for (const auto &p : *recordCoords)
+            for (const auto &p : recordCoords)
             {
                 editedLatCoords.insert({p.X + 1, p.Y});
                 editedLatCoords.insert({p.X - 1, p.Y});
@@ -2212,7 +2120,6 @@ void CIsoViewExt::FillArea(int X, int Y, int ID, int Subtile, int oriX, int oriY
             }
         }
     }
-    recordCoords->clear();
 }
 
 void CIsoViewExt::BlitText(const std::wstring &text, COLORREF textColor, COLORREF bgColor,

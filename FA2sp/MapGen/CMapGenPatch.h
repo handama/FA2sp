@@ -65,6 +65,28 @@ inline constexpr bool IsMapGenBridgeDeck(int overlay)
         || (overlay >= 74 && overlay <= 101) || (overlay >= 205 && overlay <= 232);
 }
 
+// Smoothing can replace a CLI tile or reset its display variant.
+// Compare the final image with the editor cell captured before the write.
+struct MapGenAppearance
+{
+    WORD tile;
+    BYTE sub;
+    int alt;
+
+    explicit MapGenAppearance(const CellData& cell)
+        : tile(cell.TileIndex), sub(cell.TileSubIndex), alt(cell.Flag.AltIndex) {}
+
+    template<class Choose>
+    int FinalAlt(const CellData& cell, bool selection, bool bridge, int altCount, Choose choose) const
+    {
+        if (bridge || altCount <= 0) return 0;
+        if (selection && (tile == cell.TileIndex || (tile == 0xFFFF && cell.TileIndex == 0))
+            && sub == cell.TileSubIndex && alt >= 0 && alt <= altCount)
+            return alt;
+        return choose(0, altCount + 1);
+    }
+};
+
 struct MapGenChanges
 {
     bool ground, overlay;
@@ -80,18 +102,24 @@ struct MapGenSelection
     struct Entry
     {
         int tile = 0, sub = 0, level = 0, overlay = -1, overlayData = 0;
-        bool selected = false, occupied = false, heightOnly = false;
+        bool selected = false, occupied = false, heightOnly = false, painted = false, ordinarySlope = false;
 
         bool Editable() const { return selected && (!occupied || heightOnly) && overlay < 0; }
         bool CanPlaceObjects() const { return Editable() && !occupied && !tile && !sub; }
         bool Accepts(const MapGenCell& result) const
         {
-            // Existing artwork is immutable. A bridge can add a deck
-            // over a retained water or shore cell without changing it.
+            // A start can follow the plateau without losing its original surface.
             if (heightOnly)
-                return Editable() && !result.tile && !result.sub && result.overlay < 0
+                return Editable() && tile == result.tile && !result.sub && result.overlay < 0
                     && result.level >= 0 && result.level <= MapGenMaxEditorLevel;
             if (CanPlaceObjects()) return true;
+            if (ordinarySlope && Editable() && !sub)
+                return result.overlay < 0 || IsMapGenBridgeDeck(result.overlay);
+            // Structures can take the place of ordinary paint. An unused flat
+            // must keep its paint, and arbitrary overlays cannot replace it.
+            if (painted && Editable() && !sub)
+                return result.tile > 0 && (result.overlay < 0 || IsMapGenBridgeDeck(result.overlay));
+            // Retained artwork can only gain a bridge deck.
             return Editable() && tile == result.tile && sub == result.sub && level == result.level
                 && (result.overlay < 0 || IsMapGenBridgeDeck(result.overlay));
         }
@@ -104,7 +132,7 @@ struct MapGenSelection
         }
 
         static Entry Read(const CellData& cell, WORD overlay, bool selected, bool occupied,
-                          bool protectWaypoints = true)
+                          bool protectWaypoints = true, bool painted = false, bool ordinarySlope = false)
         {
             occupied |= cell.Structure >= 0 || cell.Terrain >= 0 || cell.Smudge >= 0
                 || cell.Aircraft >= 0 || cell.Unit >= 0 || cell.Infantry[0] >= 0
@@ -116,10 +144,10 @@ struct MapGenSelection
             // coordinates and may sit on any terrain, including water.
             const int tile = cell.TileIndex == 0xFFFF ? 0 : cell.TileIndex;
             const bool marker = protectWaypoints && cell.Waypoint >= 0;
-            const bool lift = marker && selected && !occupied && !tile && !cell.TileSubIndex
+            const bool lift = marker && selected && !occupied && (!tile || painted) && !cell.TileSubIndex
                 && overlay == 0xFFFF && cell.Height <= MapGenMaxEditorLevel;
             return {tile, cell.TileSubIndex, cell.Height, overlay == 0xFFFF ? -1 : overlay,
-                    cell.OverlayData, selected, occupied || marker, lift};
+                    cell.OverlayData, selected, occupied || marker, lift, painted, ordinarySlope};
         }
     };
 
@@ -216,6 +244,22 @@ inline const CTileBlockClass* MapGenTileFrame(const CTileTypeClass& image, int s
         return nullptr;
     const auto& frame = image.TileBlockDatas[sub];
     return frame.ImageData ? &frame : nullptr;
+}
+
+inline bool IsMapGenOrdinarySlope(const CTileTypeClass& image, int rampBase)
+{
+    if (rampBase < 0 || image.TileSet != rampBase || image.Width != 1 || image.Height != 1 || image.TileBlockCount != 1)
+        return false;
+    const auto* frame = MapGenTileFrame(image, 0);
+    return frame && frame->RampType && !frame->Height;
+}
+
+inline bool IsMapGenPaint(const CTileTypeClass& image, const std::set<int>& floorSets)
+{
+    if (image.Width != 1 || image.Height != 1 || image.TileBlockCount != 1 || !floorSets.contains(image.TileSet))
+        return false;
+    const auto* frame = MapGenTileFrame(image, 0);
+    return frame && !frame->Height && !frame->RampType;
 }
 
 template<class FindReplacement>

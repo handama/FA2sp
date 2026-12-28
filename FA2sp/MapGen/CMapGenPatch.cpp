@@ -6,6 +6,7 @@
 #include <stdexcept>
 
 #include "../Ext/CMapData/Body.h"
+#include "../Helpers/STDHelpers.h"
 
 namespace
 {
@@ -17,6 +18,7 @@ namespace
         int x, y, index;
         Cell surface;
         MapGenChanges changes;
+        MapGenAppearance before;
     };
 
     struct ObjectPlacement
@@ -252,7 +254,8 @@ namespace
                 // Only the differences participate in ground validation and writes.
                 const auto changes = before ? before->Changes(source) : MapGenChanges{true, true};
                 patch.offsets[patch.Offset(x, y)] = static_cast<int>(patch.cells.size());
-                patch.cells.push_back({x, y, map.GetCoordIndex(x, y), source, changes});
+                const int index = map.GetCoordIndex(x, y);
+                patch.cells.push_back({x, y, index, source, changes, MapGenAppearance(*map.GetCellAt(index))});
                 patch.cells.back().surface.ramp = frame->RampType;
             }
         }
@@ -308,14 +311,14 @@ namespace
             }
             if (edit.changes.ground)
             {
-                // Preserve implicit clear land (0xFFFF) under a waypoint.
+                // Preserve implicit clear land and painted ground under a waypoint.
                 if (!patch.selection || !patch.selection->At(edit.x, edit.y).heightOnly)
                 {
+                    // Do not expose an old variant while smoothing a new image.
+                    dst.Flag.AltIndex = 0;
                     dst.TileIndex = static_cast<WORD>(src.tile);
                     dst.TileIndexHiPart = 0;
                     dst.TileSubIndex = static_cast<BYTE>(src.sub);
-                    if (CMapDataExt::IsBridgeTerrainTile(src.tile))
-                        dst.Flag.AltIndex = 0;
                 }
                 dst.Height = static_cast<BYTE>(src.level);
             }
@@ -327,9 +330,6 @@ namespace
                     map.SetNewOverlayDataAt(edit.x, edit.y, static_cast<BYTE>(src.overlayData), false);
             }
         }
-        for (const auto& edit : patch.cells)
-            if (edit.changes.Any())
-                map.UpdateMapPreviewAt(edit.x, edit.y);
         for (const auto& tree : patch.trees)
             map.SetTerrainData(tree.type, tree.index);
         for (const auto& building : patch.structures)
@@ -342,6 +342,18 @@ MapGenSelection CaptureMapGenSelection(const MapGenTarget& target)
     auto& map = *CMapDataExt::GetExtension();
     MapGenSelection selection(map.Size.Width, map.Size.Height);
     const bool protectWaypoints = map.IsMultiOnly();
+    // Only the four dry LAT families are ordinary floor. A flat road,
+    // abutment or shore is a retained structure even if it is walkable.
+    CINI* theater = CINI::CurrentTheater;
+    if (!theater) theater = &CINI::Temperate();
+    const int rampBase = theater->GetInteger("General", "RampBase", -1);
+    std::set<int> floorSets;
+    for (const auto* key : {"RoughTile", "ClearToRoughLat", "SandTile", "ClearToSandLat",
+                            "GreenTile", "ClearToGreenLat", "PaveTile", "ClearToPaveLat"})
+    {
+        const int group = theater->GetInteger("General", key, -1);
+        if (group >= 0) floorSets.insert(group);
+    }
     selection.ForEach([&](int x, int y) {
         if (!CanAccessCell(map, x, y))
             throw std::runtime_error(MapGenPatchLocation("invalid_map_snapshot_coordinate", x, y));
@@ -353,8 +365,13 @@ MapGenSelection CaptureMapGenSelection(const MapGenTarget& target)
             || CMapDataExt::IsHiddenCell(&cell) || CMapDataExt::HasAnnotation(index)
             || (extra && (!extra->BaseNodes.empty() || !extra->Structures.empty()
                 || !extra->Terrains.empty() || !extra->Smudges.empty() || !extra->SmudgeParts.empty()));
+        const bool selected = target.Contains(x, y);
+        const bool painted = selected && !occupied && tile && !cell.TileSubIndex
+            && IsMapGenPaint(CMapDataExt::TileData[tile], floorSets);
+        const bool ordinarySlope = selected && !occupied && tile && !cell.TileSubIndex
+            && IsMapGenOrdinarySlope(CMapDataExt::TileData[tile], rampBase);
         selection.At(x, y) = MapGenSelection::Entry::Read(cell, map.GetOverlayAt(index),
-            target.Contains(x, y), occupied, protectWaypoints);
+            selected, occupied, protectWaypoints, painted, ordinarySlope);
     });
 
     // Include stacked objects and complete foundations, even for anchors outside
@@ -450,6 +467,34 @@ MapGenError ApplyGeneratedMap(const GeneratedMap& generator, const MapGenTarget&
                 reason = MapGenPatchLocation("building_write_mismatch", x, y);
                 return;
             }
+        }
+
+        // Validate the CLI output before normalizing its display tiles.
+        // Keep both passes inside the same undo record as the patch.
+        if (patch.selection)
+        {
+            std::vector<BYTE> mask(map.CellDataCount);
+            for (const auto& edit : patch.cells)
+                if (!patch.selection->At(edit.x, edit.y).heightOnly)
+                    mask[edit.index] = 1;
+            CMapDataExt::SmoothLAT(mask);
+            CMapDataExt::SmoothWater(mask);
+        }
+        for (const auto& edit : patch.cells)
+        {
+            auto& cell = *map.GetCellAt(edit.index);
+            const bool smoothed = cell.TileIndex != edit.surface.tile || cell.TileSubIndex != edit.surface.sub;
+            if ((!selection || !selection->At(edit.x, edit.y).heightOnly)
+                && (edit.changes.ground || smoothed || cell.Flag.AltIndex != edit.before.alt)
+                && cell.TileIndex < CMapDataExt::TileDataCount)
+            {
+                const auto& tile = CMapDataExt::TileData[cell.TileIndex];
+                cell.Flag.AltIndex = edit.before.FinalAlt(cell, selection != nullptr,
+                    CMapDataExt::IsBridgeTerrainTile(cell.TileIndex), tile.AltTypeCount,
+                    [](int first, int past) { return STDHelpers::RandomSelectInt(first, past); });
+            }
+            if (edit.changes.Any() || smoothed || cell.Flag.AltIndex != edit.before.alt)
+                map.UpdateMapPreviewAt(edit.x, edit.y);
         }
     };
     if (!WriteMapGenTransaction(write, [&] { record->recover(); }, reason))

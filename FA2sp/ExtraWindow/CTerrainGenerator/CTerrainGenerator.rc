@@ -179,55 +179,58 @@ STYLE DS_SETFONT | WS_CHILD
 LANGUAGE LANG_GERMAN, SUBLANG_GERMAN
 FONT 8, "Tahoma"
 {
-   LTEXT "Seed:", 7024, 4, 3, 60, 10
-   EDITTEXT 7004, 68, 1, 70, 12, ES_AUTOHSCROLL | ES_NUMBER
-   PUSHBUTTON "R", 7005, 141, 1, 16, 12
-   AUTOCHECKBOX "Random", 7029, 162, 1, 50, 12
-   AUTOCHECKBOX "Whole map", 7008, 215, 1, 74, 12
-   LTEXT "Ore density:", 7033, 4, 19, 68, 10
-   RTEXT "0", 7035, 73, 19, 19, 10
-   AUTOCHECKBOX "Random", 7070, 99, 18, 48, 11
-   CONTROL "", 7030, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 4, 29, 141, 12
-   LTEXT "Slopes:", 7047, 153, 19, 68, 10
-   RTEXT "0", 7048, 222, 19, 19, 10
-   AUTOCHECKBOX "Random", 7071, 248, 18, 48, 11
-   CONTROL "", 7046, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 153, 29, 141, 12
-   LTEXT "Vegetation:", 7034, 4, 42, 68, 10
-   RTEXT "0", 7036, 73, 42, 19, 10
-   AUTOCHECKBOX "Random", 7072, 99, 41, 48, 11
-   CONTROL "", 7031, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 4, 52, 141, 12
-   LTEXT "Trails:", 7050, 153, 42, 68, 10
-   RTEXT "0", 7051, 222, 42, 19, 10
-   AUTOCHECKBOX "Random", 7073, 248, 41, 48, 11
-   CONTROL "", 7049, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 153, 52, 141, 12
-   LTEXT "Water density:", 7039, 4, 65, 68, 10
-   RTEXT "0", 7041, 73, 65, 19, 10
-   AUTOCHECKBOX "Random", 7074, 99, 64, 48, 11
-   CONTROL "", 7037, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 4, 75, 141, 12
-   LTEXT "Highways:", 7053, 153, 65, 68, 10
-   RTEXT "0", 7054, 222, 65, 19, 10
-   AUTOCHECKBOX "Random", 7075, 248, 64, 48, 11
-   CONTROL "", 7052, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 153, 75, 141, 12
-   LTEXT "Cliff density:", 7040, 4, 88, 68, 10
-   RTEXT "0", 7042, 73, 88, 19, 10
-   AUTOCHECKBOX "Random", 7076, 99, 87, 48, 11
-   CONTROL "", 7038, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 4, 98, 141, 12
-   LTEXT "Connectivity:", 7044, 153, 88, 68, 10
-   RTEXT "0", 7045, 222, 88, 19, 10
-   AUTOCHECKBOX "Random", 7077, 248, 87, 48, 11
-   CONTROL "", 7043, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 153, 98, 141, 12
-   LTEXT "Surface cover:", 7060, 4, 111, 68, 10
-   RTEXT "0", 7061, 73, 111, 19, 10
-   AUTOCHECKBOX "Random", 7078, 99, 110, 48, 11
-   CONTROL "", 7059, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 4, 121, 141, 12
-   LTEXT "Wetness:", 7063, 153, 111, 68, 10
-   RTEXT "0", 7064, 222, 111, 19, 10
-   AUTOCHECKBOX "Random", 7079, 248, 110, 48, 11
-   CONTROL "", 7062, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 153, 121, 141, 12
-   LTEXT "Terrain wave:", 7065, 4, 134, 68, 10
-   RTEXT "0", 7067, 73, 134, 19, 10
-   AUTOCHECKBOX "Random", 7080, 99, 133, 48, 11
-   CONTROL "", 7066, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 4, 144, 141, 12
-   AUTOCHECKBOX "Tech buildings", 7017, 153, 134, 126, 11
-   AUTOCHECKBOX "Randomize all", 7068, 153, 147, 126, 11
+   LTEXT "Seed:", 7024, 4, 5, 60, 10
+   EDITTEXT 7004, 68, 3, 70, 12, ES_AUTOHSCROLL | ES_NUMBER
+   PUSHBUTTON "R", 7005, 141, 3, 16, 12
+   AUTOCHECKBOX "Random", 7029, 162, 3, 50, 12
+   AUTOCHECKBOX "Whole map", 7008, 215, 3, 74, 12
+   LTEXT "Ore density:", 7033, 4, 21, 51, 10
+   CONTROL "", 7030, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 55, 19, 62, 13
+   RTEXT "0", 7035, 117, 21, 15, 10
+   AUTOCHECKBOX "", 7070, 135, 20, 10, 11
+   LTEXT "Slopes:", 7047, 150, 21, 51, 10
+   CONTROL "", 7046, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 201, 19, 62, 13
+   RTEXT "0", 7048, 263, 21, 15, 10
+   AUTOCHECKBOX "", 7071, 281, 20, 10, 11
+   LTEXT "Vegetation:", 7034, 4, 37, 51, 10
+   CONTROL "", 7031, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 55, 35, 62, 13
+   RTEXT "0", 7036, 117, 37, 15, 10
+   AUTOCHECKBOX "", 7072, 135, 36, 10, 11
+   LTEXT "Trails:", 7050, 150, 37, 51, 10
+   CONTROL "", 7049, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 201, 35, 62, 13
+   RTEXT "0", 7051, 263, 37, 15, 10
+   AUTOCHECKBOX "", 7073, 281, 36, 10, 11
+   LTEXT "Water density:", 7039, 4, 53, 51, 10
+   CONTROL "", 7037, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 55, 51, 62, 13
+   RTEXT "0", 7041, 117, 53, 15, 10
+   AUTOCHECKBOX "", 7074, 135, 52, 10, 11
+   LTEXT "Highways:", 7053, 150, 53, 51, 10
+   CONTROL "", 7052, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 201, 51, 62, 13
+   RTEXT "0", 7054, 263, 53, 15, 10
+   AUTOCHECKBOX "", 7075, 281, 52, 10, 11
+   LTEXT "Cliff density:", 7040, 4, 69, 51, 10
+   CONTROL "", 7038, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 55, 67, 62, 13
+   RTEXT "0", 7042, 117, 69, 15, 10
+   AUTOCHECKBOX "", 7076, 135, 68, 10, 11
+   LTEXT "Connectivity:", 7044, 150, 69, 51, 10
+   CONTROL "", 7043, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 201, 67, 62, 13
+   RTEXT "0", 7045, 263, 69, 15, 10
+   AUTOCHECKBOX "", 7077, 281, 68, 10, 11
+   LTEXT "Surface cover:", 7060, 4, 85, 51, 10
+   CONTROL "", 7059, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 55, 83, 62, 13
+   RTEXT "0", 7061, 117, 85, 15, 10
+   AUTOCHECKBOX "", 7078, 135, 84, 10, 11
+   LTEXT "Wetness:", 7063, 150, 85, 51, 10
+   CONTROL "", 7062, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 201, 83, 62, 13
+   RTEXT "0", 7064, 263, 85, 15, 10
+   AUTOCHECKBOX "", 7079, 281, 84, 10, 11
+   LTEXT "Terrain wave:", 7065, 4, 101, 51, 10
+   CONTROL "", 7066, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 55, 99, 62, 13
+   RTEXT "0", 7067, 117, 101, 15, 10
+   AUTOCHECKBOX "", 7080, 135, 100, 10, 11
+   AUTOCHECKBOX "Tech buildings", 7017, 150, 100, 72, 11
+   AUTOCHECKBOX "Randomize all", 7068, 223, 100, 69, 11
+   LTEXT "Check the box to the right of a slider to randomize its value on each Apply.", 7081, 4, 114, 287, 11, SS_NOPREFIX
+   LTEXT "Selection mode. Set a range or select cells, then click Apply to extend cliffs, shores and roads. Only selected cells can change.", 7082, 4, 127, 287, 20, SS_NOPREFIX
+   LTEXT "Whole map. Check Whole map and click Apply to replace terrain and objects across the map using the seed and settings.", 7083, 4, 148, 287, 20, SS_NOPREFIX
 }

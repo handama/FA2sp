@@ -835,6 +835,13 @@ void CIsoViewExt::DirectXNormal(int x, int y, ImageDataClassSafe* pd,
         .SetOpacity(alpha)
         .SetColorMul(colorMult);
 
+    if (extraLightType == -10 && (!RenderingMap || RenderCurrentLayers) &&
+        MultiSelection::IsSelected(CurrentDrawCellLocation.X, CurrentDrawCellLocation.Y))
+    {
+        const auto* selColor = reinterpret_cast<const RGBClass*>(&ExtConfigs::MultiSelectionColor);
+        params.SetColorMix(*selColor, ExtConfigs::MultiSelect_Opacity);
+    }
+
     if (useStencilLogic && alpha >= 1.0f)
     {
         params.bWriteStencil = true;

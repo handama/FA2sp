@@ -618,14 +618,9 @@ void CopyPaste::PasteArea(int X, int Y, int nBaseHeight, MyClipboardData* data, 
     if (X < 0 || Y < 0 || X > CMapData::Instance().MapWidthPlusHeight || Y > CMapData::Instance().MapWidthPlusHeight)
         return;
 
-    std::unique_ptr<std::set<MapCoord>> recordCoords = std::make_unique<std::set<MapCoord>>();
-    auto& map = CMapData::Instance;
-    for (int i = 0; i < map->CellDataCount; ++i)
-    {
-        auto& cell = map->CellDatas[i];
-        cell.Flag.NotAValidCell = FALSE;
-    }
-    CIsoViewExt::GetSameConnectedCells(X, Y, X, Y, recordCoords.get());
+    const auto recordCoords = CIsoViewExt::GetSameConnectedCells(X, Y, X, Y);
+    if (recordCoords.empty())
+        return;
 
     RECT validBounds
     {
@@ -634,7 +629,7 @@ void CopyPaste::PasteArea(int X, int Y, int nBaseHeight, MyClipboardData* data, 
         std::numeric_limits<LONG>::min(),
         std::numeric_limits<LONG>::min()
     };
-    for (const auto& cell : *recordCoords)
+    for (const auto& cell : recordCoords)
     {
         validBounds.left = std::min<LONG>(validBounds.left, cell.X);
         validBounds.right = std::max<LONG>(validBounds.right, cell.X);
@@ -673,7 +668,7 @@ void CopyPaste::PasteArea(int X, int Y, int nBaseHeight, MyClipboardData* data, 
     std::set<MapCoord> placementsExpanded;
     int tileOriginY = Y - bounds.Height();
     int tileOriginX = X - bounds.Width();
-    for (const auto& coord : *recordCoords)
+    for (const auto& coord : recordCoords)
     {
         int localY = ((coord.Y - tileOriginY) % bounds.Height() + bounds.Height()) % bounds.Height();
         int localX = ((coord.X - tileOriginX) % bounds.Width() + bounds.Width()) % bounds.Width();
@@ -693,7 +688,7 @@ void CopyPaste::PasteArea(int X, int Y, int nBaseHeight, MyClipboardData* data, 
 
     ClipboardUnits::Links links;
     for (auto& coord : placementsExpanded)
-        Paste(coord.X, coord.Y, nBaseHeight, data, length, recordType, recordCoords.get(), &links, coord.X == X && coord.Y == Y);
+        Paste(coord.X, coord.Y, nBaseHeight, data, length, recordType, &recordCoords, &links, coord.X == X && coord.Y == Y);
     links.Apply(MapObjects::Objects(MapObjects::Kind::Unit));
 }
 

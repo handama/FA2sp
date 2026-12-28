@@ -844,7 +844,8 @@ public:
     static void SmoothTileAt(int X, int Y, bool gameLAT = false);
     static bool CreateSlopeAt(int x, int y, bool IgnoreMorphable = false, bool considerRamp = false);
     static int GetRampIndex(int tileIndex, int rampType);
-    static void SmoothWater();
+    static void SmoothLAT(std::span<const BYTE> mask = {});
+    static void SmoothWater(std::span<const BYTE> mask = {});
     static BuildingPowers GetStructurePower(CBuildingData object);
     static BuildingPowers GetStructurePower(ppmfc::CString value);
     static int GetSafeTileIndex(int idx);

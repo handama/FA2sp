@@ -1,6 +1,8 @@
 #include "TestCommon.h"
 
 #include <Ext/CMapData/Body.h>
+#include <Ext/CMapData/WaterSmoothing.h>
+#include <Ext/CIsoView/ConnectedGround.h>
 #include <MapGen/CMapGenPatch.h>
 
 #include <array>
@@ -114,6 +116,38 @@ TEST(MapGenSelection, UsesExactMaskAndIgnoresStaleRange)
     EXPECT_TRUE(whole.Contains(199, 121));
 }
 
+TEST_F(MapGenPatchTest, FinalTileUsesEditorVariantsAfterSmoothing)
+{
+    auto& cell = *map->GetCellAt(CliffX, CliffY);
+    cell.Flag.AltIndex = 2;
+    const MapGenAppearance before(cell);
+    int rolls = 0;
+    const auto choose = [&](int first, int past) {
+        ++rolls;
+        EXPECT_EQ(first, 0);
+        EXPECT_EQ(past, 4);
+        return past - 1;
+    };
+
+    // A height-only change or smoothing back to the original image
+    // must not reroll it. Bridge heads always use the base image.
+    cell.Height = 5;
+    cell.Flag.AltIndex = 0;
+    EXPECT_EQ(before.FinalAlt(cell, true, false, 3, choose), 2);
+    EXPECT_EQ(before.FinalAlt(cell, true, true, 3, choose), 0);
+    cell.TileSubIndex = 1;
+    EXPECT_EQ(before.FinalAlt(cell, true, true, 3, choose), 0);
+    EXPECT_EQ(before.FinalAlt(cell, true, false, 0, choose), 0);
+    EXPECT_EQ(rolls, 0);
+
+    EXPECT_EQ(before.FinalAlt(cell, true, false, 3, choose), 3);
+    cell.TileSubIndex = 0;
+    EXPECT_EQ(before.FinalAlt(cell, false, false, 3, choose), 3);
+    cell.TileIndex = Cliff24 + 1;
+    EXPECT_EQ(before.FinalAlt(cell, true, false, 3, choose), 3);
+    EXPECT_EQ(rolls, 3);
+}
+
 TEST(MapGenSelection, KeepsSingleCellsAndReversedRectanglesAtTheirOriginalCoordinates)
 {
     for (int width : {1, 2, 9, 39, 40, 64, 67, 120})
@@ -218,6 +252,102 @@ TEST_F(MapGenPatchTest, ProtectsObjectsAndExtendedOverlaysEvenWhenResultOmitsThe
     }
     EXPECT_FALSE(MapGenSelection::Entry::Read(cell, 0xFFFF, false, false).Changes(changed).Any());
     EXPECT_FALSE(MapGenSelection::Entry::Read(cell, 0xFFFF, true, true).Changes(changed).Any());
+}
+
+TEST_F(MapGenPatchTest, FillAndUndoLeaveTheSameCellsAvailableForCompletion)
+{
+    const std::set<MapCoord> mask{{80, 80}, {81, 80}, {81, 81}, {81, 82}, {82, 81}, {80, 82}, {83, 80}};
+    for (const auto p : mask)
+        Ground(p.X, p.Y, 0xFFFF, 0, 0);
+    Ground(81, 82, Cliff24, 0, 4);
+    map->GetCellAt(82, 81)->Flag.IsHiddenCell = TRUE;
+    map->GetCellAt(79, 80)->Flag.NotAValidCell = TRUE;
+    const auto collect = [&] {
+        return FindConnectedGround(*map, {80, 80}, &mask,
+            [](const CellData* c) { return c->Flag.IsHiddenCell != 0; },
+            [](const CellData& a, const CellData& b) { return a.TileIndex == b.TileIndex; });
+    };
+    const std::set<MapCoord> expected{{80, 80}, {81, 80}, {81, 81}};
+    const auto read = [&](MapCoord p) {
+        auto& c = *map->GetCellAt(p.X, p.Y);
+        return MapGenSelection::Entry::Read(c, 0xFFFF, true, false, true, c.TileIndex == 493);
+    };
+    const Cell wall{Cliff24, 1, 4};
+    TerrainRecord fill;
+    fill.record(view, 80, 80, 84, 83, false);
+    ASSERT_EQ(collect(), expected);
+    for (const auto p : expected)
+    {
+        ASSERT_TRUE(read(p).Changes(wall).ground);
+        Ground(p.X, p.Y, 493, 0, 0);
+    }
+    ASSERT_EQ(collect(), expected);
+    TerrainRecord generate;
+    generate.record(view, 80, 80, 84, 83, true);
+    for (const auto p : expected)
+    {
+        ASSERT_TRUE(read(p).Changes(wall).ground);
+        Ground(p.X, p.Y, Cliff24, 1, 4);
+    }
+    generate.recover(view);
+    for (const auto p : expected)
+        EXPECT_EQ(read(p).tile, 493);
+    fill.recover(view);
+    EXPECT_EQ(collect(), expected);
+    for (const auto p : expected)
+    {
+        EXPECT_EQ(read(p).tile, 0);
+        EXPECT_TRUE(read(p).Changes(wall).ground);
+    }
+    EXPECT_FALSE(map->GetCellAt(82, 81)->Flag.NotAValidCell);
+    EXPECT_FALSE(map->GetCellAt(80, 79)->Flag.NotAValidCell);
+    EXPECT_TRUE(map->GetCellAt(79, 80)->Flag.NotAValidCell);
+    EXPECT_FALSE(read({82, 81}).Editable());
+    EXPECT_FALSE(read({81, 82}).Accepts(wall));
+}
+
+TEST_F(MapGenPatchTest, OnlyUnoccupiedFlatPaintCanYieldToStructures)
+{
+    CTileBlockClass frame{};
+    frame.ImageData = &image;
+    CTileTypeClass floor{};
+    floor.Width = floor.Height = floor.TileBlockCount = 1;
+    floor.TileBlockDatas = &frame;
+    floor.TileSet = 41;
+    const std::set<int> floorSets{41, 42};
+    EXPECT_TRUE(IsMapGenPaint(floor, floorSets));
+    EXPECT_FALSE(IsMapGenPaint(cliff, floorSets));
+    floor.TileSet = 12;
+    EXPECT_FALSE(IsMapGenPaint(floor, floorSets));
+    floor.TileSet = 42;
+    frame.Height = 1;
+    EXPECT_FALSE(IsMapGenPaint(floor, floorSets));
+    frame.Height = 0;
+    frame.RampType = 1;
+    EXPECT_FALSE(IsMapGenPaint(floor, floorSets));
+    frame.RampType = 0;
+    ASSERT_TRUE(IsMapGenPaint(floor, floorSets));
+
+    Ground(80, 80, 497, 0, 0);
+    auto& c = *map->GetCellAt(80, 80);
+    const auto read = [&](bool selected = true, bool occupied = false, WORD overlay = 0xFFFF) {
+        return MapGenSelection::Entry::Read(c, overlay, selected, occupied, true, IsMapGenPaint(floor, floorSets));
+    };
+    const Cell cliffFace{Cliff24, 0, 4};
+    EXPECT_TRUE(read().Changes(cliffFace).ground);
+    EXPECT_FALSE(read().Changes({497, 0, 0}).Any());
+    EXPECT_FALSE(read().Accepts({0, 0, 0}));
+    EXPECT_FALSE(read(false).Accepts(cliffFace));
+    EXPECT_FALSE(read(true, true).Accepts(cliffFace));
+    EXPECT_FALSE(read(true, false, 0x124).Accepts(cliffFace));
+    c.Waypoint = 0;
+    ASSERT_TRUE(read().heightOnly);
+    EXPECT_TRUE(read().Changes({497, 0, 4}).ground);
+    EXPECT_FALSE(read().Accepts(cliffFace));
+    EXPECT_FALSE(read().Accepts({0, 0, 4}));
+    EXPECT_FALSE(read().Accepts({497, 0, 4, 24}));
+    c.Unit = 0;
+    EXPECT_FALSE(read().Editable());
 }
 
 TEST_F(MapGenPatchTest, WaypointOnSelectedClearGroundCanOnlyFollowThePlateau)
@@ -546,4 +676,70 @@ TEST_F(MapGenPatchTest, RollbackRestoresGroundOverlayAndObjectRowsAfterPartialWr
         EXPECT_EQ(history.get(0), originalHistory);
     }
     CINIOrderTracker::Clear(&ini);
+}
+
+TEST_F(MapGenPatchTest, SmoothWaterRespectsHolesDisconnectedCellsAndExistingImages)
+{
+    std::set<int> bigTiles{314}, smallTiles{322, 323};
+    std::vector<BYTE> mask(map->CellDataCount);
+    auto smooth = [&] { SmoothWaterTiles(*map, mask, bigTiles, smallTiles, [](auto& ids) { return *ids.begin(); }); };
+    for (int x = 90; x <= 91; ++x)
+        for (int y = 90; y <= 91; ++y)
+        {
+            Ground(x, y, 323, 0, 0);
+            mask[map->GetCoordIndex(x, y)] = 1;
+        }
+    Ground(96, 95, 323, 0, 0);
+    mask[map->GetCoordIndex(96, 95)] = 1;
+    mask[map->GetCoordIndex(90, 91)] = 0;
+    smooth();
+    EXPECT_EQ(map->GetCellAt(96, 95)->TileIndex, 322);
+    EXPECT_EQ(map->GetCellAt(90, 91)->TileIndex, 323);
+    EXPECT_EQ(map->GetCellAt(91, 90)->TileIndex, 322);
+    mask[map->GetCoordIndex(90, 91)] = 1;
+    smooth();
+    mask[map->GetCoordIndex(91, 91)] = 0;
+    smooth();
+    for (int x = 90; x <= 91; ++x)
+        for (int y = 90; y <= 91; ++y)
+        {
+            EXPECT_EQ(map->GetCellAt(x, y)->TileIndex, 314);
+            EXPECT_EQ(map->GetCellAt(x, y)->TileSubIndex, (x - 90) * 2 + y - 90);
+        }
+}
+
+TEST_F(MapGenPatchTest, WholeMapWaterDoesNotSpanLevels)
+{
+    std::set<int> bigTiles{314}, smallTiles{322, 323};
+    for (int x = 90; x <= 91; ++x)
+        for (int y = 90; y <= 91; ++y)
+            Ground(x, y, 323, 0, x == y ? 0 : 4);
+    SmoothWaterTiles(*map, {}, bigTiles, smallTiles, [](auto& ids) { return *ids.begin(); });
+    EXPECT_EQ(map->GetCellAt(90, 90)->TileIndex, 322);
+    EXPECT_EQ(map->GetCellAt(91, 90)->TileIndex, 322);
+}
+
+TEST_F(MapGenPatchTest, OnlySelectedUnprotectedOrdinarySlopesCanBeRegraded)
+{
+    CTileBlockClass frame{};
+    frame.ImageData = &image;
+    frame.RampType = 2;
+    CTileTypeClass slope{};
+    slope.Width = slope.Height = slope.TileBlockCount = 1;
+    slope.TileBlockDatas = &frame;
+    slope.TileSet = 9;
+    ASSERT_TRUE(IsMapGenOrdinarySlope(slope, 9));
+    EXPECT_FALSE(IsMapGenOrdinarySlope(slope, 25));
+    EXPECT_FALSE(IsMapGenOrdinarySlope(cliff, cliff.TileSet));
+    Ground(80, 80, 31, 0, 3);
+    auto& c = *map->GetCellAt(80, 80);
+    auto read = [&](bool selected, WORD overlay = 0xFFFF) {
+        return MapGenSelection::Entry::Read(c, overlay, selected, false, true, false, true);
+    };
+    EXPECT_TRUE(read(true).Changes({0, 0, 4}).ground);
+    EXPECT_TRUE(read(true).Changes({32, 0, 2}).ground);
+    EXPECT_FALSE(read(false).Accepts({0, 0, 4}));
+    EXPECT_FALSE(read(true, 24).Accepts({0, 0, 4}));
+    c.Waypoint = 1;
+    EXPECT_FALSE(read(true).Editable());
 }

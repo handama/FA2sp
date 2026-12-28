@@ -1865,56 +1865,58 @@ BOOL CFinalSunDlgExt::OnCommandExt(WPARAM wParam, LPARAM lParam)
 	closeFA2Window(40043, this->Lighting);
 	closeFA2Window(40048, this->AITriggerTypesEnable);
 
-	if (wmID == 40152)
+	if (wmID == 40152 || wmID == 40153)
 	{
-		if (!CMapData::Instance->MapWidthPlusHeight)
-		{
+		auto& map = CMapData::Instance();
+		const bool lat = wmID == 40152;
+		const auto& selected = MultiSelection::SelectedCoords;
+		if (!map.MapWidthPlusHeight || !map.CellDataCount)
 			this->PlaySound(FASoundType::Error);
-		}
 		else
 		{
-			const FString title = Translations::TranslateOrDefault(
-				"AutocreateLAT", "Autocreate LAT"
-			);
-			const FString message = Translations::TranslateOrDefault(
-				"AutocreateLATmessage", "FA2 will recalculate LAT for the entire Map according to the rules of the game engine, which can be undone using the undo key. Do you want to continue?"
-			);
-			int result = ::MessageBox(CFinalSunDlg::Instance()->MyViewFrame.pIsoView->m_hWnd, message, title, MB_YESNO);
-
-			if (result == IDYES)
+			std::vector<BYTE> mask;
+			RECT bounds{};
+			bool apply = false;
+			if (selected.empty())
 			{
-				CMapData::Instance->SaveUndoRedoData(true, 0, 0, 0, 0);
-
-				for (int x = 0; x < CMapData::Instance->MapWidthPlusHeight; x++)
-					for (int y = 0; y < CMapData::Instance->MapWidthPlusHeight; y++)
-						CMapDataExt::SmoothTileAt(x, y, true);
-
-				::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
+				const FString title = lat
+					? Translations::TranslateOrDefault("AutocreateLAT", "Autocreate LAT")
+					: Translations::TranslateOrDefault("SmoothWater", "Smooth Water");
+				const FString message = lat
+					? Translations::TranslateOrDefault("AutocreateLATmessage", "FA2 will recalculate LAT for the entire Map according to the rules of the game engine, which can be undone using the undo key. Do you want to continue?")
+					: Translations::TranslateOrDefault("SmoothWatermessage", "FA2 will regenerate the water and eliminate fragmented terrain tiles, which can be undone using the undo key. Do you want to continue?");
+				apply = ::MessageBox(CFinalSunDlg::Instance()->MyViewFrame.pIsoView->m_hWnd, message, title, MB_YESNO) == IDYES;
 			}
-		}
-	}
-	if (wmID == 40153)
-	{
-		if (!CMapData::Instance->MapWidthPlusHeight)
-		{
-			this->PlaySound(FASoundType::Error);
-		}
-		else
-		{
-			const FString title = Translations::TranslateOrDefault(
-				"SmoothWater", "Smooth Water"
-			);
-			const FString message = Translations::TranslateOrDefault(
-				"SmoothWatermessage", "FA2 will regenerate the water and eliminate fragmented terrain tiles, which can be undone using the undo key. Do you want to continue?"
-			);
-			int result = ::MessageBox(CFinalSunDlg::Instance()->MyViewFrame.pIsoView->m_hWnd, message, title, MB_YESNO);
-
-			if (result == IDYES)
+			else
 			{
-				CMapData::Instance->SaveUndoRedoData(true, 0, 0, 0, 0);
-
-				CMapDataExt::SmoothWater();
-
+				mask.resize(map.CellDataCount);
+				for (const auto& p : selected)
+				{
+					if (!map.IsCoordInMap(p.X, p.Y))
+						continue;
+					mask[map.GetCoordIndex(p.X, p.Y)] = 1;
+					if (!apply)
+						bounds = { p.X, p.Y, p.X + 1, p.Y + 1 };
+					else
+					{
+						bounds.left = (std::min<LONG>)(bounds.left, p.X);
+						bounds.top = (std::min<LONG>)(bounds.top, p.Y);
+						bounds.right = (std::max<LONG>)(bounds.right, p.X + 1);
+						bounds.bottom = (std::max<LONG>)(bounds.bottom, p.Y + 1);
+					}
+					apply = true;
+				}
+			}
+			if (apply)
+			{
+				map.SaveUndoRedoData(true, bounds.left, bounds.top, bounds.right, bounds.bottom);
+				if (lat)
+					CMapDataExt::SmoothLAT(mask);
+				else
+					CMapDataExt::SmoothWater(mask);
+				for (const auto& p : selected)
+					if (map.IsCoordInMap(p.X, p.Y))
+						map.UpdateMapPreviewAt(p.X, p.Y);
 				::RedrawWindow(CFinalSunDlg::Instance->MyViewFrame.pIsoView->m_hWnd, 0, 0, RDW_UPDATENOW | RDW_INVALIDATE);
 			}
 		}

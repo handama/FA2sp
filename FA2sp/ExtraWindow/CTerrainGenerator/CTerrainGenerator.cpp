@@ -284,8 +284,9 @@ void CTerrainGenerator::Initialize(HWND& hWnd)
 
     Translate(Controls::MgLabelTerrainWave, "CTerrainGenerator.MgTerrainWave", hTab6Dlg);
     Translate(Controls::MgAllRandom, "CTerrainGenerator.MgAllRandom", hTab6Dlg);
-    for (int i = 0; i < MapGenSliderCount; ++i)
-        Translate(Controls::MgRandomFirst + i, "CTerrainGenerator.MgRandom", hTab6Dlg);
+    Translate(Controls::MgRandomHint, "CTerrainGenerator.MgRandomHint", hTab6Dlg);
+    Translate(Controls::MgSelectionHelp, "CTerrainGenerator.MgSelectionHelp", hTab6Dlg);
+    Translate(Controls::MgWholeMapHelp, "CTerrainGenerator.MgWholeMapHelp", hTab6Dlg);
 
     LoadMapGenSettings();
 

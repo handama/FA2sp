@@ -345,6 +345,9 @@ public:
         MgTerrainWaveValue = 7067,
         MgAllRandom = 7068,
         MgRandomFirst = 7070,
+        MgRandomHint = 7081,
+        MgSelectionHelp = 7082,
+        MgWholeMapHelp = 7083,
     };
 
     static void Create(CFinalSunDlg* pWnd);

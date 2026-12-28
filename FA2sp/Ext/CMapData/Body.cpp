@@ -2,6 +2,7 @@
 #include "../CLoading/AssetLookup.h"
 #include "IndexedCellStore.h"
 #include "MinimapObjects.h"
+#include "WaterSmoothing.h"
 
 #include "../../Miscs/MapLighting.h"
 #include "../../Miscs/SaveMap.h"
@@ -1345,86 +1346,22 @@ void CMapDataExt::SmoothAll()
 	}
 }
 
-void CMapDataExt::SmoothWater()
+void CMapDataExt::SmoothLAT(std::span<const BYTE> mask)
 {
-	int side = CMapData::Instance->MapWidthPlusHeight;
-	auto CellDatas = CMapData::Instance->CellDatas;
-
-	// first check all the water tiles
-	for (int i = 0; i < CMapData::Instance->CellDataCount; i++)
-	{
-		auto& cellExt = CMapDataExt::CellDataExts[i];
-		auto& cell = CMapData::Instance->CellDatas[i];
-		cellExt.Processed = false;
-		cellExt.IsWater = false;
-		for (auto idx : TheaterInfo::CurrentBigWaters)
-			if (cell.TileIndex == idx)
-				cellExt.IsWater = true;
-		for (auto idx : TheaterInfo::CurrentSmallWaters)
-			if (cell.TileIndex == idx)
-				cellExt.IsWater = true;
-	}
-
-	// then replace all 2x2 water
-	for (int i = 0; i < CMapData::Instance->CellDataCount; i++)
-	{
-		int Y = i / side;
-		int X = i % side;
-		if (!CMapData::Instance->IsCoordInMap(X, Y))
-			continue;
-
-		auto& cell = CMapDataExt::CellDataExts[i];
-		if (cell.IsWater && !cell.Processed)
+	auto& map = CMapData::Instance();
+	for (int x = 0; x < map.MapWidthPlusHeight; ++x)
+		for (int y = 0; y < map.MapWidthPlusHeight; ++y)
 		{
-			bool replaceBig = true;
-			for (int d = 0; d < 2; d++)
-			{
-				for (int e = 0; e < 2; e++)
-				{
-					int dwPos = X + d + (Y + e) * side;
-					auto& newCell = CMapDataExt::CellDataExts[dwPos];
-					if (!newCell.IsWater || newCell.Processed)
-						replaceBig = false;
-				}
-			}
-			if (replaceBig)
-			{
-				int random = STDHelpers::RandomSelectInt(TheaterInfo::CurrentBigWaters);
-				int subIdx = 0;
-				for (int d = 0; d < 2; d++)
-				{
-					for (int e = 0; e < 2; e++)
-					{
-						int dwPos = X + d + (Y + e) * side;
-						CellDatas[dwPos].TileIndex = random;
-						CellDatas[dwPos].TileSubIndex = subIdx++;
-						CellDatas[dwPos].Flag.AltIndex = 0;
-						CMapDataExt::CellDataExts[dwPos].Processed = true;
-					}
-				}
-			}
+			const size_t index = map.GetCoordIndex(x, y);
+			if (mask.empty() || (index < mask.size() && mask[index]))
+				SmoothTileAt(x, y, true);
 		}
-	}
+}
 
-	// last fill remained 1x1 water
-	for (int i = 0; i < CMapData::Instance->CellDataCount; i++)
-	{
-		int Y = i / side;
-		int X = i % side;
-		if (! CMapData::Instance->IsCoordInMap(X, Y))
-			continue;
-
-		auto& cell = CMapDataExt::CellDataExts[i];
-		if (cell.IsWater && !cell.Processed)
-		{
-			int random = STDHelpers::RandomSelectInt(TheaterInfo::CurrentSmallWaters);
-			int dwPos = X + Y  * side;
-			CellDatas[dwPos].TileIndex = random;
-			CellDatas[dwPos].TileSubIndex = 0;
-			CellDatas[dwPos].Flag.AltIndex = 0;
-			CMapDataExt::CellDataExts[dwPos].Processed = true;
-		}
-	}
+void CMapDataExt::SmoothWater(std::span<const BYTE> mask)
+{
+	SmoothWaterTiles(CMapData::Instance(), mask, TheaterInfo::CurrentBigWaters,
+		TheaterInfo::CurrentSmallWaters, [](auto& choices) { return STDHelpers::RandomSelectInt(choices); });
 }
 
 void CMapDataExt::SmoothTileAt(int X, int Y, bool gameLAT)
@@ -1451,7 +1388,7 @@ void CMapDataExt::SmoothTileAt(int X, int Y, bool gameLAT)
 			
 	int loopLimit = CMapDataExt::Tile_to_lat.size();
 	if (gameLAT)
-		loopLimit = 7;
+		loopLimit = (std::min)(7, loopLimit);
 	for (int latidx = 0; latidx < loopLimit; ++latidx)
 	{
 		const auto& latInfo = CMapDataExt::Tile_to_lat[latidx];

@@ -1280,6 +1280,7 @@ static inline bool commandHasBorderRange(int command, int x = 1919, int y = 810)
 	{
 	case 20:
 	case 21:
+	case CTerrainGenerator::PickCurveCommand:
 	case 0x1F:
 	case 0x1E:
 		return (x == 1919 && y == 810) ? true : CMapDataExt::IsCoordInFullMap(x, y);
@@ -2284,6 +2285,8 @@ DEFINE_HOOK(45EAF0, CIsoView_OnRButtonUp, 6)
 			pThis->Drag = FALSE;
 			pThis->CurrentCellObjectIndex = -1;
 			pThis->CurrentCellObjectType = -1;
+            if (CIsoView::CurrentCommand->Command == CTerrainGenerator::PickCurveCommand)
+                return 0x45EBD1;
 			if (CIsoView::CurrentCommand->Command != 0x0)
 			{
 				if (MultiSelection::IsPolygonMode())

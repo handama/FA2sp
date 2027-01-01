@@ -10,6 +10,12 @@
 
 namespace
 {
+    struct CurveRecord final : MixedRecord
+    {
+        MapGenCurveHistory history;
+        CurveRecord(const MapGenCurve& from, const MapGenCurve& to) : history(from, to) {}
+    };
+
     using Cell = MapGenCell;
     using XY = std::pair<int, int>;
 
@@ -218,7 +224,7 @@ namespace
     }
 
     bool PreparePatch(CMapDataExt& map, const GeneratedMap& generator,
-                      MapPatch& patch, std::string& reason)
+                      MapPatch& patch, std::string& reason, bool redraw)
     {
         const auto& target = patch.target;
         const int width = target.right - target.left + 1;
@@ -245,14 +251,16 @@ namespace
                     reason = MapGenPatchLocation("invalid_generated_tile", x, y);
                     return false;
                 }
-                if (before && !before->Accepts(source))
+                if (before && !redraw && !before->Accepts(source))
                 {
                     reason = MapGenPatchLocation("selection_replaces_existing_terrain", x, y);
                     return false;
                 }
                 // Keep unchanged writable cells available for new object foundations.
                 // Only the differences participate in ground validation and writes.
-                const auto changes = before ? before->Changes(source) : MapGenChanges{true, true};
+                auto changes = redraw
+                    ? MapGenChanges{before->tile != source.tile || before->sub != source.sub || before->level != source.level, false}
+                    : before ? before->Changes(source) : MapGenChanges{true, true};
                 patch.offsets[patch.Offset(x, y)] = static_cast<int>(patch.cells.size());
                 const int index = map.GetCoordIndex(x, y);
                 patch.cells.push_back({x, y, index, source, changes, MapGenAppearance(*map.GetCellAt(index))});
@@ -337,11 +345,12 @@ namespace
     }
 }
 
-MapGenSelection CaptureMapGenSelection(const MapGenTarget& target)
+MapGenSelection CaptureMapGenSelection(const MapGenTarget& target, bool curve)
 {
     auto& map = *CMapDataExt::GetExtension();
     MapGenSelection selection(map.Size.Width, map.Size.Height);
     const bool protectWaypoints = map.IsMultiOnly();
+    const int startLimit = curve && protectWaypoints ? CMapDataExt::GetPlayerWaypointLimit() : 0;
     // Only the four dry LAT families are ordinary floor. A flat road,
     // abutment or shore is a retained structure even if it is walkable.
     CINI* theater = CINI::CurrentTheater;
@@ -361,7 +370,8 @@ MapGenSelection CaptureMapGenSelection(const MapGenTarget& target)
         auto& cell = *map.GetCellAt(index);
         const int tile = cell.TileIndex == 0xFFFF ? 0 : cell.TileIndex;
         const auto* extra = CMapDataExt::GetColdOrNull(index);
-        const bool occupied = !FrameAt(tile, cell.TileSubIndex) || cell.Height > MapGenMaxEditorLevel
+        const bool occupied = (curve && protectWaypoints && cell.Waypoint >= 0)
+            || !FrameAt(tile, cell.TileSubIndex) || cell.Height > MapGenMaxEditorLevel
             || CMapDataExt::IsHiddenCell(&cell) || CMapDataExt::HasAnnotation(index)
             || (extra && (!extra->BaseNodes.empty() || !extra->Structures.empty()
                 || !extra->Terrains.empty() || !extra->Smudges.empty() || !extra->SmudgeParts.empty()));
@@ -388,11 +398,44 @@ MapGenSelection CaptureMapGenSelection(const MapGenTarget& target)
     for (const auto& smudge : map.SmudgeDatas)
         if (!smudge.Flag)
             selection.Occupy(smudge.Y, smudge.X);
+    if (startLimit)
+    {
+        const auto starts = CMapDataExt::ReadPlayerWaypointCells(CINIExt::CurrentDocument());
+        for (int id = 0; id < startLimit; ++id)
+        {
+            const int x = starts[id] / MapFormat::PackedCellBase;
+            const int y = starts[id] % MapFormat::PackedCellBase;
+            if (!selection.Contains(x, y)) continue;
+            selection.Occupy(x, y);
+            selection.At(x, y).playerStart = true;
+        }
+    }
     return selection;
 }
 
+bool CMapGenBridge::RestoreCurve(const HistoryRecord* record, bool redo, MapGenCurve& curve)
+{
+    const auto* saved = dynamic_cast<const CurveRecord*>(record);
+    const auto* state = saved ? saved->history.Selection(curve.historySession, redo) : nullptr;
+    if (!state) return false;
+    try
+    {
+        auto restored = *state;
+        const auto size = CMapData::Instance->Size;
+        const int last = size.Width + size.Height - 1;
+        restored.snapshot = std::make_shared<MapGenSelection>(CaptureMapGenSelection({1, 1, last, last}, true));
+        curve = std::move(restored);
+        return true;
+    }
+    catch (const std::exception&)
+    {
+        curve.snapshot.reset();
+        return false;
+    }
+}
+
 MapGenError ApplyGeneratedMap(const GeneratedMap& generator, const MapGenTarget& target,
-                              const MapGenSelection* selection, std::string* failureDetail)
+                              const MapGenSelection* selection, std::string* failureDetail, MapGenCurve* redraw, const MapGenCurve* previous)
 {
     auto& map = *CMapDataExt::GetExtension();
     const auto fail = [&](MapGenError error, const std::string& reason) {
@@ -402,7 +445,19 @@ MapGenError ApplyGeneratedMap(const GeneratedMap& generator, const MapGenTarget&
     };
     MapPatch patch{target, selection};
     std::string reason;
-    if (!PreparePatch(map, generator, patch, reason))
+    if (redraw)
+    {
+        if (!selection) return fail(MapGenError::PatchRejected, "missing_curve_snapshot");
+        try
+        {
+            ValidateMapGenRedraw(generator, *selection, target);
+        }
+        catch (const std::exception& ex)
+        {
+            return fail(MapGenError::PatchRejected, ex.what());
+        }
+    }
+    if (!PreparePatch(map, generator, patch, reason, redraw != nullptr))
         return fail(MapGenError::PatchRejected, reason);
     if (!patch.HasChanges())
         return MapGenError::None;
@@ -416,7 +471,9 @@ MapGenError ApplyGeneratedMap(const GeneratedMap& generator, const MapGenTarget&
         if (!patch.trees.empty()) flags |= ObjectRecord::Terrain;
         if (!patch.structures.empty()) flags |= ObjectRecord::Building;
     }
-    auto record = std::make_unique<MixedRecord>();
+    std::unique_ptr<MixedRecord> record;
+    if (redraw && previous) record = std::make_unique<CurveRecord>(*previous, *redraw);
+    else record = std::make_unique<MixedRecord>();
     record->record(target.left, target.top, target.right + 1, target.bottom + 1, flags, true);
     map.UndoRedoDatas.reserve(map.UndoRedoDatas.size() + 1);
     const auto house = ResolveHouseName(map.INI);
@@ -475,7 +532,8 @@ MapGenError ApplyGeneratedMap(const GeneratedMap& generator, const MapGenTarget&
         {
             std::vector<BYTE> mask(map.CellDataCount);
             for (const auto& edit : patch.cells)
-                if (!patch.selection->At(edit.x, edit.y).heightOnly)
+                if (const auto& old = patch.selection->At(edit.x, edit.y);
+                    !old.heightOnly && (redraw || !old.tile || old.painted || old.ordinarySlope))
                     mask[edit.index] = 1;
             CMapDataExt::SmoothLAT(mask);
             CMapDataExt::SmoothWater(mask);
@@ -495,6 +553,16 @@ MapGenError ApplyGeneratedMap(const GeneratedMap& generator, const MapGenTarget&
             }
             if (edit.changes.Any() || smoothed || cell.Flag.AltIndex != edit.before.alt)
                 map.UpdateMapPreviewAt(edit.x, edit.y);
+        }
+        if (redraw)
+        {
+            // Snapshot after local LAT and water normalization, while rollback
+            // is still possible if the effective edit disappeared.
+            const int last = map.Size.Width + map.Size.Height - 1;
+            redraw->snapshot = std::make_shared<MapGenSelection>(
+                CaptureMapGenSelection({1, 1, last, last}, true));
+            if (*redraw->snapshot == *selection)
+                reason = "curve_unchanged";
         }
     };
     if (!WriteMapGenTransaction(write, [&] { record->recover(); }, reason))

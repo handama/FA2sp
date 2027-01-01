@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "../../ExtraWindow/CTerrainGenerator/CTerrainGenerator.h"
 #include "../../LogicObjects/Store.h"
 #include "../../LogicObjects/LogicHost.h"
 #include "../CFinalSunDlg/Body.h"
@@ -46,6 +47,7 @@ DEFINE_HOOK(4BBEC0, CMapData_DoUndo, 5)
 			mr->terrain.left, mr->terrain.top, mr->terrain.right, mr->terrain.bottom,
 			mr->object.recordFlags, mr->object.exactObjectSections);
 		mr->recover();
+        CTerrainGenerator::RestoreCurveSelection(mr, false);
 	}
     else Logic::Recover(data, true);
 
@@ -74,6 +76,9 @@ DEFINE_HOOK(4BC1C0, CMapData_DoRedo, 5)
 	}
 	else if (auto* mr = dynamic_cast<MixedRecord*>(data)) {
 		mr->recover();
+        // The redo snapshot is a plain MixedRecord. Its preceding undo
+        // entry retains the selection on both sides of this edit.
+        CTerrainGenerator::RestoreCurveSelection(pThis->UndoRedoDatas.get(pThis->UndoRedoDataIndex), true);
 	}
     else Logic::Recover(data, false);
 	pThis->UndoRedoDatas.erase(pThis->UndoRedoDataIndex + 1);

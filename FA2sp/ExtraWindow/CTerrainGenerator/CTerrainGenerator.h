@@ -348,6 +348,16 @@ public:
         MgRandomHint = 7081,
         MgSelectionHelp = 7082,
         MgWholeMapHelp = 7083,
+        CurvePick = 8001,
+        CurveClear = 8002,
+        CurveStatus = 8003,
+        CurveLabelWave = 8004,
+        CurveSlider = 8005,
+        CurveValue = 8006,
+        CurveWaveHelp = 8007,
+        CurveAuto = 8008,
+        CurveRange = 8009,
+        CurveRangeHelp = 8010,
     };
 
     static void Create(CFinalSunDlg* pWnd);
@@ -358,6 +368,11 @@ public:
     }
     static bool OnEnterKeyDown(HWND& hWnd);
     static void OnSetRangeDone();
+    static constexpr int PickCurveCommand = 0x29;
+    static void PickCurve(MapCoord click);
+    static void ClearCurveSelection();
+    static void RestoreCurveSelection(const class HistoryRecord* record, bool redo);
+    static bool IsCurveSelected(int x, int y);
     static std::shared_ptr<TerrainGeneratorPreset> CurrentPreset;
     static HWND hRampAnchorHeight;
 
@@ -436,6 +451,10 @@ private:
     static HWND hTab4Dlg;
     static HWND hTab5Dlg;
     static HWND hTab6Dlg;
+    static HWND hTab7Dlg;
+    static BOOL CALLBACK DlgProcTab7(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
+    static void UpdateCurveSelection();
+    static void OnClickRedrawCurve();
     static HWND hAdd;
     static HWND hName;
     static HWND hPreset;

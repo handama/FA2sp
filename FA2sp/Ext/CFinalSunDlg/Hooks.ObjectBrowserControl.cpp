@@ -612,6 +612,12 @@ DEFINE_HOOK(461766, CIsoView_OnLButtonDown_PropertyBrush, 5)
     GET(const int, X, EDI);
     GET(const int, Y, ESI);
 
+    if (CIsoView::CurrentCommand->Command == CTerrainGenerator::PickCurveCommand)
+    {
+        CTerrainGenerator::PickCurve({ X, Y });
+        return 0x466860;
+    }
+
     if (CIsoView::CurrentCommand->Command == CIsoViewExt::PlaceMorePlayerLocationCommand)
     {
         CIsoViewExt::PlaceMorePlayerLocation(X, Y);
@@ -1540,7 +1546,8 @@ DEFINE_HOOK(45BF73, CIsoView_OnMouseMove_PropertyBrush, 9)
         return 0x45CD6D;
     }
 
-    if (CIsoView::CurrentCommand->Command == CIsoViewExt::PlaceMorePlayerLocationCommand)
+    if (CIsoView::CurrentCommand->Command == CIsoViewExt::PlaceMorePlayerLocationCommand
+        || CIsoView::CurrentCommand->Command == CTerrainGenerator::PickCurveCommand)
         return 0x45CD6D;
 
     if (CIsoView::CurrentCommand->Command == FACurrentCommand::WaypointHandle)

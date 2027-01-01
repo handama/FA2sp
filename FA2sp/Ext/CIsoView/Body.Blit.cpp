@@ -11,6 +11,7 @@
 #include "../CMapData/Body.h"
 #include "../../Helpers/Translations.h"
 #include "../../Miscs/MultiSelection.h"
+#include "../../ExtraWindow/CTerrainGenerator/CTerrainGenerator.h"
 #include "../../Miscs/Palettes.h"
 #include "../CLoading/Body.h"
 #include "DirectXCore.h"
@@ -20,6 +21,12 @@
 #include "../../Miscs/TheaterInfo.h"
 #include <stack>
 #include <array>
+
+// Curve highlighting shares the selection tint without changing the editor's selection mask.
+static bool IsHighlightedCell(int x, int y)
+{
+    return MultiSelection::IsSelected(x, y) || CTerrainGenerator::IsCurveSelected(x, y);
+}
 
 static byte oreOpacityTable[13] =
 {
@@ -505,7 +512,7 @@ void CIsoViewExt::BlitSHPTransparent(CIsoView* pThis, void* dst, const RECT& win
     byte oreOpacity = 0;
 
     if (extraLightType == -10 || extraLightType >= 500) {
-        isMultiSelected = MultiSelection::IsSelected(
+        isMultiSelected = IsHighlightedCell(
             CIsoViewExt::CurrentDrawCellLocation.X, CIsoViewExt::CurrentDrawCellLocation.Y);
 
         if (extraLightType >= 500 && RenderingMap && RenderEmphasizeOres) {
@@ -836,7 +843,7 @@ void CIsoViewExt::DirectXNormal(int x, int y, ImageDataClassSafe* pd,
         .SetColorMul(colorMult);
 
     if (extraLightType == -10 && (!RenderingMap || RenderCurrentLayers) &&
-        MultiSelection::IsSelected(CurrentDrawCellLocation.X, CurrentDrawCellLocation.Y))
+        IsHighlightedCell(CurrentDrawCellLocation.X, CurrentDrawCellLocation.Y))
     {
         const auto* selColor = reinterpret_cast<const RGBClass*>(&ExtConfigs::MultiSelectionColor);
         params.SetColorMix(*selColor, ExtConfigs::MultiSelect_Opacity);
@@ -984,7 +991,7 @@ void CIsoViewExt::DirectXOverlay(int x, int y, ImageDataClassSafe* pd,
     }
 
     const bool doMultiSel = (!RenderingMap || (RenderingMap && RenderCurrentLayers)) 
-        && MultiSelection::IsSelected(CIsoViewExt::CurrentDrawCellLocation.X, CIsoViewExt::CurrentDrawCellLocation.Y);
+        && IsHighlightedCell(CIsoViewExt::CurrentDrawCellLocation.X, CIsoViewExt::CurrentDrawCellLocation.Y);
 
     auto pTexture = newPal == pd->pPalette ? pd->GetTexture(): pd->GetColoredTexture(newPal, color);
 
@@ -1255,7 +1262,7 @@ void CIsoViewExt::BlitTerrain(CIsoView* pThis, void* dst, const RECT& window,
         newPal = PalettesManager::GetObjectPalette(pal, dummyColor, false, CIsoViewExt::CurrentDrawCellLocation);
     }
 
-    bool multiSelected = MultiSelection::IsSelected(CIsoViewExt::CurrentDrawCellLocation.X, CIsoViewExt::CurrentDrawCellLocation.Y);
+    bool multiSelected = IsHighlightedCell(CIsoViewExt::CurrentDrawCellLocation.X, CIsoViewExt::CurrentDrawCellLocation.Y);
     bool isEmphasizingOre = false;
     RGBClass oreColor{};
     byte oreOpacity = 0;
@@ -1524,7 +1531,7 @@ void CIsoViewExt::DirectXTerrain(int x, int y, CTileBlockClass* subTile,
     y += Y_OFFSET;
 
     auto colorMult = ColorMults::GetTerrainColorMult(CIsoViewExt::CurrentDrawCellLocation);
-    bool multiSelected = MultiSelection::IsSelected(CIsoViewExt::CurrentDrawCellLocation.X, CIsoViewExt::CurrentDrawCellLocation.Y);
+    bool multiSelected = IsHighlightedCell(CIsoViewExt::CurrentDrawCellLocation.X, CIsoViewExt::CurrentDrawCellLocation.Y);
     bool isEmphasizingOre = false;
     RGBClass oreColor{};
     byte oreOpacity = 0;

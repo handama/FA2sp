@@ -32,7 +32,7 @@ HANDLE FA2sp::hInstance;
 std::string FA2sp::STDBuffer;
 ppmfc::CString FA2sp::Buffer;
 void *FA2sp::pExceptionHandler = nullptr;
-bool FA2sp::g_VEH_Enabled = true;
+thread_local bool FA2sp::g_VEH_Enabled = true;
 WindowsOSInfo FA2sp::WinInfo = {};
 
 bool ExtConfigs::IsQuitingProgram = false;

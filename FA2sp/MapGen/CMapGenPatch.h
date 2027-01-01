@@ -8,6 +8,9 @@
 #include <cstdlib>
 #include <exception>
 #include <ostream>
+#include <sstream>
+#include <stdexcept>
+#include <unordered_map>
 #include <utility>
 #include "../Miscs/Hooks.INI.h"
 
@@ -103,7 +106,9 @@ struct MapGenSelection
     {
         int tile = 0, sub = 0, level = 0, overlay = -1, overlayData = 0;
         bool selected = false, occupied = false, heightOnly = false, painted = false, ordinarySlope = false;
+        bool playerStart = false;
 
+        bool operator==(const Entry&) const = default;
         bool Editable() const { return selected && (!occupied || heightOnly) && overlay < 0; }
         bool CanPlaceObjects() const { return Editable() && !occupied && !tile && !sub; }
         bool Accepts(const MapGenCell& result) const
@@ -154,6 +159,14 @@ struct MapGenSelection
     MapGenSelection(int width, int height)
         : width(width), height(height), stride(width + height), cells(stride * stride) {}
 
+    bool operator==(const MapGenSelection&) const = default;
+    bool Contains(int x, int y) const
+    {
+        if (x <= 0 || x >= stride) return false;
+        const auto [first, last] = EditorYRange(x);
+        return y >= first && y <= last;
+    }
+
     // All callers use editor X/Y. In the file, X is editor Y and Y is editor X.
     Entry& At(int x, int y) { return cells[y + x * stride]; }
     const Entry& At(int x, int y) const { return cells[y + x * stride]; }
@@ -189,13 +202,14 @@ struct MapGenSelection
     void Write(std::ostream& out) const
     {
         const bool hasMarkers = std::any_of(cells.begin(), cells.end(), [](const Entry& c) { return c.heightOnly; });
-        out << "FA2SP_SELECTION\t" << (hasMarkers ? 2 : 1) << '\t' << width << '\t' << height << '\t'
+        const bool starts = std::any_of(cells.begin(), cells.end(), [](const Entry& c) { return c.playerStart; });
+        out << "FA2SP_SELECTION\t" << (starts ? 3 : hasMarkers ? 2 : 1) << '\t' << width << '\t' << height << '\t'
             << (2 * width - 1) * height << '\n';
         ForEach([&](int x, int y) {
             const auto& c = At(x, y);
             out << y << '\t' << x << '\t' << c.tile << '\t' << c.sub << '\t' << c.level << '\t'
                 << c.overlay << '\t' << c.overlayData << '\t' << int(c.selected) << '\t'
-                << (c.heightOnly ? 2 : int(c.occupied)) << '\n';
+                << (c.playerStart ? 3 : c.heightOnly ? 2 : int(c.occupied)) << '\n';
         });
     }
 
@@ -210,7 +224,191 @@ private:
     std::vector<Entry> cells;
 };
 
-MapGenSelection CaptureMapGenSelection(const MapGenTarget& target);
+MapGenSelection CaptureMapGenSelection(const MapGenTarget& target, bool curve = false);
+
+inline std::set<MapCoord> ReadMapGenMask(std::istream& input, const MapGenSelection& map)
+{
+    int count;
+    if (!(input >> count) || count <= 0)
+        throw std::runtime_error("invalid_curve_cell_count");
+    std::set<MapCoord> cells;
+    for (int i = 0; i < count; ++i)
+    {
+        MapCoord point;
+        if (!(input >> point.Y >> point.X) || !map.Contains(point.X, point.Y) || !cells.insert(point).second)
+            throw std::runtime_error("invalid_curve_coordinate");
+    }
+    return cells;
+}
+
+inline MapGenCurve ReadMapGenCurve(std::string reference, const MapGenSelection& map)
+{
+    MapGenCurve curve;
+    std::istringstream input(reference);
+    if (!(input >> curve.family >> curve.closed >> curve.length) || curve.length <= 0
+        || (curve.family != "cliff" && curve.family != "watercliff" && curve.family != "shore"
+            && curve.family != "trail" && curve.family != "highway"))
+        throw std::runtime_error("invalid_curve_header");
+    curve.cells = ReadMapGenMask(input, map);
+    curve.reference = std::move(reference);
+    return curve;
+}
+
+struct MapGenCurveHistory
+{
+    MapGenCurve before, after;
+
+    MapGenCurveHistory(const MapGenCurve& from, const MapGenCurve& to) : before(from), after(to)
+    {
+        // MixedRecord already stores terrain. Keep just the two masks,
+        // point order and their original guides across undo/redo.
+        before.snapshot.reset();
+        after.snapshot.reset();
+    }
+
+    const MapGenCurve* Selection(unsigned long long session, bool redo) const
+    {
+        if (!session || before.historySession != session) return nullptr;
+        return redo ? &after : &before;
+    }
+};
+
+inline bool MapGenCurveHasStart(const MapGenCurve& curve, const MapGenSelection& selection)
+{
+    return std::any_of(curve.cells.begin(), curve.cells.end(), [&](MapCoord p) {
+        return selection.Contains(p.X, p.Y) && selection.At(p.X, p.Y).playerStart;
+    });
+}
+
+enum class MapGenCurvePick { Whole, Begin, Extend };
+
+class MapGenCurveIndex
+{
+    struct Piece
+    {
+        int length;
+        std::set<MapCoord> cells;
+    };
+    struct Entry
+    {
+        MapGenCurve whole;
+        std::vector<Piece> pieces;
+    };
+    struct Location { size_t curve, piece; };
+    std::vector<Entry> entries;
+    std::unordered_map<MapCoord, Location> locations;
+
+public:
+    void Add(std::string line, const std::shared_ptr<const MapGenSelection>& map)
+    {
+        std::istringstream input(std::move(line));
+        std::string version;
+        int count;
+        if (!(input >> version >> count) || version != "META1" || count <= 0)
+            throw std::runtime_error("invalid_curve_metadata");
+        Entry entry;
+        for (int i = 0; i < count; ++i)
+        {
+            int length;
+            if (!(input >> length) || length < 0)
+                throw std::runtime_error("invalid_curve_piece_length");
+            entry.pieces.push_back({length, ReadMapGenMask(input, *map)});
+        }
+        std::string reference;
+        std::getline(input >> std::ws, reference);
+        entry.whole = ReadMapGenCurve(std::move(reference), *map);
+        entry.whole.snapshot = map;
+        size_t covered = 0;
+        for (size_t i = 0; i < entry.pieces.size(); ++i)
+            for (const auto& p : entry.pieces[i].cells)
+            {
+                if (!entry.whole.cells.contains(p) || !locations.emplace(p, Location{entries.size(), i}).second)
+                    throw std::runtime_error("invalid_curve_piece_coverage");
+                ++covered;
+            }
+        if (covered != entry.whole.cells.size())
+            throw std::runtime_error("incomplete_curve_piece_coverage");
+        entries.push_back(std::move(entry));
+    }
+
+    MapGenError Pick(MapCoord click, MapGenCurvePick mode, MapGenCurve& curve) const
+    {
+        const bool extend = mode == MapGenCurvePick::Extend;
+        const auto hit = locations.find(click);
+        if (hit == locations.end())
+            return extend ? MapGenError::DifferentCurve : MapGenError::GenFailed;
+        const auto [id, last] = hit->second;
+        const auto& [whole, pieces] = entries[id];
+        if (mode == MapGenCurvePick::Whole)
+        {
+            if (MapGenCurveHasStart(whole, *whole.snapshot)) return MapGenError::PlayerStartBlocked;
+            curve = whole;
+            return MapGenError::None;
+        }
+
+        MapGenCurve next;
+        next.family = whole.family;
+        next.snapshot = whole.snapshot;
+        size_t lo = last, hi = last;
+        bool direct = true, wrap = false;
+        if (extend)
+        {
+            if (curve.rangePoints.empty() || !curve.snapshot
+                || (curve.snapshot != whole.snapshot && *curve.snapshot != *whole.snapshot))
+                return MapGenError::PatchRejected;
+            next.rangePoints = curve.rangePoints;
+            const auto first = locations.find(next.rangePoints.front());
+            if (first == locations.end() || first->second.curve != id) return MapGenError::DifferentCurve;
+            lo = (std::min)(first->second.piece, last);
+            hi = (std::max)(first->second.piece, last);
+            wrap = whole.closed;
+            for (const auto& p : next.rangePoints)
+            {
+                const auto previous = locations.find(p);
+                if (previous == locations.end() || previous->second.curve != id)
+                    return MapGenError::DifferentCurve;
+                const auto at = previous->second.piece;
+                if (whole.closed)
+                {
+                    direct &= lo <= at && at <= hi;
+                    wrap &= at <= lo || hi <= at;
+                }
+                else
+                {
+                    lo = (std::min)(lo, at);
+                    hi = (std::max)(hi, at);
+                }
+            }
+            // A click back inside an established arc can leave neither
+            // route through all prior picks. Keep the previous range.
+            if (!direct && !wrap) return MapGenError::None;
+        }
+        if (direct && wrap)
+        {
+            // Both routes include the endpoint images. Compare only their interiors.
+            long long difference = 0;
+            for (size_t i = 0; i < pieces.size(); ++i)
+                if (i != lo && i != hi)
+                    difference += lo < i && i < hi ? pieces[i].length : -pieces[i].length;
+            wrap = difference > 0;
+        }
+        next.rangePoints.push_back(click);
+        for (size_t i = 0; i < pieces.size(); ++i)
+            if (wrap ? (i <= lo || hi <= i) : (lo <= i && i <= hi))
+            {
+                next.cells.insert(pieces[i].cells.begin(), pieces[i].cells.end());
+                next.length += pieces[i].length;
+            }
+        if (MapGenCurveHasStart(next, *next.snapshot)) return MapGenError::PlayerStartBlocked;
+        next.closed = whole.closed && next.cells.size() == whole.cells.size();
+        std::ostringstream reference;
+        reference << "RANGE1 " << next.cells.size();
+        for (const auto& p : next.cells) reference << ' ' << p.Y << ' ' << p.X;
+        next.reference = reference.str();
+        curve = std::move(next);
+        return MapGenError::None;
+    }
+};
 
 // Terrain keys encode editor coordinates, independently of CTerrainData's Y/X field order.
 inline std::string MapGenTerrainKey(int x, int y)
@@ -351,5 +549,29 @@ struct GeneratedMap
     int stride = 0;
 };
 
+// The curve command may replace retained TMP artwork, but only inside its
+// explicit mask. Check the complete YRM before granting that exception.
+inline void ValidateMapGenRedraw(const GeneratedMap& result, const MapGenSelection& original,
+                                 const MapGenTarget& target)
+{
+    if (!target.mask || !result.trees.empty() || !result.structures.empty())
+        throw std::runtime_error("invalid_curve_patch");
+    bool changed = false;
+    original.ForEach([&](int x, int y) {
+        const auto& old = original.At(x, y);
+        const auto& cell = result.cells.at(y + x * result.stride);
+        // Extended overlays cannot be represented in the byte plane.
+        const int overlay = old.overlay >= 255 ? -1 : old.overlay;
+        if (cell.overlay != overlay || (overlay >= 0 && cell.overlayData != old.overlayData))
+            throw std::runtime_error(MapGenPatchLocation("curve_changes_overlay", x, y));
+        if (old.tile == cell.tile && old.sub == cell.sub && old.level == cell.level) return;
+        if (!target.Contains(x, y) || !old.Editable() || old.occupied)
+            throw std::runtime_error(MapGenPatchLocation("curve_changes_protected_cell", x, y));
+        changed = true;
+    });
+    if (!changed) throw std::runtime_error("curve_unchanged");
+}
+
 MapGenError ApplyGeneratedMap(const GeneratedMap& generator, const MapGenTarget& target,
-                              const MapGenSelection* selection, std::string* failureDetail);
+                              const MapGenSelection* selection, std::string* failureDetail,
+                              MapGenCurve* redraw = nullptr, const MapGenCurve* previous = nullptr);

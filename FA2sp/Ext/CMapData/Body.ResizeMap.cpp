@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "../../ExtraWindow/CTerrainGenerator/CTerrainGenerator.h"
 #include "../../Miscs/Hooks.INI.h"
 #include <CUpdateProgress.h>
 #include "../../Helpers/Translations.h"
@@ -38,6 +39,7 @@ bool CMapDataExt::ResizeMapExt(MapRect* const pRect)
 		}
 	}
 
+	CTerrainGenerator::ClearCurveSelection();
 	CMeasurementToolbox::CancelPendingMeasurements();
 	TempValueHolder tmp(CIsoViewExt::SkipMapScreenConvert, true);
 	CellData* oldCellDatas = CellDatas;

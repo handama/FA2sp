@@ -116,6 +116,185 @@ TEST(MapGenSelection, UsesExactMaskAndIgnoresStaleRange)
     EXPECT_TRUE(whole.Contains(199, 121));
 }
 
+TEST(MapGenCurveTest, UndoAndRedoRetainRangeWithoutResurrectingCancelledSelections)
+{
+    MapGenCurve from;
+    from.historySession = 4;
+    from.cells = {{3, 5}, {3, 6}, {4, 6}};
+    from.rangePoints = {{3, 5}, {3, 6}, {4, 6}};
+    from.reference = "RANGE1 3 5 3 6 3 6 4";
+    from.snapshot = std::make_shared<MapGenSelection>(8, 8);
+    MapGenCurve to = from;
+    to.cells = {{3, 5}, {4, 5}, {4, 6}};
+    to.rangePoints.clear();
+    to.reference = "updated guide";
+    MapGenCurveHistory history(from, to);
+    const auto* undo = history.Selection(4, false);
+    const auto* redo = history.Selection(4, true);
+    ASSERT_TRUE(undo && redo);
+    EXPECT_EQ(undo->cells, from.cells);
+    EXPECT_EQ(undo->rangePoints, from.rangePoints);
+    EXPECT_EQ(undo->reference, from.reference);
+    EXPECT_EQ(redo->cells, to.cells);
+    EXPECT_EQ(redo->reference, to.reference);
+    EXPECT_FALSE(undo->snapshot || redo->snapshot);
+    EXPECT_TRUE(from.snapshot && to.snapshot);
+    EXPECT_EQ(history.Selection(0, false), nullptr);
+    EXPECT_EQ(history.Selection(5, true), nullptr);
+}
+
+TEST(MapGenCurveTest, EncodesStartSeparatelyFromProtectedObjects)
+{
+    MapGenSelection input(8, 8);
+    input.At(5, 6).playerStart = true;
+    input.Occupy(5, 6);
+    input.Occupy(6, 5);
+    std::ostringstream stream;
+    input.Write(stream);
+    const auto data = stream.str();
+    EXPECT_TRUE(data.starts_with("FA2SP_SELECTION\t3\t"));
+    EXPECT_NE(data.find("6\t5\t0\t0\t0\t-1\t0\t0\t3\n"), std::string::npos);
+    EXPECT_NE(data.find("5\t6\t0\t0\t0\t-1\t0\t0\t1\n"), std::string::npos);
+}
+
+TEST(MapGenCurveTest, ReadsFileCoordinatesAndRetainsTheOriginalGuide)
+{
+    const MapGenSelection map(80, 120);
+    const std::string guide = "watercliff\t1\t21\t2\r\n21 77\r\n22 77\r\nopaque guide\r\n";
+    const auto curve = ReadMapGenCurve(guide, map);
+    EXPECT_EQ(curve.reference, guide);
+    EXPECT_EQ(curve.family, "watercliff");
+    EXPECT_TRUE(curve.closed);
+    EXPECT_EQ(curve.length, 21);
+    EXPECT_TRUE(curve.cells.contains({77, 21}));
+    EXPECT_TRUE(curve.cells.contains({77, 22}));
+    for (const auto* invalid : {"other 0 1 1 21 77", "shore 2 1 1 21 77", "trail 0 0 1 21 77",
+                                "cliff 1 5 0", "shore 0 5 2 21 77", "highway 0 5 2 21 77 21 77",
+                                "cliff 1 5 1 1 1", "cliff 1 5 1 21 200"})
+        EXPECT_THROW(ReadMapGenCurve(invalid, map), std::runtime_error);
+}
+
+namespace
+{
+    constexpr auto CurvePieces = "META1 5 2 2 1 8 2 8 10 1 3 8 1 1 4 8 1 1 5 8 1 1 6 8 ";
+    constexpr auto OpenGuide = "shore 0 15 6 1 8 2 8 3 8 4 8 5 8 6 8 CURVE1 guide";
+    constexpr auto ClosedGuide = "shore 1 15 6 1 8 2 8 3 8 4 8 5 8 6 8 CURVE1 guide";
+    using Pick = MapGenCurvePick;
+}
+
+TEST(MapGenCurveTest, KeepsWholeGuideAndSelectsCompletePiecesInEitherDirection)
+{
+    MapGenCurveIndex index;
+    index.Add(std::string(CurvePieces) + OpenGuide, std::make_shared<MapGenSelection>(8, 8));
+    MapGenCurve curve;
+    ASSERT_EQ(index.Pick({8, 2}, Pick::Whole, curve), MapGenError::None);
+    EXPECT_EQ(curve.reference, OpenGuide);
+    ASSERT_EQ(index.Pick({8, 2}, Pick::Begin, curve), MapGenError::None);
+    EXPECT_EQ(curve.reference, "RANGE1 2 1 8 2 8");
+    EXPECT_EQ(curve.rangePoints.size(), 1u);
+    ASSERT_EQ(index.Pick({8, 1}, Pick::Extend, curve), MapGenError::None);
+    EXPECT_EQ(curve.cells.size(), 2u);
+    EXPECT_EQ(curve.rangePoints.size(), 2u);
+    ASSERT_EQ(index.Pick({8, 4}, Pick::Begin, curve), MapGenError::None);
+    ASSERT_EQ(index.Pick({8, 1}, Pick::Extend, curve), MapGenError::None);
+    EXPECT_EQ(curve.reference, "RANGE1 4 1 8 2 8 3 8 4 8");
+    EXPECT_EQ(curve.length, 13);
+    ASSERT_EQ(index.Pick({8, 5}, Pick::Extend, curve), MapGenError::None);
+    EXPECT_EQ(curve.cells.size(), 5u);
+    EXPECT_EQ(curve.length, 14);
+}
+
+TEST(MapGenCurveTest, UsesGuideLengthForLoopsAndHonorsIntermediateClicks)
+{
+    MapGenCurveIndex index;
+    index.Add(std::string(CurvePieces) + ClosedGuide, std::make_shared<MapGenSelection>(8, 8));
+    MapGenCurve curve;
+    ASSERT_EQ(index.Pick({8, 1}, Pick::Begin, curve), MapGenError::None);
+    ASSERT_EQ(index.Pick({8, 4}, Pick::Extend, curve), MapGenError::None);
+    EXPECT_EQ(curve.reference, "RANGE1 5 1 8 2 8 4 8 5 8 6 8");
+    EXPECT_EQ(curve.length, 5);
+    EXPECT_FALSE(curve.closed);
+    ASSERT_EQ(index.Pick({8, 1}, Pick::Begin, curve), MapGenError::None);
+    ASSERT_EQ(index.Pick({8, 3}, Pick::Extend, curve), MapGenError::None);
+    ASSERT_EQ(index.Pick({8, 4}, Pick::Extend, curve), MapGenError::None);
+    EXPECT_EQ(curve.reference, "RANGE1 4 1 8 2 8 3 8 4 8");
+    EXPECT_EQ(curve.length, 13);
+    ASSERT_EQ(index.Pick({8, 2}, Pick::Extend, curve), MapGenError::None);
+    EXPECT_TRUE(curve.closed);
+    EXPECT_EQ(curve.length, 15);
+}
+
+TEST(MapGenCurveTest, ChecksStartsOnlyInRangeAndPreservesSelectionOnFailure)
+{
+    auto map = std::make_shared<MapGenSelection>(8, 8);
+    map->At(8, 5).playerStart = true;
+    map->Occupy(8, 3);
+    MapGenCurveIndex index;
+    index.Add(std::string(CurvePieces) + OpenGuide, map);
+    index.Add("META1 1 1 1 7 8 cliff 0 1 1 7 8 CURVE1 other", map);
+    MapGenCurve curve;
+    EXPECT_EQ(index.Pick({8, 2}, Pick::Whole, curve), MapGenError::PlayerStartBlocked);
+    ASSERT_EQ(index.Pick({8, 2}, Pick::Begin, curve), MapGenError::None);
+    ASSERT_EQ(index.Pick({8, 4}, Pick::Extend, curve), MapGenError::None);
+    EXPECT_EQ(index.Pick({8, 6}, Pick::Extend, curve), MapGenError::PlayerStartBlocked);
+    EXPECT_EQ(index.Pick({8, 7}, Pick::Extend, curve), MapGenError::DifferentCurve);
+    EXPECT_EQ(index.Pick({8, 8}, Pick::Extend, curve), MapGenError::DifferentCurve);
+    EXPECT_EQ(curve.reference, "RANGE1 4 1 8 2 8 3 8 4 8");
+    EXPECT_EQ(curve.rangePoints.size(), 2u);
+}
+
+TEST(MapGenCurveTest, RejectsMissingOrOverlappingPieceCoverage)
+{
+    auto map = std::make_shared<MapGenSelection>(8, 8);
+    EXPECT_THROW(MapGenCurveIndex{}.Add("META1 1 1 1 1 8 shore 0 2 2 1 8 2 8", map), std::runtime_error);
+    EXPECT_THROW(MapGenCurveIndex{}.Add("META1 2 1 1 1 8 1 1 1 8 shore 0 2 2 1 8 2 8", map), std::runtime_error);
+}
+
+TEST(MapGenCurveTest, LimitsArtworkReplacementToUnoccupiedAuthorizedGround)
+{
+    MapGenSelection map(3, 4);
+    GeneratedMap result;
+    result.stride = 7;
+    result.cells.resize(49);
+    map.ForEach([&](int x, int y) {
+        map.At(x, y).selected = true;
+        result.cells[y + 7 * x].tile = 0;
+    });
+    auto& original = map.At(2, 3);
+    original.tile = 72;
+    original.sub = 1;
+    auto& replacement = result.cells[3 + 7 * 2];
+    replacement = {72, 1};
+    MapGenRequest request;
+    request.selected = {{2, 3}, {3, 4}};
+    const auto target = GetMapGenTarget(request, 3, 4, 0, 0, 0, 0);
+    const auto validate = [&] { ValidateMapGenRedraw(result, map, target); };
+    EXPECT_THROW(validate(), std::runtime_error);
+    replacement = {0};
+    EXPECT_FALSE(original.Accepts(replacement));
+    EXPECT_NO_THROW(validate());
+    result.cells[4 + 7 * 2].level = 1; // Hole inside the bounding rectangle.
+    EXPECT_THROW(validate(), std::runtime_error);
+    result.cells[4 + 7 * 2].level = 0;
+    const auto snapshot = map;
+    original.occupied = true;
+    EXPECT_FALSE(map == snapshot);
+    EXPECT_THROW(validate(), std::runtime_error);
+    original.occupied = false;
+    EXPECT_TRUE(map == snapshot);
+    original.overlay = replacement.overlay = 24;
+    EXPECT_THROW(validate(), std::runtime_error);
+    original.overlay = 400;
+    replacement.overlay = -1;
+    EXPECT_THROW(validate(), std::runtime_error);
+    original.overlay = -1;
+    replacement.overlay = 25;
+    EXPECT_THROW(validate(), std::runtime_error);
+    replacement.overlay = -1;
+    result.trees.push_back({{3, 2}, "TREE01"});
+    EXPECT_THROW(validate(), std::runtime_error);
+}
+
 TEST_F(MapGenPatchTest, FinalTileUsesEditorVariantsAfterSmoothing)
 {
     auto& cell = *map->GetCellAt(CliffX, CliffY);
@@ -542,6 +721,22 @@ TEST(MapGenSelection, PreservesAnExistingBankWhenAddingABridgeDeck)
     EXPECT_FALSE(bank.Accepts(result));
     result.tile = 0;
     EXPECT_FALSE(bank.Changes(result).Any());
+}
+
+TEST(MapGenCompletionTest, AppliedTerrainIsRetainedOnNextCompletion)
+{
+    MapGenSelection selection(8, 8);
+    auto& cell = selection.At(8, 8);
+    cell.selected = true;
+    for (const int tile : {58, 105, 224, 302})
+    {
+        cell.tile = tile;
+        cell.level = 4;
+        EXPECT_FALSE(cell.Accepts({0, 0, 4}));
+        EXPECT_FALSE(cell.Accepts({tile, 0, 0}));
+        EXPECT_FALSE(cell.Accepts({tile, 1, 4}));
+        EXPECT_FALSE(cell.Changes({tile, 0, 4}).Any());
+    }
 }
 
 TEST_F(MapGenPatchTest, CompletionChangesOnlyNewLayersAndIsIdempotentAfterReapplying)

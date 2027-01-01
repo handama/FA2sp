@@ -234,3 +234,24 @@ FONT 8, "Tahoma"
    LTEXT "Selection mode. Set a range or select cells, then click Apply to extend cliffs, shores and roads. Only selected cells can change.", 7082, 4, 127, 287, 20, SS_NOPREFIX
    LTEXT "Whole map. Check Whole map and click Apply to replace terrain and objects across the map using the seed and settings.", 7083, 4, 148, 287, 20, SS_NOPREFIX
 }
+
+352 DIALOG 0, 0, 300, 184
+STYLE DS_SETFONT | WS_CHILD
+LANGUAGE LANG_GERMAN, SUBLANG_GERMAN
+FONT 8, "Tahoma"
+{
+   AUTORADIOBUTTON "Automatic selection", 8008, 8, 5, 90, 12, WS_GROUP | WS_TABSTOP
+   AUTORADIOBUTTON "Range selection", 8009, 100, 5, 90, 12
+   PUSHBUTTON "Select curve", 8001, 8, 20, 86, 16, WS_GROUP
+   PUSHBUTTON "Cancel selection", 8002, 100, 20, 86, 16
+   LTEXT "No curve selected.", 8003, 8, 40, 282, 22, SS_NOPREFIX
+   LTEXT "Variation", 8004, 8, 66, 54, 12
+   CONTROL "", 8005, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 64, 63, 195, 16
+   RTEXT "0", 8006, 262, 66, 27, 12
+   LTEXT "Negative values smooth the curve. Positive values add bends. Zero keeps the original variation. Each redraw uses the first selection as its reference.", 8007, 8, 81, 282, 22, SS_NOPREFIX
+   LTEXT "Seed:", 7024, 8, 109, 54, 12
+   EDITTEXT 7004, 66, 107, 70, 14, ES_AUTOHSCROLL | ES_NUMBER
+   PUSHBUTTON "R", 7005, 140, 107, 18, 14
+   AUTOCHECKBOX "Random", 7029, 167, 107, 90, 14
+   LTEXT "Automatic selection picks the whole curve. Range selection uses whole tiles. Click points in order. On a loop, two points select the shorter arc. For the longer arc, click the start, a point along that arc, then the end.", 8010, 8, 127, 282, 41, SS_NOPREFIX
+}

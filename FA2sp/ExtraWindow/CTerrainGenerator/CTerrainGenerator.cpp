@@ -18,6 +18,18 @@
 
 namespace
 {
+    UINT RollGeneratorSeed()
+    {
+        static std::mt19937 generator(std::random_device{}());
+        return generator();
+    }
+
+    constexpr int CurvePage = 6;
+    MapGenCurve selectedCurve;
+    bool rangeMode = false;
+    bool beginCurvePick = false;
+    unsigned long long curveHistorySession = 1;
+
     struct MapGenSlider
     {
         int slider;
@@ -56,6 +68,7 @@ HWND CTerrainGenerator::hTab3Dlg;
 HWND CTerrainGenerator::hTab4Dlg;
 HWND CTerrainGenerator::hTab5Dlg;
 HWND CTerrainGenerator::hTab6Dlg;
+HWND CTerrainGenerator::hTab7Dlg;
 HWND CTerrainGenerator::hAdd;
 HWND CTerrainGenerator::hName;
 HWND CTerrainGenerator::hPreset;
@@ -141,7 +154,8 @@ void CTerrainGenerator::Initialize(HWND& hWnd)
     hTab4Dlg = CreateDialog(static_cast<HINSTANCE>(FA2sp::hInstance), MAKEINTRESOURCE(318), hTab, DlgProcTab4);
     hTab5Dlg = CreateDialog(static_cast<HINSTANCE>(FA2sp::hInstance), MAKEINTRESOURCE(331), hTab, DlgProcTab5);
     hTab6Dlg = CreateDialog(static_cast<HINSTANCE>(FA2sp::hInstance), MAKEINTRESOURCE(350), hTab, DlgProcTab6);
-    for (HWND page : { hTab1Dlg, hTab2Dlg, hTab3Dlg, hTab4Dlg, hTab5Dlg, hTab6Dlg })
+    hTab7Dlg = CreateDialog(static_cast<HINSTANCE>(FA2sp::hInstance), MAKEINTRESOURCE(352), hTab, DlgProcTab7);
+    for (HWND page : { hTab1Dlg, hTab2Dlg, hTab3Dlg, hTab4Dlg, hTab5Dlg, hTab6Dlg, hTab7Dlg })
         DarkTheme::ApplyChildDialogTheme(page);
 
     TCITEM tie;
@@ -171,6 +185,11 @@ void CTerrainGenerator::Initialize(HWND& hWnd)
     tie.pszText = tabText6.GetBuffer();
     TabCtrl_InsertItem(hTab, 5, &tie);
 
+    FString tabText7 = Translations::TranslateOrDefault("CTerrainGenerator.CurveTab", "Redraw curve");
+    tie.pszText = tabText7.GetBuffer();
+    TabCtrl_InsertItem(hTab, CurvePage, &tie);
+    tabText7.ReleaseBuffer();
+
     tabText.ReleaseBuffer();
     tabText2.ReleaseBuffer();
     tabText3.ReleaseBuffer();
@@ -188,19 +207,6 @@ void CTerrainGenerator::Initialize(HWND& hWnd)
             if (Translations::GetTranslationItem(pLabelName, buffer))
                 SetWindowText(hTarget, buffer);
         };
-    auto TranslateOrDefault = [&hWnd, &buffer](int nIDDlgItem, const char* pLabelName, const char* pDefault)
-        {
-            HWND hTarget = GetDlgItem(hWnd, nIDDlgItem);
-            SetWindowText(hTarget, Translations::TranslateOrDefault(pLabelName, pDefault));
-        };
-
-    TranslateOrDefault(1011, "CTerrainGenerator.Description", 
-        "First create or select a preset, then click \"Set Range\" to select a rectangular on the map. MultiSelection is also supported."
-        " Click \"Apply\" to generate the terrain. Click \"Clear\" to clear the objects in the corresponding"
-        " tabs in the range. Check \"Override\" to perform a clear each time you click Apply."
-        " \"Scale\"controls the fineness of the generated tile, smaller means more fragmented tiles,"
-        "the recommended value is around 30. Hidden cells will be skipped.");
-
     Translate(2000, "CTerrainGenerator.TileSet1", hTab1Dlg);
     Translate(2006, "CTerrainGenerator.TileSet2", hTab1Dlg);
     Translate(2012, "CTerrainGenerator.TileSet3", hTab1Dlg);
@@ -267,6 +273,16 @@ void CTerrainGenerator::Initialize(HWND& hWnd)
     Translate(6014, "CTerrainGenerator.AvoidNonmorphableTiles", hTab5Dlg);
 
     // ---- map generator page ----
+    Translate(Controls::CurveAuto, "CTerrainGenerator.CurveAuto", hTab7Dlg);
+    Translate(Controls::CurveRange, "CTerrainGenerator.CurveRange", hTab7Dlg);
+    Translate(Controls::CurveRangeHelp, "CTerrainGenerator.CurveRangeHelp", hTab7Dlg);
+    Translate(Controls::CurvePick, "CTerrainGenerator.CurvePick", hTab7Dlg);
+    Translate(Controls::CurveClear, "CTerrainGenerator.CurveClear", hTab7Dlg);
+    Translate(Controls::CurveLabelWave, "CTerrainGenerator.CurveWave", hTab7Dlg);
+    Translate(Controls::CurveWaveHelp, "CTerrainGenerator.CurveWaveHelp", hTab7Dlg);
+    Translate(Controls::MgLabelSeed, "CTerrainGenerator.MgSeed", hTab7Dlg);
+    Translate(Controls::MgRandomSeed, "CTerrainGenerator.MgRandomSeed", hTab7Dlg);
+
     Translate(7024, "CTerrainGenerator.MgSeed", hTab6Dlg);
     Translate(7029, "CTerrainGenerator.MgRandomSeed", hTab6Dlg);
     Translate(7033, "CTerrainGenerator.MgOreDensity", hTab6Dlg);
@@ -447,6 +463,10 @@ void CTerrainGenerator::Update(HWND& hWnd)
 
 void CTerrainGenerator::Close(HWND& hWnd)
 {
+    ClearCurveSelection();
+    CMapGenBridge::ReleaseCurveIndex();
+    hTab7Dlg = nullptr;
+    CurrentTabPage = 0;
     RangeFirstCell.X = -1;
     RangeFirstCell.Y = -1;
     RangeSecondCell.X = -1;
@@ -1746,6 +1766,13 @@ static int lastCoords = 0;
 static std::vector<int> lastHeights;
 void CTerrainGenerator::OnClickApply(bool onlyClear)
 {
+    if (CurrentTabPage == CurvePage)
+    {
+        if (!onlyClear)
+            OnClickRedrawCurve();
+        return;
+    }
+
     // The map generator page ignores the Clear button - it has no object
     // categories to clear, and regenerating over a cleared range is the same
     // thing as regenerating.
@@ -2259,9 +2286,36 @@ void CTerrainGenerator::EnableWindows()
 
 void CTerrainGenerator::ShowTabPage(HWND hWnd, int tabIndex)
 {
+    if (CurrentTabPage == CurvePage && tabIndex != CurvePage)
+    {
+        if (CIsoView::CurrentCommand->Command == PickCurveCommand)
+            CIsoView::CurrentCommand->Command = 0;
+        CMapGenBridge::ReleaseCurveIndex();
+    }
     CurrentTabPage = tabIndex;
+    if (tabIndex == CurvePage)
+    {
+        CMapGenBridge::PrepareCurveIndex();
+        if (CIsoView::CurrentCommand->Command == 0x1F)
+            OnSetRangeDone();
+        SetDlgItemText(hWnd, 1011, Translations::TranslateOrDefault("CTerrainGenerator.CurveHelp",
+            "Click Select curve, then click a cliff, water cliff, shore, trail or highway on the map. "
+            "Adjust variation and click Apply above. Use Cancel selection to clear the highlight."));
+        UpdateCurveSelection();
+    }
+    else
+    {
+        SetDlgItemText(hWnd, 1011, Translations::TranslateOrDefault("CTerrainGenerator.Description",
+            "First create or select a preset, then click \"Set Range\" to select a rectangular on the map. MultiSelection is also supported."
+            " Click \"Apply\" to generate the terrain. Click \"Clear\" to clear the objects in the corresponding"
+            " tabs in the range. Check \"Override\" to perform a clear each time you click Apply."
+            " \"Scale\"controls the fineness of the generated tile, smaller means more fragmented tiles,"
+            "the recommended value is around 30. Hidden cells will be skipped."));
+        EnableWindow(hApply, TRUE);
+    }
+    EnableWindow(hSetRange, tabIndex != CurvePage);
 
-    HWND pages[] = { hTab1Dlg, hTab2Dlg, hTab3Dlg, hTab4Dlg, hTab5Dlg, hTab6Dlg };
+    HWND pages[] = { hTab1Dlg, hTab2Dlg, hTab3Dlg, hTab4Dlg, hTab5Dlg, hTab6Dlg, hTab7Dlg };
     const int pageCount = static_cast<int>(sizeof(pages) / sizeof(pages[0]));
 
     for (int i = 0; i < pageCount; ++i)
@@ -2270,9 +2324,7 @@ void CTerrainGenerator::ShowTabPage(HWND hWnd, int tabIndex)
     for (int i = 0; i < pageCount; ++i)
         ShowWindow(pages[i], (i == tabIndex) ? SW_SHOW : SW_HIDE);
 
-    // The preset toolbar only drives the five terrain pages; the map generator
-    // page has no preset of its own.
-    const BOOL presetPage = (tabIndex != 5) ? TRUE : FALSE;
+    const BOOL presetPage = tabIndex < 5;
     const int presetControls[] =
     {
         Controls::Add, Controls::Delete, Controls::Copy, Controls::Name,
@@ -2471,22 +2523,88 @@ void CTerrainGenerator::SaveMapGenSettings()
     ini->WriteToFile(MapGenIniPath());
 }
 
+static void ShowGeneratorError(HWND owner, MapGenError result, const std::string& failureDetail,
+    const char* key = "CTerrainGenerator.MgErrGeneric", const char* fallback = "Map generation failed.")
+{
+    if (failureDetail == "curve_selection_stale")
+    {
+        ::MessageBox(owner, Translations::TranslateOrDefault("CTerrainGenerator.CurveStale",
+            "The map has changed. Select the curve again."),
+            Translations::TranslateOrDefault("CTerrainGenerator.CurveTab", "Redraw curve"), MB_ICONWARNING);
+        return;
+    }
+    switch (result)
+    {
+    case MapGenError::NoMap:
+        key = "CTerrainGenerator.MgErrNoMap";
+        fallback = "Open a map first.";
+        break;
+    case MapGenError::Theater:
+        key = "CTerrainGenerator.MgErrTheater";
+        fallback = "NewGenerator supports only Temperate maps.";
+        break;
+    case MapGenError::NoTileData:
+        key = "CTerrainGenerator.MgErrNoTiles";
+        fallback = "The tile table is empty. Reload the map.";
+        break;
+    case MapGenError::RegionTooLarge:
+        key = "CTerrainGenerator.MgErrTooLarge";
+        fallback = "Generated width and height must total less than 512.";
+        break;
+    case MapGenError::DifferentCurve:
+        key = "CTerrainGenerator.CurveDifferent";
+        fallback = "Choose a point on the same curve. Your selection is unchanged. Try again.";
+        break;
+    case MapGenError::PlayerStartBlocked:
+        key = "CTerrainGenerator.CurvePlayerStartBlocked";
+        fallback = "A player start blocks this curve. Move the player start and try again.";
+        break;
+    case MapGenError::PatchRejected:
+        key = "CTerrainGenerator.MgErrPatchRejected";
+        fallback = "The generated terrain does not fit the map at the selected boundary.";
+        break;
+    case MapGenError::PatchFailed:
+        key = "CTerrainGenerator.MgErrPatchFailed";
+        fallback = "The map write failed and was rolled back.";
+        break;
+    default:
+        break;
+    }
+    FString message = Translations::TranslateOrDefault(key, fallback);
+    if (result != MapGenError::PlayerStartBlocked && result != MapGenError::DifferentCurve && !failureDetail.empty())
+    {
+        message += "\n";
+        message += failureDetail.c_str();
+    }
+    ::MessageBox(owner, message,
+                 Translations::TranslateOrDefault("CTerrainGenerator.Title", "Terrain Generator"),
+                 MB_ICONWARNING);
+}
+
+static bool ReadGeneratorSeed(HWND owner, HWND page, UINT& seed)
+{
+    if (IsDlgButtonChecked(page, MapControls::MgRandomSeed) == BST_CHECKED)
+        SetDlgItemInt(page, MapControls::MgSeed, RollGeneratorSeed(), FALSE);
+    BOOL valid = FALSE;
+    seed = GetDlgItemInt(page, MapControls::MgSeed, &valid, FALSE);
+    if (!valid)
+    {
+        ::MessageBox(owner, Translations::TranslateOrDefault("CTerrainGenerator.MgInvalidSeed",
+            "Enter a seed from 0 to 4294967295."),
+            Translations::TranslateOrDefault("CTerrainGenerator.Title", "Terrain Generator"), MB_ICONWARNING);
+        return false;
+    }
+    return true;
+}
+
 void CTerrainGenerator::OnClickGenerateMap()
 {
     if (hTab6Dlg == nullptr)
         return;
 
-    if (IsDlgButtonChecked(hTab6Dlg, Controls::MgRandomSeed) == BST_CHECKED)
-        SetDlgItemInt(hTab6Dlg, Controls::MgSeed, GetTickCount(), FALSE);
-    BOOL valid = FALSE;
-    const UINT seed = GetDlgItemInt(hTab6Dlg, Controls::MgSeed, &valid, FALSE);
-    if (!valid)
-    {
-        ::MessageBox(m_hwnd, Translations::TranslateOrDefault("CTerrainGenerator.MgInvalidSeed",
-            "Enter a seed from 0 to 4294967295."),
-            Translations::TranslateOrDefault("CTerrainGenerator.Title", "Terrain Generator"), MB_ICONWARNING);
+    UINT seed;
+    if (!ReadGeneratorSeed(m_hwnd, hTab6Dlg, seed))
         return;
-    }
     SaveMapGenSettings();
     MapGenRequest req;
     req.seed = seed;
@@ -2528,46 +2646,7 @@ void CTerrainGenerator::OnClickGenerateMap()
 
     if (result != MapGenError::None)
     {
-        const char* key = "CTerrainGenerator.MgErrGeneric";
-        const char* fallback = "Map generation failed.";
-        switch (result)
-        {
-        case MapGenError::NoMap:
-            key = "CTerrainGenerator.MgErrNoMap";
-            fallback = "Open a map first.";
-            break;
-        case MapGenError::Theater:
-            key = "CTerrainGenerator.MgErrTheater";
-            fallback = "NewGenerator supports only Temperate maps.";
-            break;
-        case MapGenError::NoTileData:
-            key = "CTerrainGenerator.MgErrNoTiles";
-            fallback = "The tile table is empty. Reload the map.";
-            break;
-        case MapGenError::RegionTooLarge:
-            key = "CTerrainGenerator.MgErrTooLarge";
-            fallback = "Generated width and height must total less than 512.";
-            break;
-        case MapGenError::PatchRejected:
-            key = "CTerrainGenerator.MgErrPatchRejected";
-            fallback = "The generated terrain does not fit the map at the selected boundary.";
-            break;
-        case MapGenError::PatchFailed:
-            key = "CTerrainGenerator.MgErrPatchFailed";
-            fallback = "The map write failed and was rolled back.";
-            break;
-        default:
-            break;
-        }
-        FString message = Translations::TranslateOrDefault(key, fallback);
-        if (!failureDetail.empty())
-        {
-            message += "\n";
-            message += failureDetail.c_str();
-        }
-        ::MessageBox(m_hwnd, message,
-                     Translations::TranslateOrDefault("CTerrainGenerator.Title", "Terrain Generator"),
-                     MB_ICONWARNING);
+        ShowGeneratorError(m_hwnd, result, failureDetail);
         return;
     }
 
@@ -2629,12 +2708,211 @@ BOOL CALLBACK CTerrainGenerator::DlgProcTab6(HWND hWnd, UINT Msg, WPARAM wParam,
         }
         if (CODE == BN_CLICKED && ID == Controls::MgSeedRoll)
         {
-            SetDlgItemInt(hWnd, Controls::MgSeed, GetTickCount(), FALSE);
+            SetDlgItemInt(hWnd, Controls::MgSeed, RollGeneratorSeed(), FALSE);
             return TRUE;
         }
         break;
     }
     default:
+        break;
+    }
+    return FALSE;
+}
+
+bool CTerrainGenerator::IsCurveSelected(int x, int y)
+{
+    return !selectedCurve.cells.empty() && selectedCurve.cells.contains(MapCoord{ x, y });
+}
+
+void CTerrainGenerator::RestoreCurveSelection(const HistoryRecord* record, bool redo)
+{
+    if (!hTab7Dlg || !CMapGenBridge::RestoreCurve(record, redo, selectedCurve))
+        return;
+    beginCurvePick = false;
+    if (CIsoView::CurrentCommand->Command == PickCurveCommand)
+        CIsoView::CurrentCommand->Command = 0;
+    UpdateCurveSelection();
+}
+
+void CTerrainGenerator::ClearCurveSelection()
+{
+    ++curveHistorySession;
+    beginCurvePick = false;
+    if (!hTab7Dlg)
+    {
+        selectedCurve = {};
+        return;
+    }
+
+    if (CIsoView::CurrentCommand->Command == PickCurveCommand)
+        CIsoView::CurrentCommand->Command = 0;
+    selectedCurve = {};
+    UpdateCurveSelection();
+}
+
+void CTerrainGenerator::UpdateCurveSelection()
+{
+    const bool picking = CIsoView::CurrentCommand->Command == PickCurveCommand;
+    const bool selected = !selectedCurve.cells.empty();
+    const bool awaitingSecondPoint = selectedCurve.rangePoints.size() == 1;
+    if (CurrentTabPage == CurvePage)
+        EnableWindow(hApply, selected && !awaitingSecondPoint);
+    EnableWindow(GetDlgItem(hTab7Dlg, Controls::CurveClear), selected || picking);
+
+    FString status;
+    if (awaitingSecondPoint && !beginCurvePick)
+        status = Translations::TranslateOrDefault("CTerrainGenerator.CurveRangeEnd",
+            "Start highlighted. Click another point on the same curve.");
+    else if (picking && rangeMode && (beginCurvePick || !selected))
+        status = Translations::TranslateOrDefault("CTerrainGenerator.CurveRangeStart",
+            "Click the start of the range.");
+    else if (picking && !rangeMode)
+        status = Translations::TranslateOrDefault("CTerrainGenerator.CurvePicking", "Click a curve on the map.");
+    else if (!selected)
+        status = Translations::TranslateOrDefault("CTerrainGenerator.CurveNone", "No curve selected.");
+    else
+    {
+        const auto& family = selectedCurve.family;
+        const FString type = family == "cliff" ? Translations::TranslateOrDefault("CTerrainGenerator.CurveCliff", "Cliff")
+            : family == "watercliff" ? Translations::TranslateOrDefault("CTerrainGenerator.CurveWaterCliff", "Water cliff")
+            : family == "shore" ? Translations::TranslateOrDefault("CTerrainGenerator.CurveShore", "Shore")
+            : family == "trail" ? Translations::TranslateOrDefault("CTerrainGenerator.CurveTrail", "Trail")
+            : Translations::TranslateOrDefault("CTerrainGenerator.CurveHighway", "Highway");
+        const FString shape = selectedCurve.closed
+            ? Translations::TranslateOrDefault("CTerrainGenerator.CurveClosed", "Closed loop")
+            : Translations::TranslateOrDefault("CTerrainGenerator.CurveOpen", "Open curve");
+        status.Format(Translations::TranslateOrDefault("CTerrainGenerator.CurveSummary", "%s    Length: %d    %s"),
+            static_cast<LPCSTR>(type), selectedCurve.length, static_cast<LPCSTR>(shape));
+        if (picking)
+        {
+            status += "\r\n";
+            status += Translations::TranslateOrDefault("CTerrainGenerator.CurveRangeContinue",
+                "Click more points along the curve or click Apply to redraw.");
+        }
+    }
+    SetDlgItemText(hTab7Dlg, Controls::CurveStatus, status);
+    if (auto view = CFinalSunDlg::Instance->MyViewFrame.pIsoView)
+        view->RedrawWindow(nullptr, nullptr, RDW_INVALIDATE);
+}
+
+void CTerrainGenerator::PickCurve(MapCoord click)
+{
+    if (CurrentTabPage != CurvePage || !hTab7Dlg)
+    {
+        CIsoView::CurrentCommand->Command = 0;
+        return;
+    }
+
+    const bool startingRange = rangeMode && (beginCurvePick || selectedCurve.rangePoints.empty());
+    MapGenCurve candidate;
+    auto& target = !rangeMode || startingRange ? candidate : selectedCurve;
+    std::string detail;
+    HCURSOR previous = SetCursor(LoadCursor(nullptr, IDC_WAIT));
+    const auto result = !rangeMode ? CMapGenBridge::TraceCurve(click, target, &detail)
+        : startingRange ? CMapGenBridge::BeginCurveRange(click, target, &detail)
+        : CMapGenBridge::FinishCurveRange(click, target, &detail);
+    SetCursor(previous);
+
+    if (result != MapGenError::None)
+    {
+        ShowGeneratorError(m_hwnd, result, detail, "CTerrainGenerator.CurveTraceFailed",
+            "Could not trace a curve at this cell.");
+        return;
+    }
+
+    if (!rangeMode || startingRange)
+        selectedCurve = std::move(candidate);
+    selectedCurve.historySession = curveHistorySession;
+    beginCurvePick = false;
+    if (!rangeMode)
+        CIsoView::CurrentCommand->Command = 0;
+    UpdateCurveSelection();
+}
+
+void CTerrainGenerator::OnClickRedrawCurve()
+{
+    UINT seed;
+    if (selectedCurve.rangePoints.size() == 1 || selectedCurve.cells.empty() || !ReadGeneratorSeed(m_hwnd, hTab7Dlg, seed))
+        return;
+
+    if (CIsoView::CurrentCommand->Command == PickCurveCommand)
+        CIsoView::CurrentCommand->Command = 0;
+    const int wave = static_cast<int>(SendDlgItemMessage(hTab7Dlg, Controls::CurveSlider, TBM_GETPOS, 0, 0));
+    EnableWindow(hApply, FALSE);
+    HCURSOR previous = SetCursor(LoadCursor(nullptr, IDC_WAIT));
+    std::string detail;
+    // The bridge preserves the original reference while updating the highlighted cells.
+    const auto result = CMapGenBridge::RedrawCurve(selectedCurve, wave, seed, &detail);
+    SetCursor(previous);
+    UpdateCurveSelection();
+    if (result != MapGenError::None)
+        ShowGeneratorError(m_hwnd, result, detail, "CTerrainGenerator.CurveRedrawFailed",
+            "Could not redraw the selected curve.");
+    else
+        CFinalSunDlg::Instance->MyViewFrame.Minimap.RedrawWindow(nullptr, nullptr, RDW_INVALIDATE);
+}
+
+BOOL CALLBACK CTerrainGenerator::DlgProcTab7(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
+{
+    switch (Msg)
+    {
+    case WM_INITDIALOG:
+    {
+        rangeMode = false;
+        CheckRadioButton(hWnd, Controls::CurveAuto, Controls::CurveRange, Controls::CurveAuto);
+        HWND slider = GetDlgItem(hWnd, Controls::CurveSlider);
+        DarkTheme::ApplyNativeControlTheme(slider);
+        SendMessage(slider, TBM_SETRANGE, TRUE, MAKELPARAM(-100, 100));
+        SendMessage(slider, TBM_SETPOS, TRUE, 0);
+        SetDlgItemInt(hWnd, Controls::MgSeed, RollGeneratorSeed(), FALSE);
+        CheckDlgButton(hWnd, Controls::MgRandomSeed, BST_CHECKED);
+        UpdateSeedControls(hWnd);
+        return TRUE;
+    }
+    case WM_HSCROLL:
+        SetDlgItemInt(hWnd, Controls::CurveValue,
+            static_cast<UINT>(SendDlgItemMessage(hWnd, Controls::CurveSlider, TBM_GETPOS, 0, 0)), TRUE);
+        return TRUE;
+    case WM_COMMAND:
+        if (HIWORD(wParam) != BN_CLICKED)
+            break;
+        switch (LOWORD(wParam))
+        {
+        case Controls::CurveAuto:
+        case Controls::CurveRange:
+        {
+            const bool range = LOWORD(wParam) == Controls::CurveRange;
+            if (rangeMode != range)
+            {
+                rangeMode = range;
+                beginCurvePick = true;
+                UpdateCurveSelection();
+            }
+            return TRUE;
+        }
+        case Controls::CurvePick:
+        {
+            CMapGenBridge::PrepareCurveIndex();
+            beginCurvePick = true;
+            auto view = CFinalSunDlg::Instance->MyViewFrame.pIsoView;
+            view->CurrentCellObjectIndex = -1;
+            view->CurrentCellObjectType = -1;
+            CIsoView::CurrentCommand->Command = PickCurveCommand;
+            CIsoView::CurrentCommand->Type = 0;
+            CIsoView::CurrentCommand->Param = 0;
+            UpdateCurveSelection();
+            return TRUE;
+        }
+        case Controls::CurveClear:
+            ClearCurveSelection();
+            return TRUE;
+        case Controls::MgRandomSeed:
+            UpdateSeedControls(hWnd);
+            return TRUE;
+        case Controls::MgSeedRoll:
+            SetDlgItemInt(hWnd, Controls::MgSeed, RollGeneratorSeed(), FALSE);
+            return TRUE;
+        }
         break;
     }
     return FALSE;

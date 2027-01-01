@@ -4969,6 +4969,7 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 
 	CMapDataExt::GetExtension()->InitOreValue();
 
+	CTerrainGenerator::ClearCurveSelection();
 	CTerrainGenerator::RangeFirstCell.X = -1;
 	CTerrainGenerator::RangeFirstCell.Y = -1;
 	CTerrainGenerator::RangeSecondCell.X = -1;

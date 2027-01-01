@@ -34,7 +34,7 @@ public:
     static std::string STDBuffer;
     static ppmfc::CString Buffer;
     static void *pExceptionHandler;
-    static bool g_VEH_Enabled;
+    static thread_local bool g_VEH_Enabled;
     static void ExtConfigsInitialize();
     static bool IsDarkMode();
     static WindowsOSInfo WinInfo;

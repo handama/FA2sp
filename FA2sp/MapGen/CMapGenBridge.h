@@ -4,6 +4,7 @@
 #include <CINI.h>
 #include <CMapData.h>
 #include <algorithm>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -70,12 +71,37 @@ enum class MapGenError
     GenFailed,      // initialization or final terrain audit rejected the request
     PatchRejected,  // the proposed write conflicts with the editor map
     PatchFailed,    // applying a validated patch failed and was rolled back
+    PlayerStartBlocked, // a multiplayer start lies on the curve
+    DifferentCurve, // a range must stay on one connected curve
+};
+
+struct MapGenSelection;
+
+struct MapGenCurve
+{
+    std::set<MapCoord> cells;
+    std::string family;
+    bool closed = false;
+    int length = 0;
+    std::string reference;
+    // Keep the last displayed map separate from the CLI's original guide.
+    std::shared_ptr<const MapGenSelection> snapshot;
+    std::vector<MapCoord> rangePoints;
+    unsigned long long historySession = 0;
 };
 
 // Runs the random map generator and writes the result straight into CMapData.
 class CMapGenBridge
 {
 public:
+    static bool RestoreCurve(const class HistoryRecord* record, bool redo, MapGenCurve& curve);
+    static void PrepareCurveIndex();
+    static void ReleaseCurveIndex();
+    static MapGenError TraceCurve(MapCoord click, MapGenCurve& curve, std::string* failureDetail = nullptr);
+    static MapGenError BeginCurveRange(MapCoord click, MapGenCurve& curve, std::string* failureDetail = nullptr);
+    static MapGenError FinishCurveRange(MapCoord click, MapGenCurve& curve, std::string* failureDetail = nullptr);
+    static MapGenError RedrawCurve(MapGenCurve& curve, int wave, unsigned seed, std::string* failureDetail = nullptr);
+
     // Complete the selection or rectangle in place, or rebuild the whole map.
     static MapGenError Run(const MapGenRequest& req,
                            int ax1, int ay1, int ax2, int ay2,

@@ -88,6 +88,25 @@ void runTests()
     }
     check(Ini::hash("$Inherits")==-1871638965,"game CRC");
     Session p{Engine::Phobos,{}};
+    Ini radiation(p),extra(p);
+    radiation.mergeBytes("[RadiationTypes]\n1=A\n2=B\n");
+    extra.mergeBytes("[RadiationTypes]\n3=C\n");
+    Registry types;
+    types.registerList(radiation,Type::RadiationTypes,"rules");
+    types.registerList(extra,Type::RadiationTypes,"map");
+    check(types.indexOf(Type::RadiationTypes,"Radiation")==2u && types.indexOf(Type::RadiationTypes,"C")==3u,"default radiation follows rules");
+    std::string colors="[ColorAdd]\n";
+    for (int i=0;i<18;++i) colors+=std::to_string(i)+"=1,2,3\n";
+    extra.mergeBytes(colors);
+    types.registerList(extra,Type::ColorAdd,"map");
+    check(types.entries(Type::ColorAdd).size()==16,"fixed color slots");
+    Ini targets(p),artLists(p);
+    targets.mergeBytes("[InfantryTypes]\n1=E1\n[VehicleTypes]\n2=MTNK\n"
+        "[AITargetTypes]\n1=E1, MTNK,Missing\n2=Missing\n3=e1,MTNK\n[AIScriptsList]\n1=S1, S2\n");
+    types.apply(targets,artLists,"rules");
+    const auto& lists=types.entries(Type::AITargetTypes);
+    check(lists.size()==3 && lists[0].id=="E1" && lists[1].id.empty() && lists[2].id=="E1,MTNK","Phobos target resolution");
+    check(types.indexOf(Type::ScriptTypes," S2").has_value(),"Phobos comma delimiter");
     Ini inheritance(p);
     inheritance.mergeBytes("[C]\n$Inherits=P,Q\n[P]\nA=1\n[Q]\nB=2\n[Loop]\n$Inherits=Loop\n");
     check(inheritance.get("C","B")=="2","second parent");

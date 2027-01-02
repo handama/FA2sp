@@ -223,8 +223,6 @@ namespace GameRules
         layer_ = layer;
         const size_t capacity = type == DialogList ? 200 : type == Houses ? 20 :
             type == ScriptTypes || type == TaskForces ? 24 : type >= AITargetTypes ? 512 : 32;
-        if (type == RadiationTypes && ini.extensionLists())
-            add(type,"Radiation",name(type),"");
         size_t slot = 0;
         for (auto& e : ini.enumerate(name(type),capacity))
         {
@@ -241,6 +239,7 @@ namespace GameRules
             case ColorAdd:
             {
                 auto& table = tables_[static_cast<size_t>(type)];
+                if (slot >= 16) break;
                 if (slot >= table.items.size()) append(type,e.key,name(type),e.key);
                 else table.items[slot] = {e.key,layer_,string(name(type)),e.key};
                 ++slot;
@@ -249,13 +248,29 @@ namespace GameRules
             case Sides: case AITriggerTypes: case Triggers: case Tags:
                 add(type,e.key,name(type),e.key);
                 break;
-            case Houses: case AITargetTypes: case AIScriptsList:
+            case AITargetTypes:
+                if (ini.extensionLists())
+                {
+                    // Phobos splits on comma only and keeps the slot even if no target resolves.
+                    string targets;
+                    split(e.value, ',', [&](string_view id) {
+                        for (auto kind : {BuildingTypes,VehicleTypes,AircraftTypes,InfantryTypes})
+                            if (auto index = indexOf(kind,id))
+                            {
+                                if (!targets.empty()) targets += ',';
+                                targets += entries(kind)[*index].id;
+                                break;
+                            }
+                    });
+                    append(type,targets,name(type),e.key);
+                    break;
+                }
+                [[fallthrough]];
+            case Houses: case AIScriptsList:
                 append(type,e.value,name(type),e.key);
                 if (type==AIScriptsList && ini.extensionLists())
                     split(e.value, ',', [&](string_view id) {
-                        auto start=id.find_first_not_of(" \t");
-                        if (start!=id.npos)
-                            add(ScriptTypes,id.substr(start,id.find_last_not_of(" \t")-start+1),name(type),e.key);
+                        add(ScriptTypes,id,name(type),e.key);
                     });
                 break;
             default:
@@ -263,6 +278,8 @@ namespace GameRules
                 break;
             }
         }
+        if (type == RadiationTypes && ini.extensionLists())
+            add(type,"Radiation",name(type),"");
         if (type==ColorAdd && slot)
         {
             auto& table=tables_[static_cast<size_t>(type)];

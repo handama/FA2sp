@@ -87,6 +87,10 @@ namespace GameRules
         bool aresOrder() const { return session_.features.aresOrder.value_or(engine()==Engine::Ares); }
         bool defaultProjectile() const { return session_.features.defaultProjectile; }
         bool extensionLists() const { return session_.features.automaticLists || engine()==Engine::Phobos; }
+        static std::string_view trimAres(std::string_view value);
+        static bool parseBool(std::string_view value, bool fallback);
+        static int parseInt(const std::string& value, int fallback, bool phobosNumbers);
+        static double parseDouble(const std::string& value, double fallback, bool phobosNumbers);
         static std::int32_t hash(std::string_view name);
 
     private:

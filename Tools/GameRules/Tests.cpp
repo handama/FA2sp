@@ -12,6 +12,28 @@ void runTests()
         if (!ok) throw runtime_error("failed: "+string(label));
         ++checks;
     };
+    for (int mask=0; mask<32; ++mask)
+    {
+        Session s{Engine::Vanilla,{}};
+        s.features.aresIni = !!(mask&1);
+        s.features.phobosNumbers = !!(mask&2);
+        s.features.aresOrder = !!(mask&4);
+        s.features.defaultProjectile = !!(mask&8);
+        s.features.aresMix = !!(mask&16);
+        Ini ini(s),art(s);
+        const string cn="\xB5\xD8\xCD\xBC";
+        ini.mergeBytes("[K]\nA=1\nB=3\nA=2\nX=$10\nY=0x10\n"+cn+"="+cn+"A"+cn+
+            "\n[Tags]\nT=0,T,B"+cn+"\n[WeaponTypes]\n0=Gun\n");
+        check(ini.get("K","A")==((mask&1)?"2":"1"),"duplicate lookup");
+        check(ini.get("K",cn)==((mask&1)?"A":cn+"A"+cn),"signed byte trim");
+        check(ini.getInt("K","X")==((mask&2)?10:16),"number preference");
+        check(ini.getDouble("K","Y")==0,"decimal prefix");
+        Registry reg;
+        reg.apply(ini,art,"rules");
+        check(reg.indexOf(Type::WeaponTypes,"Gun").has_value()==!!(mask&4),"order preference");
+        reg.scenario(ini,nullptr,true);
+        check(reg.indexOf(Type::Triggers,(mask&1)?"B":"B"+cn).has_value(),"tag reference");
+    }
     // 29 cases from the original Do_BuildingTypes probe. These are key lookups
     // in physical enumeration order, before filtering none or reusing an ID.
     string h="[BuildingTypes]\n";

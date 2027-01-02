@@ -296,10 +296,20 @@ namespace GameRules
         return s && lookup(*s, key, false);
     }
 
+    string_view Ini::trimAres(string_view value)
+    {
+        // Antares IniIndex.cpp uses signed char comparisons before copying.
+        while (!value.empty() && static_cast<signed char>(value.front()) <= 32) value.remove_prefix(1);
+        while (!value.empty() && static_cast<signed char>(value.back()) <= 32) value.remove_suffix(1);
+        return value;
+    }
+
     string Ini::resolve(Section& target, string_view key, string_view fallback,
         size_t capacity, vector<int32_t>& path)
     {
-        auto clipped = [capacity](string_view s) { return string(trim(s.substr(0, capacity-1))); };
+        auto clipped = [this, capacity](string_view s) {
+            return string(aresIni() ? trimAres(s).substr(0,capacity-1) : trim(s.substr(0,capacity-1)));
+        };
         if (auto entry = lookup(target, key, aresIni(), !path.empty()))
             return clipped(entry->value);
         if (session_.inherits() != Engine::Phobos || key == "$Inherits") return clipped(fallback);
@@ -345,7 +355,7 @@ namespace GameRules
             vector<int32_t> path;
             buffer = resolve(*s, key, fallback, capacity, path);
         }
-        else buffer = trim(fallback.substr(0,capacity-1));
+        else buffer = aresIni() ? trimAres(fallback).substr(0,capacity-1) : trim(fallback.substr(0,capacity-1));
     }
 
     string Ini::get(string_view name, string_view key, string_view fallback, size_t capacity)
@@ -357,20 +367,28 @@ namespace GameRules
 
     int Ini::getInt(string_view name, string_view key, int fallback)
     {
-        auto value = get(name,key);
+        return parseInt(get(name,key),fallback,phobosNumbers());
+    }
+
+    int Ini::parseInt(const string& value, int fallback, bool phobos)
+    {
         if (value.empty()) return fallback;
         bool dollar = value.front() == '$';
-        bool hex = dollar ? !phobosNumbers() : value.ends_with('h') || value.ends_with('H');
+        bool hex = dollar ? !phobos : value.ends_with('h') || value.ends_with('H');
         auto start = value.c_str() + (dollar ? 1 : 0);
         char* end = nullptr;
         auto result = static_cast<int32_t>(strtoul(start,&end,hex ? 16 : 10));
-        if (end == start && (hex || phobosNumbers())) return fallback;
+        if (end == start && (hex || phobos)) return fallback;
         return result;
     }
 
     bool Ini::getBool(string_view name, string_view key, bool fallback)
     {
-        auto value = get(name,key);
+        return parseBool(get(name,key),fallback);
+    }
+
+    bool Ini::parseBool(string_view value, bool fallback)
+    {
         if (!value.empty())
         {
             switch (value.front())
@@ -384,12 +402,20 @@ namespace GameRules
 
     double Ini::getDouble(string_view name, string_view key, double fallback)
     {
-        auto value = get(name,key);
+        return parseDouble(get(name,key),fallback,phobosNumbers());
+    }
+
+    double Ini::parseDouble(const string& value, double fallback, bool phobos)
+    {
+        // The game CRT only accepts a decimal prefix here, unlike modern strtof.
+        auto digits = string_view(value);
+        if (digits.starts_with('+') || digits.starts_with('-')) digits.remove_prefix(1);
+        if (digits.starts_with("0x") || digits.starts_with("0X")) return 0;
         char* end = nullptr;
         auto number = strtof(value.c_str(),&end);
         if (end == value.c_str()) return fallback;
         if (value.find('%')==string::npos) return number;
-        return phobosNumbers() ? number*0.01f : number/100.0;
+        return phobos ? number*0.01f : number/100.0;
     }
 
     vector<Entry> Ini::effective(string_view name, bool inherited)

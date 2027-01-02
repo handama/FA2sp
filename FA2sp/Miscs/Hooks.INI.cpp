@@ -157,6 +157,23 @@ ppmfc::CString CINIExt::GetValueAt(ppmfc::CString name, int index)
     return CINI::GetValueAt(name, index);
 }
 
+namespace
+{
+    bool GameValues(CINI* ini)
+    {
+        return ini == &CINI::Rules || ini == &CINI::Art || ini == &CINI::Ai ||
+            ini == &CINI::Sound || ini == &CINI::Eva || ini == &CINI::Theme ||
+            ini == &CINI::CurrentDocument;
+    }
+
+    ppmfc::CString ReadValue(CINI* ini, ppmfc::CString value)
+    {
+        if (!ExtConfigs::AresIniCompatibility || !GameValues(ini)) return value;
+        auto bytes = GameRules::Ini::trimAres(value.GetString());
+        return ppmfc::CString(std::string(bytes).c_str());
+    }
+}
+
 ppmfc::CString CINIExt::GetStringAt(ppmfc::CString name, unsigned index, ppmfc::CString fallback)
 {
     MapObjects::BeforeAccess(this, name);
@@ -178,60 +195,68 @@ ppmfc::CString* CINIExt::TryGetString(INISection* section, ppmfc::CString key)
 ppmfc::CString CINIExt::GetString(ppmfc::CString name, ppmfc::CString key, ppmfc::CString fallback)
 {
     MapObjects::BeforeAccess(this, name);
-    return CINI::GetString(name, key, fallback);
+    return ReadValue(this, CINI::GetString(name, key, fallback));
 }
 
 ppmfc::CString CINIExt::GetString(INISection* section, ppmfc::CString key, ppmfc::CString fallback)
 {
     if (!MapObjects::BeforeAccess(this, section)) return fallback;
-    return CINI::GetString(section, key, fallback);
+    return ReadValue(this, CINI::GetString(section, key, fallback));
 }
 
 int CINIExt::GetInteger(ppmfc::CString name, ppmfc::CString key, int fallback)
 {
     MapObjects::BeforeAccess(this, name);
+    if (GameValues(this)) return GameRules::Ini::parseInt(GetString(name, key, "").GetString(), fallback, ExtConfigs::PhobosNumberParsing);
     return CINI::GetInteger(name, key, fallback);
 }
 
 int CINIExt::GetInteger(INISection* section, ppmfc::CString key, int fallback)
 {
     if (!MapObjects::BeforeAccess(this, section)) return fallback;
+    if (GameValues(this)) return GameRules::Ini::parseInt(GetString(section, key, "").GetString(), fallback, ExtConfigs::PhobosNumberParsing);
     return CINI::GetInteger(section, key, fallback);
 }
 
 bool CINIExt::GetBool(ppmfc::CString name, ppmfc::CString key, bool fallback)
 {
     MapObjects::BeforeAccess(this, name);
+    if (GameValues(this)) return GameRules::Ini::parseBool(GetString(name, key, "").GetString(), fallback);
     return CINI::GetBool(name, key, fallback);
 }
 
 bool CINIExt::GetBool(INISection* section, ppmfc::CString key, bool fallback)
 {
     if (!MapObjects::BeforeAccess(this, section)) return fallback;
+    if (GameValues(this)) return GameRules::Ini::parseBool(GetString(section, key, "").GetString(), fallback);
     return CINI::GetBool(section, key, fallback);
 }
 
 float CINIExt::GetSingle(ppmfc::CString name, ppmfc::CString key, float fallback)
 {
     MapObjects::BeforeAccess(this, name);
+    if (GameValues(this)) return static_cast<float>(GameRules::Ini::parseDouble(GetString(name, key, "").GetString(), fallback, ExtConfigs::PhobosNumberParsing));
     return CINI::GetSingle(name, key, fallback);
 }
 
 float CINIExt::GetSingle(INISection* section, ppmfc::CString key, float fallback)
 {
     if (!MapObjects::BeforeAccess(this, section)) return fallback;
+    if (GameValues(this)) return static_cast<float>(GameRules::Ini::parseDouble(GetString(section, key, "").GetString(), fallback, ExtConfigs::PhobosNumberParsing));
     return CINI::GetSingle(section, key, fallback);
 }
 
 double CINIExt::GetDouble(ppmfc::CString name, ppmfc::CString key, double fallback)
 {
     MapObjects::BeforeAccess(this, name);
+    if (GameValues(this)) return GameRules::Ini::parseDouble(GetString(name, key, "").GetString(), fallback, ExtConfigs::PhobosNumberParsing);
     return CINI::GetDouble(name, key, fallback);
 }
 
 double CINIExt::GetDouble(INISection* section, ppmfc::CString key, double fallback)
 {
     if (!MapObjects::BeforeAccess(this, section)) return fallback;
+    if (GameValues(this)) return GameRules::Ini::parseDouble(GetString(section, key, "").GetString(), fallback, ExtConfigs::PhobosNumberParsing);
     return CINI::GetDouble(section, key, fallback);
 }
 

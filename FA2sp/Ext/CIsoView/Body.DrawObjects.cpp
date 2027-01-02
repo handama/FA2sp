@@ -1626,7 +1626,7 @@ static void DrawMap()
 			{
 				int result = MessageBox(CIsoView::GetInstance()->GetSafeHwnd(),
 										Translations::TranslateOrDefault("MapIncludeWarningMessage",
-																		 "This map contains include INIs. All key value pairs in the INIs will not be saved to the map, nor will be saved to the INIs.\n"
+																		 "Included values will be saved directly in the map. External files will not be modified.\n"
 																		 "If you click 'OK', this warning will no longer pop up in this map."),
 										Translations::TranslateOrDefault("Warning", "Warning"),
 										MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONEXCLAMATION);

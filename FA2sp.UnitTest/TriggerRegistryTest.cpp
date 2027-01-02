@@ -29,7 +29,7 @@ TEST(TriggerRegistryTest, VanillaMapChangesKeepBaseAndModeIndices)
     CINIOrderTracker::RecordKey(&doc, "Animations", "8");
     CINIOrderTracker::RecordKey(&doc, "Animations", "2");
     auto current = [&]() -> const GameRules::Registry& {
-        return tables.ForMap(Snapshot(doc, nullptr, true, true));
+        return tables.ForMap(Snapshot(doc, true, true));
     };
     EXPECT_EQ(current().indexOf(Type::Animations, "First"), 0u);
     EXPECT_EQ(current().indexOf(Type::Animations, "Second"), 1u);
@@ -53,12 +53,10 @@ TEST(TriggerRegistryTest, VanillaMapChangesKeepBaseAndModeIndices)
 
 TEST(TriggerRegistryTest, ExtensionsAndIncludedMapEntries)
 {
-    CINIExt doc, included;
-    doc.WriteString("#include", "1", "more.ini");
+    CINIExt doc;
     doc.WriteString("Animations", "1", "Included");
-    included.WriteString("Animations", "1", "Included");
-    const auto snapshot = Snapshot(doc, &included, true, true);
-    EXPECT_EQ(snapshot.find("1=Included"), std::string::npos);
+    const auto snapshot = Snapshot(doc, true, true);
+    EXPECT_NE(snapshot.find("1=Included"), std::string::npos);
     Tables ares({Engine::Ares, "", "rules", "art", "", 0}, Read);
     ASSERT_TRUE(ares.Initialize());
     const auto& a = ares.ForMap(snapshot);
@@ -69,7 +67,6 @@ TEST(TriggerRegistryTest, ExtensionsAndIncludedMapEntries)
     ASSERT_TRUE(phobos.Initialize());
     EXPECT_EQ(phobos.ForMap("[$Include]\n1=more.ini\n").indexOf(Type::Animations, "Included"), 2u);
     CINIOrderTracker::Clear(&doc);
-    CINIOrderTracker::Clear(&included);
 }
 
 TEST(TriggerRegistryTest, ResolveEveryEngineSectionIncludingCustomParameters)

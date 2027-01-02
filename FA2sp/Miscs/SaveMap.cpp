@@ -269,27 +269,6 @@ bool SaveMapExt::SaveMapSilent(FString filepath, bool panic)
     return false;
 }
 
-std::unique_ptr<CINIExt, GameUniqueDeleter<CINIExt>> SaveMapExt::LoadIncludedEntries(CINI* pINI)
-{
-    const char* includeSection = ExtConfigs::IncludeType ? "$Include" : "#include";
-    auto pInclude = pINI->GetSection(includeSection);
-
-    std::unique_ptr<CINIExt, GameUniqueDeleter<CINIExt>> includeIni;
-    if (pInclude && ExtConfigs::AllowIncludes)
-    {
-        includeIni = MakeGameUnique<CINIExt>();
-        FString buffer = " \n";
-
-        std::vector<std::pair<ppmfc::CString, ppmfc::CString>> currentIncludeInis;
-
-        CINIOrderTracker::VisitEntries(pINI, includeSection, pInclude, ExtConfigs::SaveMap_AdaptiveSorting,
-            [&](const auto& key, const auto& value) { currentIncludeInis.emplace_back(key, value); }, false);
-        includeIni->LoadINIExt((uint8_t*)buffer.data(), buffer.length(), nullptr, true, true, true, &currentIncludeInis);
-    }
-
-    return includeIni;
-}
-
 bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, int previewOption, bool showDialog, bool panic)
 {
     MapObjects::BeforeDocument(pINI);
@@ -729,11 +708,8 @@ bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, 
                 oss << comments;
             }
 
-            auto includeIni = panic ? nullptr : LoadIncludedEntries(pINI);
-
-            auto saveSection = [&oss, &includeIni, pINI](INISection* pSection, const FString& sectionName)
+            auto saveSection = [&oss, pINI](INISection* pSection, const FString& sectionName)
             {
-                auto* included = includeIni ? includeIni->GetSection(sectionName) : nullptr;
                 const auto front = CMapDataExt::MapFrontlineComments.find(sectionName);
                 const auto inLine = CMapDataExt::MapInlineComments.find(sectionName);
                 bool wroteSection = false;
@@ -786,15 +762,6 @@ bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, 
 
                 auto writeEntry = [&](const ppmfc::CString& key, const ppmfc::CString& value)
                 {
-                    if (pINI == &CINI::CurrentDocument && TriggerRegistry::IsInherited(sectionName,key,value)) return;
-                    if (included)
-                    {
-                        auto& keys = included->GetEntities();
-                        auto itr = keys.find(key);
-                        if (itr != keys.end() && itr->second == value)
-                            return;
-                    }
-
                     writeSectionHeaderOnce();
                     if (front != CMapDataExt::MapFrontlineComments.end())
                         if (const auto it = front->second.find(key); it != front->second.end())

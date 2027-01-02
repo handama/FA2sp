@@ -50,8 +50,7 @@ namespace TriggerRegistry
         if (!input->map) return &tables->ForMap({});
         auto& doc = CINIExt::CurrentDocument();
         if (type != GameRules::Type::OverlayTypes) MapObjects::BeforeDocument(&doc);
-        auto included = SaveMapExt::LoadIncludedEntries(&doc);
-        return &tables->ForMap(Snapshot(doc, included.get(), ExtConfigs::SaveMap_PreserveINISorting,
+        return &tables->ForMap(Snapshot(doc, ExtConfigs::SaveMap_PreserveINISorting,
             ExtConfigs::SaveMap_AdaptiveSorting));
     }
     catch (const std::exception& e)

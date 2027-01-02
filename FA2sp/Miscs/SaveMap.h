@@ -15,7 +15,6 @@ class SaveMapExt
 private:
     static UINT_PTR Timer;
 public:
-    static std::unique_ptr<CINIExt, GameUniqueDeleter<CINIExt>> LoadIncludedEntries(CINI* pINI);
     static bool SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, int previewOption, bool showDialog, bool panic);
     static bool SaveMapSilent(FString filepath, bool panic = false);
     static void ResetTimer();

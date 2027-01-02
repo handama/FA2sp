@@ -457,7 +457,7 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
     {
         if (this == &CurrentDocument)
         {
-            TriggerRegistry::inheritedMap.clear();
+            INIIncludes::MapINIWarn = false;
             for (const char* name : MapObjects::Sections) MapObjects::AfterAccess(this, name);
             Logic::Active().ImportAll();
         }
@@ -541,15 +541,15 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
         for (const auto& section : ini.physical())
         {
             const auto& name = section.name;
-            if (name.empty() || (parentIncludeInis && name == directive) ||
+            if (name.empty() || ((parentIncludeInis || (this == &CurrentDocument && ExtConfigs::AllowIncludes)) && name == directive) ||
                 !LoadedSections.insert(name.c_str()).second) continue;
             ParsedSection target{this,AddOrGetSection(name.c_str()),name.c_str()};
             const bool phobos = this == &CurrentDocument && features.inherit==GameRules::Engine::Phobos &&
                 ini.exists(name,"$Inherits");
             for (auto& entry : ini.effective(name))
             {
-                if (phobos && !ini.exists(name,entry.key))
-                    TriggerRegistry::inheritedMap[name][entry.key] = entry.value;
+                // Editable maps store the decoded entries exactly once.
+                if (phobos && entry.key=="$Inherits") continue;
                 target.Put(entry.key.c_str(),entry.value.c_str());
             }
         }

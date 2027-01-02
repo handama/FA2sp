@@ -3450,7 +3450,7 @@ namespace LuaFunctions
 
 		int OverlayCount = Variables::RulesMap.ParseIndicies("OverlayTypes", true).size();
 		int limit = (ExtConfigs::ExtOverlays || CMapDataExt::NewINIFormat >= 5) ? 0xFFFF : 0xFF;
-		if (overlay >= limit || (overlay < 0 && overlayData < 0))
+		if (overlay >= limit || overlay >= OverlayCount || (overlay < 0 && overlayData < 0))
 		{
 			std::ostringstream oss;
 			oss << "Invalid Overlay: " << overlay;
@@ -3473,10 +3473,10 @@ namespace LuaFunctions
 		if (overlay < 0)
 			overlay = ovr;
 		if (overlayData < 0)
-			overlayData = ovr == limit ? 0 : ovrd;
+			overlayData = ovr == 0xFFFF ? 0 : ovrd;
 		
 		pExt->SetNewOverlayAt(pos, overlay);
-		pExt->SetOverlayDataAt(pos, overlayData);
+		pExt->SetNewOverlayDataAt(pos, static_cast<BYTE>(overlayData), false);
 	}
 
 	static void remove_overlay(int y, int x)

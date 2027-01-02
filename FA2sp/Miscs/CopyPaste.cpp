@@ -464,14 +464,12 @@ void CopyPaste::Paste(int X, int Y, int nBaseHeight, MyClipboardData* data, size
 
         auto& pCellExt = CMapDataExt::CellDataExts[nCellIndex];
 
-        if (CIsoViewExt::PasteOverlays)
+        if (CIsoViewExt::PasteOverlays &&
+            (cell.Overlay == 0xFFFF || cell.Overlay < 0xFF || ExtConfigs::ExtOverlays || CMapDataExt::NewINIFormat >= 5))
         {
-            CMapData::Instance->DeleteTiberium(std::min(pCellExt.NewOverlay, (word)0xFF), pCell->OverlayData);
-            pCell->Overlay = std::min(cell.Overlay, (word)0xff);
-            pCellExt.NewOverlay = cell.Overlay;
-            pCell->OverlayData = cell.OverlayData;
-            CMapDataExt::NewOverlay[Y + offset_y + (X + offset_x) * CMapDataExt::X_PLUS_Y_LIMIT] = cell.Overlay;
-            CMapData::Instance->AddTiberium(std::min(pCellExt.NewOverlay, (word)0xFF), pCell->OverlayData);
+            auto map = CMapDataExt::GetExtension();
+            map->SetNewOverlayAt(nCellIndex, cell.Overlay, false);
+            map->SetNewOverlayDataAt(nCellIndex, cell.OverlayData, false);
         }
         if (CIsoViewExt::PasteGround)
         {

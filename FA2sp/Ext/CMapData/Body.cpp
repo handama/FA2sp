@@ -1895,13 +1895,15 @@ void CMapDataExt::UpdateGeometricAnnotation()
 
 void CMapDataExt::SetNewOverlayAt(int x, int y, WORD ovr, bool smoothOre)
 {
-	if (ovr >= 0xFF && !ExtConfigs::ExtOverlays && NewINIFormat < 5)
-		ovr = 0xFFFF;
+	// Only the explicit empty sentinel may clear an existing overlay.
+	if (ovr >= 0xFF && ovr != 0xFFFF && !ExtConfigs::ExtOverlays && NewINIFormat < 5)
+		return;
+	if (x < 0 || y < 0 || x >= X_PLUS_Y_LIMIT || y >= X_PLUS_Y_LIMIT) return;
 
 	int dwPos = GetCoordIndex(x, y);
 	int olyPos = y + x * X_PLUS_Y_LIMIT;
 
-	if (olyPos > X_PLUS_Y_LIMIT * X_PLUS_Y_LIMIT || dwPos > CellDataCount) return;
+	if (dwPos < 0 || dwPos >= CellDataCount || olyPos >= NewOverlay.size() || olyPos >= NewOverlayData.size()) return;
 
 	auto& ovrl = CellDataExts[dwPos].NewOverlay;
 	auto& ovrld = CellDatas[dwPos].OverlayData;
@@ -1942,7 +1944,8 @@ void CMapDataExt::SetNewOverlayAt(int pos, WORD ovr, bool smoothOre)
 void CMapDataExt::SetNewOverlayDataAt(int x, int y, byte ovrd, bool smoothOre)
 {
 	int pos = GetCoordIndex(x, y);
-	if (y + x * X_PLUS_Y_LIMIT > X_PLUS_Y_LIMIT * X_PLUS_Y_LIMIT || pos >= CellDataCount) return;
+	if (x < 0 || y < 0 || x >= X_PLUS_Y_LIMIT || y >= X_PLUS_Y_LIMIT || pos < 0 || pos >= CellDataCount ||
+		y + x * X_PLUS_Y_LIMIT >= NewOverlayData.size()) return;
 
 	auto ovrl = GetOverlayAt(pos);
 	auto ovrld = GetOverlayDataAt(pos);

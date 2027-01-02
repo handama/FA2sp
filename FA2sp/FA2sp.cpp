@@ -650,14 +650,6 @@ void FA2sp::ExtConfigsInitialize()
 		ExtConfigs::PhobosNumberParsing = !legacyAres && (ExtConfigs::AllowIncludes || ExtConfigs::AllowInherits);
 		WritePrivateProfileStringA("Options", "PhobosNumberParsing", ExtConfigs::PhobosNumberParsing ? "yes" : "no", path.c_str());
 	}
-	if (fa2.GetString("Options", "AresIniCompatibility").IsEmpty() &&
-		((missing("AresIniCompatibility") && legacyAres) ||
-		fa2.GetBool("Options", "ExtendedValidationAres", CINI::FAData->GetBool("ExtConfigs", "ExtendedValidationAres"))))
-	{
-		auto prompt = Translations::TranslateOrDefault("Options.AresIniMigration", "Enable Ares INI lookup, trimming and length checks? Select No to use YR rules.");
-		ExtConfigs::AresIniCompatibility = MessageBoxA(nullptr, prompt, "FA2sp", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES;
-		WritePrivateProfileStringA("Options", "AresIniCompatibility", ExtConfigs::AresIniCompatibility ? "yes" : "no", path.c_str());
-	}
 
 	CINIExt::SetKeepSectionSorting(ExtConfigs::SaveMap_PreserveINISorting);
 	CINIExt::SetAdaptiveSorting(ExtConfigs::SaveMap_AdaptiveSorting);

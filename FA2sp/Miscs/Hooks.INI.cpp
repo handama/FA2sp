@@ -177,7 +177,7 @@ namespace
 ppmfc::CString CINIExt::GetStringAt(ppmfc::CString name, unsigned index, ppmfc::CString fallback)
 {
     MapObjects::BeforeAccess(this, name);
-    return CINI::GetStringAt(name, index, fallback);
+    return ReadValue(this, CINI::GetStringAt(name, index, fallback));
 }
 
 ppmfc::CString* CINIExt::TryGetString(ppmfc::CString name, ppmfc::CString key)

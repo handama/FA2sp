@@ -68,14 +68,32 @@ bool MultimapHelper::KeyExists(ppmfc::CString pSection, ppmfc::CString pKey)
     return false;
 }
 
+namespace
+{
+    bool GameLayers(const std::vector<CINI*>& sources)
+    {
+        if (sources.empty()) return false;
+        auto first = sources.front();
+        return first == &CINI::Rules || first == &CINI::Art || first == &CINI::Ai ||
+            first == &CINI::Sound || first == &CINI::Eva || first == &CINI::Theme ||
+            first == &CINI::CurrentDocument;
+    }
+}
+
 ppmfc::CString MultimapHelper::GetString(ppmfc::CString pSection, ppmfc::CString pKey, ppmfc::CString pDefault)
 {
     auto const pResult = TryGetString(pSection, pKey);
+    if (ExtConfigs::AresIniCompatibility && GameLayers(data))
+    {
+        auto bytes = GameRules::Ini::trimAres((pResult ? *pResult : pDefault).GetString());
+        return ppmfc::CString(std::string(bytes).c_str());
+    }
     return pResult ? *pResult : pDefault;
 }
 
 int MultimapHelper::GetInteger(ppmfc::CString pSection, ppmfc::CString pKey, int nDefault) {
     ppmfc::CString&& pStr = this->GetString(pSection, pKey, "");
+    if (GameLayers(data)) return GameRules::Ini::parseInt(pStr.GetString(), nDefault, ExtConfigs::PhobosNumberParsing);
     int ret = 0;
     if (sscanf_s(pStr, "%d", &ret) == 1)
         return ret;
@@ -85,6 +103,7 @@ int MultimapHelper::GetInteger(ppmfc::CString pSection, ppmfc::CString pKey, int
 float MultimapHelper::GetSingle(ppmfc::CString pSection, ppmfc::CString pKey, float nDefault)
 {
     ppmfc::CString&& pStr = this->GetString(pSection, pKey, "");
+    if (GameLayers(data)) return static_cast<float>(GameRules::Ini::parseDouble(pStr.GetString(), nDefault, ExtConfigs::PhobosNumberParsing));
     float ret = 0.0f;
     if (sscanf_s(pStr, "%f", &ret) == 1)
     {
@@ -97,6 +116,7 @@ float MultimapHelper::GetSingle(ppmfc::CString pSection, ppmfc::CString pKey, fl
 
 bool MultimapHelper::GetBool(ppmfc::CString pSection, ppmfc::CString pKey, bool nDefault) {
     ppmfc::CString&& pStr = this->GetString(pSection, pKey, "");
+    if (GameLayers(data)) return GameRules::Ini::parseBool(pStr.GetString(), nDefault);
     switch (toupper(static_cast<unsigned char>(*pStr)))
     {
     case '1':

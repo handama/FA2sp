@@ -205,3 +205,29 @@ TEST(TriggerRegistryTest, OverlayLookupKeepsFirstIdAndBothLayersWithSameKey)
     EXPECT_STREQ(combined.GetValueAt("OverlayTypes",2),"Fence");
     TestOverlayRules=TestOverlayMap=nullptr;
 }
+
+TEST(TriggerRegistryTest, GameLayersReadRawValuesWithoutChangingTheirKeys)
+{
+    const bool savedAres = ExtConfigs::AresIniCompatibility;
+    const bool savedPhobos = ExtConfigs::PhobosNumberParsing;
+    CINIExt local;
+    const char* key = "\xB5\xD8\xCD\xBC";
+    local.WriteString("FA2Test", key, "0,T,B\xB5\xD8\xCD\xBC");
+    local.WriteString("FA2Test", "Hex", "$10");
+    local.WriteString("FA2Test", "Float", "0x10");
+    MultimapHelper game{&CINI::Rules,&local};
+    MultimapHelper editor{&local};
+    for (bool ares : {false,true})
+        for (bool phobos : {false,true})
+        {
+            ExtConfigs::AresIniCompatibility = ares;
+            ExtConfigs::PhobosNumberParsing = phobos;
+            EXPECT_STREQ(game.GetString("FA2Test",key),ares ? "0,T,B" : "0,T,B\xB5\xD8\xCD\xBC");
+            EXPECT_STREQ(editor.GetString("FA2Test",key),"0,T,B\xB5\xD8\xCD\xBC");
+            EXPECT_EQ(game.GetInteger("FA2Test","Hex"),phobos ? 10 : 16);
+            EXPECT_EQ(game.GetSingle("FA2Test","Float"),0.0f);
+        }
+    ExtConfigs::AresIniCompatibility = savedAres;
+    ExtConfigs::PhobosNumberParsing = savedPhobos;
+    CINIOrderTracker::Clear(&local);
+}

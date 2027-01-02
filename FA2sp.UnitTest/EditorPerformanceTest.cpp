@@ -28,6 +28,7 @@ namespace
 
     struct IncludeTest : testing::Test
     {
+        bool aresIni = ExtConfigs::AresIniCompatibility;
         bool allowIncludes = ExtConfigs::AllowIncludes;
         bool includeType = ExtConfigs::IncludeType;
         bool allowInherits = ExtConfigs::AllowInherits;
@@ -45,6 +46,7 @@ namespace
 
         void TearDown() override
         {
+            ExtConfigs::AresIniCompatibility = aresIni;
             ExtConfigs::AllowIncludes = allowIncludes;
             ExtConfigs::IncludeType = includeType;
             ExtConfigs::AllowInherits = allowInherits;
@@ -858,6 +860,7 @@ TEST(MinimapObjectsTest, MatchesSeparatePassesForEverySlotAndCombinationOfObject
 
 TEST_F(IncludeTest, ParsedSectionHandlesMixedLineEndingsAndDuplicates)
 {
+    ExtConfigs::AresIniCompatibility = true;
     ExtConfigs::AllowPlusEqual = true;
     for (bool keys : {false, true})
         for (bool sections : {false, true})
@@ -876,8 +879,23 @@ TEST_F(IncludeTest, ParsedSectionHandlesMixedLineEndingsAndDuplicates)
         }
 }
 
+TEST_F(IncludeTest, IncludeSyntaxDoesNotSelectDuplicateLookup)
+{
+    for (bool enabled : {false,true})
+        for (bool phobos : {false,true})
+            for (bool ares : {false,true})
+            {
+                ExtConfigs::AllowIncludes = enabled;
+                ExtConfigs::IncludeType = phobos;
+                ExtConfigs::AresIniCompatibility = ares;
+                Load("[Types]\nA=first\nB=middle\nA=last\n");
+                EXPECT_STREQ(data.GetString("Types","A"), ares ? "last" : "first");
+            }
+}
+
 TEST_F(IncludeTest, DuplicateSectionUsesAresLookupWinner)
 {
+    ExtConfigs::AresIniCompatibility = true;
     Load("[Types]\nZ=old\nA=test\n[Types]\nExtra=visible\n[Other]\nName=last\n");
     EXPECT_EQ(Keys(), (std::vector<std::string>{"Extra"}));
     EXPECT_STREQ(data.GetString("Types","Extra"),"visible");

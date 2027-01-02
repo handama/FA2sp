@@ -332,6 +332,10 @@ namespace GameRules
             if (pos >= items.size()) add(Tiberiums,e.value,"Tiberiums",e.key);
             fields(ini,pos < items.size() ? items[pos].id : e.value,Animations,"Debris*");
         }
+        // Phobos B48 creates MasterDetonationBullet after the initial rules pass.
+        // Ordinary FindOrMake skips the sentinel name, so this allocation is explicit.
+        if (layer=="rules" && ini.defaultProjectile() && !indexOf(Projectiles,"<none>"))
+            append(Projectiles,"<none>","MasterDetonationBullet","");
     }
 
     void Registry::scenario(Ini& map, Ini* ai, bool multiplayer)

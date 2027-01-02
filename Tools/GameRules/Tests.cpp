@@ -31,6 +31,11 @@ void runTests()
         Registry reg;
         reg.apply(ini,art,"rules");
         check(reg.indexOf(Type::WeaponTypes,"Gun").has_value()==!!(mask&4),"order preference");
+        check(reg.indexOf(Type::Projectiles,"<none>").has_value()==!!(mask&8),"master projectile");
+        Ini map(s);
+        map.mergeBytes("[VehicleTypes]\n0=Tank\n[Tank]\nPrimary=Gun\n[Gun]\nProjectile=MapBullet\n");
+        reg.apply(map,art,"map");
+        check(reg.indexOf(Type::Projectiles,"MapBullet")==size_t(!!(mask&8)),"map projectile index");
         reg.scenario(ini,nullptr,true);
         check(reg.indexOf(Type::Triggers,(mask&1)?"B":"B"+cn).has_value(),"tag reference");
     }

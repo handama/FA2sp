@@ -407,6 +407,13 @@ void ExtraWindow::LoadParams(VirtualComboBoxEx& vcb, FString idx, CNewTrigger* i
                                     addIndex(entry.id);
                                 return;
                             }
+                            // An editor-sorted substitute would silently change the stored ID.
+                            if (TriggerRegistry::ParseSource(loadFrom.c_str()))
+                            {
+                                vcb.AddString(Translations::TranslateOrDefault("RegistryUnavailable",
+                                    "Type registry unavailable. Keep the original numeric value."));
+                                return;
+                            }
                         }
                     }
                     // FAData and unrecognized extension lists keep their configured source order.

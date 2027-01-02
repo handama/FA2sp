@@ -41,7 +41,7 @@ namespace TriggerRegistry
             auto next = std::make_unique<Tables>(profile, Read);
             if (!next->Initialize())
             {
-                Logger::Error("GameRules: could not load source %s, using editor lists.\n", std::string(loadFrom).c_str());
+                Logger::Error("GameRules: could not load source %s, retaining numeric parameter.\n", std::string(loadFrom).c_str());
                 return nullptr;
             }
             tables = std::move(next);

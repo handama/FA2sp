@@ -109,10 +109,13 @@ void runTests();
 int main(int argc, char** argv) try
 {
     if (argc==2 && string(argv[1])=="test") { runTests(); return 0; }
-    if (argc < 3) throw runtime_error("Replay V|A|P inspect [plus-counter]");
+    if (argc < 3) throw runtime_error("Replay V|A|P|P48 inspect [plus-counter]");
     string mode(argv[1]);
+    const bool b48=mode=="P48";
+    if (b48) mode="P";
     if (mode!="V" && mode!="A" && mode!="P") throw runtime_error("unknown engine");
     Session session{mode=="A" ? Engine::Ares : mode=="P" ? Engine::Phobos : Engine::Vanilla, loose};
+    session.features.defaultProjectile=b48;
     if (string(argv[2])=="inspect")
     {
         if (argc>3) session.nextPlus=stoul(argv[3]);
@@ -125,6 +128,7 @@ int main(int argc, char** argv) try
             argc>5 && string(argv[5])!="-" ? argv[5] : "", 0, false,
             argc>7 && string(argv[7])!="-" ? argv[7] : "",
             "soundmd.ini", "evamd.ini", "thememd.ini"};
+        profile.features=session.features;
         if (string(argv[2])=="source")
         {
             profile.input=TriggerRegistry::ParseSource(argc>5 ? argv[5] : "rules");

@@ -15,8 +15,16 @@ namespace AssetLookup
     {
         using Clock = std::chrono::steady_clock;
 
+        struct Timing
+        {
+            Clock::duration elapsed{};
+            unsigned calls = 0;
+            double Ms() const { return std::chrono::duration<double, std::milli>(elapsed).count(); }
+        };
+
         struct Statistics
         {
+            Timing timings[static_cast<int>(Work::Count)]{};
             unsigned requests = 0, hits = 0, byteHits = 0, probes = 0, failedProbes = 0;
             unsigned skipped = 0, listed = 0;
             unsigned sources[static_cast<int>(Source::Missing) + 1]{};
@@ -98,7 +106,7 @@ namespace AssetLookup
             {
                 if (!depth || --depth != 0)
                     return;
-                if (label && stats.requests)
+                if (label)
                 {
                     const auto ms = std::chrono::duration<double, std::milli>(Clock::now() - stats.start);
                     const auto& s = stats.sources;
@@ -109,6 +117,13 @@ namespace AssetLookup
                         stats.hits, stats.byteHits, stats.listed, stats.probes, stats.failedProbes,
                         stats.skipped, std::to_string(stats.readBytes), std::to_string(stats.copiedBytes),
                         s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8]);
+                    const auto& [probe, read, shp, compose, voxel, bitmap, tree, object] = stats.timings;
+                    Logger::Debug("[Perf] %s (exclusive ms/calls) probe=%.3f/%u read=%.3f/%u "
+                        "shpDecode=%.3f/%u compose=%.3f/%u voxel=%.3f/%u "
+                        "bitmap=%.3f/%u treeItem=%.3f/%u objectLoad=%.3f/%u\n",
+                        label, probe.Ms(), probe.calls, read.Ms(), read.calls, shp.Ms(), shp.calls,
+                        compose.Ms(), compose.calls, voxel.Ms(), voxel.calls, bitmap.Ms(), bitmap.calls,
+                        tree.Ms(), tree.calls, object.Ms(), object.calls);
                 }
                 label = nullptr;
                 locations.clear();
@@ -135,6 +150,7 @@ namespace AssetLookup
         };
 
         thread_local LookupState state;
+        thread_local WorkTimer* activeTimer = nullptr;
 
         void CheckTheater()
         {
@@ -313,6 +329,7 @@ namespace AssetLookup
         Location Probe(const char* path, int mix, bool fullName)
         {
             ++state.stats.requests;
+            WorkTimer timer(Work::Probe);
             auto loc = Find(path, false, mix, fullName, nullptr, true);
             ++state.stats.sources[static_cast<int>(loc.source)];
             return loc;
@@ -320,6 +337,7 @@ namespace AssetLookup
 
         void* Read(const std::string& path, DWORD* length, bool editor, bool useCache)
         {
+            WorkTimer timer(Work::Read);
             CheckTheater();
             ++state.stats.requests;
             const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -358,9 +376,43 @@ namespace AssetLookup
         }
     }
 
+    Clock::duration CompletedWork()
+    {
+        Clock::duration sum{};
+        for (const auto& timing : state.stats.timings)
+            sum += timing.elapsed;
+        return sum;
+    }
+
+    WorkTimer::WorkTimer(Work kind) : work(state.label ? kind : Work::Count)
+    {
+        if (work == Work::Count)
+            return;
+        // Pause the outer scope so e.g. a thumbnail read is not also charged to tree insertion.
+        start = Clock::now();
+        parent = activeTimer;
+        if (parent)
+            state.stats.timings[static_cast<int>(parent->work)].elapsed += start - parent->start;
+        activeTimer = this;
+    }
+
+    WorkTimer::~WorkTimer()
+    {
+        if (work == Work::Count)
+            return;
+        auto& timing = state.stats.timings[static_cast<int>(work)];
+        const auto end = Clock::now();
+        timing.elapsed += end - start;
+        activeTimer = parent;
+        if (parent)
+            parent->start = end;
+        ++timing.calls;
+    }
+
     bool ReadLocated(const std::string& name, bool editor, std::string& bytes, std::string& path, std::string& archive)
     {
         ReadBuffer buffer;
+        WorkTimer timer(Work::Read);
         // Reuse the directory listing within this batch, never a cached byte buffer.
         ++state.stats.requests;
         auto loc = Find(name, editor, -114, false, &buffer, true);

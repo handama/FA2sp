@@ -170,6 +170,7 @@ static void EnsureThumbnailDirectory()
 HTREEITEM CViewObjectsExt::InsertString(const char* pString, DWORD dwItemData,
     HTREEITEM hParent, HTREEITEM hInsertAfter, const char* pOriString)
 {
+    AssetLookup::WorkTimer timer(AssetLookup::Work::TreeItem);
     AddedItemCount++;
     auto item =  this->GetTreeCtrl().InsertItem(TVIF_TEXT | TVIF_PARAM, pString, 0, 0, 0, 0, dwItemData, hParent, hInsertAfter);
     
@@ -445,26 +446,6 @@ static ppmfc::CString GetFirstValidRandomObject(INISection* pSection)
     return {};
 }
 
-int CViewObjectsExt::PropagateFirstNonZeroIcon(HTREEITEM hItem)
-{
-    if (!hItem) return 0;
-    auto& tree = this->GetTreeCtrl();
-
-    int image = 0, selected = 0;
-    tree.GetItemImage(hItem, image, selected);
-
-    for (HTREEITEM child = tree.GetChildItem(hItem); child; child = tree.GetNextSiblingItem(child))
-    {
-        const int childIcon = PropagateFirstNonZeroIcon(child);
-        if (!image && childIcon)
-        {
-            image = childIcon;
-            tree.SetItemImage(hItem, image, image);
-        }
-    }
-    return image;
-}
-
 void CViewObjectsExt::Redraw()
 {
     // first loading is before rules loaded
@@ -477,6 +458,18 @@ void CViewObjectsExt::Redraw()
 
     const auto start = std::chrono::steady_clock::now();
     AssetLookup::Batch assets("Object browser");
+    // Record only time outside the existing asset, tree item and object load timers.
+    auto untracked = [] { return std::chrono::steady_clock::now() - AssetLookup::CompletedWork(); };
+    auto previous = untracked();
+    std::string phases;
+    auto finish = [&](const char* name) {
+        const auto now = untracked();
+        const auto ms = std::chrono::duration<double, std::milli>(now - previous);
+        char field[64];
+        sprintf_s(field, " %s=%.2f", name, ms.count());
+        phases += field;
+        previous = now;
+    };
     g_InsideRedraw = true;
     const auto hTree = this->GetTreeCtrl().GetSafeHwnd();
     const bool redraw = (::GetWindowLong(hTree, GWL_STYLE) & WS_VISIBLE) != 0;
@@ -515,22 +508,35 @@ void CViewObjectsExt::Redraw()
         }
     }
 
+    finish("setup");
     AddedItemCount = 0;
     for (auto& root : ExtNodes)
         root = NULL;
     this->GetTreeCtrl().DeleteAllItems();
+    finish("clear");
 
     Redraw_Initialize();
+    finish("Initialize");
     Redraw_MainList();
+    finish("MainList");
     Redraw_Ground();
+    finish("Ground");
     Redraw_Owner();
+    finish("Owner");
     Redraw_Infantry();
+    finish("Infantry");
     Redraw_Vehicle();
+    finish("Vehicle");
     Redraw_Aircraft();
+    finish("Aircraft");
     Redraw_Building();
+    finish("Building");
     Redraw_Terrain();
+    finish("Terrain");
     Redraw_Smudge();
+    finish("Smudge");
     Redraw_Overlay();
+    finish("Overlay");
     Redraw_Waypoint();
     Redraw_Celltag();
     Redraw_Basenode();
@@ -541,43 +547,44 @@ void CViewObjectsExt::Redraw()
     //Redraw_InfantrySubCell(); // we do not need this any more!
     Redraw_ViewObjectInfo();
     Redraw_MultiSelection();
+    finish("tools");
     Redraw_ConnectedTile(this);
+    finish("ConnectedTile");
 
-    if (ExtConfigs::TreeViewCameo_Display)
-    {
-        HTREEITEM hItem = this->GetTreeCtrl().GetRootItem();
-        while (hItem)
-        {
-            PropagateFirstNonZeroIcon(hItem);
-            hItem = this->GetTreeCtrl().GetNextSiblingItem(hItem);
-        }
-    }
-
+    SnapshotTreeState(true);
+    finish("snapshot");
     g_ThumbnailIndices.clear();
+    finish("releaseIcons");
+    if (redraw)
+        ::SendMessage(hTree, WM_SETREDRAW, TRUE, 0);
+    finish("enableRedraw");
     if (redraw)
     {
-        ::SendMessage(hTree, WM_SETREDRAW, TRUE, 0);
         ::InvalidateRect(hTree, nullptr, TRUE);
     }
     const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
     Logger::Raw("[CViewObjectsExt] Redraw TreeView_ViewObjects done. %d labels loaded. %.2f ms.\n",
         AddedItemCount, elapsed.count());
 
+    finish("restore");
     // must be here to load after tile view refresh
     if (CTerrainGenerator::GetHandle())
     {
         ::SendMessage(CTerrainGenerator::GetHandle(), 114514, 0, 0);
     }
+    finish("generator");
     if (CTileManager::GetHandle())
     {
         ::SendMessage(CTileManager::GetHandle(), 114514, 0, 0);
     }
+    finish("tileManager");
     if (CObjectSearch::GetHandle())
     {
         ::SendMessage(CObjectSearch::GetHandle(), 114515, 0, 0);
         ::SendMessage(CObjectSearch::GetHandle(), 114514, 0, 0);
     }
 
+    finish("objectSearch");
     if (!Initialized)
     {
 		CRect rcFrame;
@@ -644,41 +651,62 @@ void CViewObjectsExt::Redraw()
 		Initialized = true;
 	}
 
+    finish("layout");
     g_InsideRedraw = false;
-    SnapshotTreeState();
     if (!SearchText.IsEmpty())
         RebuildTreeFromState();
+    finish("filter");
+    Logger::Debug("[Perf] Browser remaining (ms)%s\n", phases.c_str());
 }
 
-void CViewObjectsExt::SnapshotTreeState()
+void CViewObjectsExt::SnapshotTreeState(bool propagateIcons)
 {
     g_TreeState.clear();
     auto& tree = this->GetTreeCtrl();
     const bool withImage = ExtConfigs::TreeViewCameo_Display;
 
-    std::function<int(HTREEITEM, int, int)> rec = [&](HTREEITEM h, int parentIdx, int extIndex) -> int
+    // Preserve control order for filtering. Finish each child's icon before
+    // selecting the first nonzero icon for its parent.
+    auto visit = [&](auto&& self, HTREEITEM h, int parentIdx, int extIndex) -> int
     {
-        int idx = (int)g_TreeState.size();
+        char text[256]{};
+        TVITEM item{};
+        item.hItem = h;
+        item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_CHILDREN;
+        if (withImage)
+            item.mask |= TVIF_IMAGE;
+        item.pszText = text;
+        item.cchTextMax = static_cast<int>(sizeof(text));
+        if (!tree.GetItem(&item))
+            return 0;
+
+        const int idx = static_cast<int>(g_TreeState.size());
         TreeStateItem st;
         st.parent = parentIdx;
         st.extIndex = extIndex;
-        st.text = FString((const char*)tree.GetItemText(h));
-        st.data = tree.GetItemData(h);
-        if (withImage)
-        {
-            int image = 0, selected = 0;
-            tree.GetItemImage(h, image, selected);
-            st.image = image;
-        }
+        st.data = static_cast<DWORD_PTR>(item.lParam);
+        st.image = withImage ? item.iImage : -1;
+        // Let MFC grow the buffer for long translated labels.
+        if (strlen(item.pszText) >= sizeof(text) - 1)
+            st.text = FString((const char*)tree.GetItemText(h));
+        else
+            st.text = item.pszText;
         g_TreeState.push_back(std::move(st));
 
-        HTREEITEM hChild = tree.GetChildItem(h);
-        while (hChild)
+        if (item.cChildren)
         {
-            rec(hChild, idx, -1);
-            hChild = tree.GetNextSiblingItem(hChild);
+            for (auto child = tree.GetChildItem(h); child; child = tree.GetNextSiblingItem(child))
+            {
+                const int icon = self(self, child, idx, -1);
+                // Recursion can reallocate g_TreeState. Keep only the index.
+                if (propagateIcons && withImage && !g_TreeState[idx].image && icon)
+                {
+                    tree.SetItemImage(h, icon, icon);
+                    g_TreeState[idx].image = icon;
+                }
+            }
         }
-        return idx;
+        return g_TreeState[idx].image;
     };
 
     HTREEITEM hRoot = tree.GetRootItem();
@@ -693,7 +721,7 @@ void CViewObjectsExt::SnapshotTreeState()
                 break;
             }
         }
-        rec(hRoot, -1, extIndex);
+        visit(visit, hRoot, -1, extIndex);
         hRoot = tree.GetNextSiblingItem(hRoot);
     }
 }

@@ -552,6 +552,7 @@ private:
 	MixLoader() = default;
 	~MixLoader() { Clear(); }
 
+	int OpenNested(uint32_t id, int parent, int* parentIndex);
 	bool SeekFile64(FILE* f, int64_t offset);
 
 	std::vector<MixFile> mixFiles;

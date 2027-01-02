@@ -1,3 +1,4 @@
+#include "../Ext/CLoading/AssetLookup.h"
 #include "VoxelDrawer.h"
 #include "../Ext/CLoading/Body.h"
 
@@ -69,6 +70,7 @@ static bool ReadVoxelFrame(unsigned int nIndex, unsigned char*& pBuffer, int& wi
 bool VoxelDrawer::GetImageData(unsigned int nFacing, unsigned char*& pBuffer, int& width,
     int& height, int& x, int& y, const int F, const int L, const int H, bool Shadow, int fireAngle, bool mainBody, int slopeIndex)
 {
+    AssetLookup::WorkTimer timer(AssetLookup::Work::Voxel);
     const unsigned int nIndex = ExtConfigs::ExtFacings ? nFacing : nFacing * 4;
     if (!CncImgYRPrepareVXLCache(nIndex, F, L, H, fireAngle, mainBody && !ExtConfigs::InGameDisplay_Shadow_OnGround, slopeIndex))
         return false;
@@ -78,6 +80,7 @@ bool VoxelDrawer::GetImageData(unsigned int nFacing, unsigned char*& pBuffer, in
 bool VoxelDrawer::GetImageAndShadow(unsigned int facing, unsigned char*& image, VoxelRectangle& rect,
     unsigned char*& shadow, VoxelRectangle& shadowRect, bool mainBody, int fireAngle, int slopeIndex)
 {
+    AssetLookup::WorkTimer timer(AssetLookup::Work::Voxel);
     const unsigned int index = ExtConfigs::ExtFacings ? facing : facing * 4;
     const bool vanilla = !ExtConfigs::InGameDisplay_Shadow_OnGround;
     if (!CncImgYRPrepareVXLCache(index, 0, 0, 0, fireAngle, vanilla, slopeIndex) ||

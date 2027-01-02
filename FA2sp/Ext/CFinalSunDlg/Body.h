@@ -334,9 +334,7 @@ private:
     void Redraw_MultiSelection();
     void Redraw_Annotation();
 
-    int PropagateFirstNonZeroIcon(HTREEITEM hItem);
-
-    void SnapshotTreeState();
+    void SnapshotTreeState(bool propagateIcons = false);
     void RebuildTreeFromState();
 
 public:

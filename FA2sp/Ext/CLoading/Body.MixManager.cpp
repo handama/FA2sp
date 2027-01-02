@@ -629,47 +629,37 @@ int MixLoader::LoadMixFile(const std::string& path, int* parentIndex)
     }
 
     auto name = std::filesystem::path(path).filename().string();
-    uint32_t id = GetFileID(name);
-    for (size_t i = 0; i < mixFiles.size(); ++i) {
-        auto& mf = mixFiles[i];
-        for (const auto& e : mf.entries) {
-            if (e.id == id) {
-                if (parentIndex) *parentIndex = i;
-                if (LoadNestedMix(mf, e))
-                    return mixFiles.size();
-                else
-                    return 0;
-            }
-        }
-    }
-
-    return 0;
+    return OpenNested(GetFileID(name), -1, parentIndex);
 }
 
 int MixLoader::LoadMixFile(const std::string& path, int specificParent)
 {
-    specificParent--;
-    if (specificParent < 0 && std::filesystem::exists(path)) {
-        if (LoadTopMix(path))
-            return mixFiles.size();
-        else
-            return 0;
-    }
+    if (specificParent <= 0)
+        return std::filesystem::exists(path) && LoadTopMix(path) ? static_cast<int>(mixFiles.size()) : 0;
+    if (specificParent > static_cast<int>(mixFiles.size()))
+        return 0;
 
     auto name = std::filesystem::path(path).filename().string();
-    uint32_t id = GetFileID(name);
-    if (specificParent >= 0 && specificParent < (int)mixFiles.size()) {
-        auto& mf = mixFiles[specificParent];
-        for (const auto& e : mf.entries) {
-            if (e.id == id) {
-                if (LoadNestedMix(mf, e))
-                    return mixFiles.size();
-                else
-                    return 0;
-            }
-        }
-    }
+    return OpenNested(GetFileID(name), specificParent - 1, nullptr);
+}
 
+int MixLoader::OpenNested(uint32_t id, int parent, int* parentIndex)
+{
+    // During initialization search in registration order, before theater filtering.
+    const auto it = fileMap.find(id);
+    if (it == fileMap.end())
+        return 0;
+
+    for (const auto candidate : it->second)
+    {
+        const int index = static_cast<int>(candidate.mixIndex);
+        if (parent >= 0 && index != parent)
+            continue;
+        if (parentIndex)
+            *parentIndex = index;
+        auto& mix = mixFiles[index];
+        return LoadNestedMix(mix, mix.entries[candidate.entryIndex]) ? static_cast<int>(mixFiles.size()) : 0;
+    }
     return 0;
 }
 

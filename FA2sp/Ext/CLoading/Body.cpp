@@ -144,6 +144,7 @@ bool CLoadingExt::VisibleMix(int index)
 
 bool CLoadingExt::InitMixFilesFix()
 {
+	ScopedTimer timer("MIX initialization");
 	HasMdFile = true;
 	CLoadingExt::Ra2dotMixes.clear();
 	TheaterMixes.clear();

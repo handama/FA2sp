@@ -10,6 +10,9 @@
 #include <sstream>
 #include <stdexcept>
 
+template<class T> concept CanApplyMapGenJob = requires { &T::Apply; };
+static_assert(!CanApplyMapGenJob<MapGenPublication>);
+
 namespace
 {
     using Cell = MapGenCell;
@@ -250,6 +253,43 @@ TEST(MapGenCurveTest, RejectsMissingOrOverlappingPieceCoverage)
     EXPECT_THROW(MapGenCurveIndex{}.Add("META1 2 1 1 1 8 1 1 1 8 shore 0 2 2 1 8 2 8", map), std::runtime_error);
 }
 
+TEST(MapGenCurveTest, BindsSurveyToPriorCurveAndVerifiedRedraw)
+{
+    MapGenSelection map(8, 8);
+    map.ForEach([&](int x, int y) { map.At(x, y).selected = true; });
+    const std::string guide = " CURVE1 0 2 8 1 1 1 8 2 3 1 8 1 8 2";
+    const auto prior = ReadMapGenCurve("shore 0 1 1 1 8" + guide, map);
+    const std::string scope = "NG_SCOPE1 1 1 8 1 1 8 2 1 8 2 8 1 3 8\n";
+    const std::string seal = "NG_SEAL1 2 1 8 0 0 0 2 8 72 1 0 shore 0 1 1 2 8" + guide + "\n";
+    const MapGenRedrawReceipt receipt(scope + seal, map, prior);
+    MapGenRequest request;
+    request.selected = receipt.Mask();
+    EXPECT_EQ(request.selected.size(), 2u);
+    EXPECT_TRUE(receipt.Trace().cells.contains({8, 2}));
+    const auto target = GetMapGenTarget(request, 8, 8, 0, 0, 0, 0);
+    GeneratedMap result;
+    result.stride = 16;
+    result.cells.resize(256);
+    result.cells[8 * 16 + 1] = {0};
+    result.cells[8 * 16 + 2] = {72, 1};
+    EXPECT_NO_THROW(receipt.Check(result, target));
+    ++result.cells[8 * 16 + 2].sub;
+    EXPECT_THROW(receipt.Check(result, target), std::runtime_error);
+    const auto reject = [&](const std::string& text) {
+        EXPECT_THROW((void)MapGenRedrawReceipt(text, map, prior), std::runtime_error);
+    };
+    reject(seal);
+    reject(scope);
+    reject(scope + scope + seal);
+    reject(scope + seal + seal);
+    reject("NG_SCOPE1 1 2 8 1 2 8 2 1 8 2 8 0\n" + seal);
+    reject("NG_SCOPE1 1 1 8 1 1 8 1 1 8 1 2 8\n" + seal); // Only grading at the new frame.
+    reject(scope + "NG_SEAL1 2 1 8 0 0 0 4 8 72 1 0 shore 0 1 1 4 8" + guide);
+    reject(scope + seal.substr(0, seal.find("CURVE1")) + "CURVE1 0 2 8 1 1 1 8 2 3 1 8 1 8 3");
+    map.At(8, 2).heightOnly = true;
+    reject(scope + seal);
+}
+
 TEST(MapGenCurveTest, LimitsArtworkReplacementToUnoccupiedAuthorizedGround)
 {
     MapGenSelection map(3, 4);
@@ -273,6 +313,10 @@ TEST(MapGenCurveTest, LimitsArtworkReplacementToUnoccupiedAuthorizedGround)
     replacement = {0};
     EXPECT_FALSE(original.Accepts(replacement));
     EXPECT_NO_THROW(validate());
+    original.heightOnly = true;
+    EXPECT_FALSE(original.Accepts({72, 0, 1}));
+    EXPECT_THROW(validate(), std::runtime_error);
+    original.heightOnly = false;
     result.cells[4 + 7 * 2].level = 1; // Hole inside the bounding rectangle.
     EXPECT_THROW(validate(), std::runtime_error);
     result.cells[4 + 7 * 2].level = 0;

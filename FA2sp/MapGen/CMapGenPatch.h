@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
+#include <optional>
+#include <map>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
@@ -115,7 +118,7 @@ struct MapGenSelection
         {
             // A start can follow the plateau without losing its original surface.
             if (heightOnly)
-                return Editable() && tile == result.tile && !result.sub && result.overlay < 0
+                return Editable() && tile == result.tile && !sub && !result.sub && result.overlay < 0
                     && result.level >= 0 && result.level <= MapGenMaxEditorLevel;
             if (CanPlaceObjects()) return true;
             if (ordinarySlope && Editable() && !sub)
@@ -226,10 +229,10 @@ private:
 
 MapGenSelection CaptureMapGenSelection(const MapGenTarget& target, bool curve = false);
 
-inline std::set<MapCoord> ReadMapGenMask(std::istream& input, const MapGenSelection& map)
+inline std::set<MapCoord> ReadMapGenMask(std::istream& input, const MapGenSelection& map, bool optional = false)
 {
     int count;
-    if (!(input >> count) || count <= 0)
+    if (!(input >> count) || count < (optional ? 0 : 1))
         throw std::runtime_error("invalid_curve_cell_count");
     std::set<MapCoord> cells;
     for (int i = 0; i < count; ++i)
@@ -565,13 +568,144 @@ inline void ValidateMapGenRedraw(const GeneratedMap& result, const MapGenSelecti
         if (cell.overlay != overlay || (overlay >= 0 && cell.overlayData != old.overlayData))
             throw std::runtime_error(MapGenPatchLocation("curve_changes_overlay", x, y));
         if (old.tile == cell.tile && old.sub == cell.sub && old.level == cell.level) return;
-        if (!target.Contains(x, y) || !old.Editable() || old.occupied)
+        if (!target.Contains(x, y) || !old.Editable() || old.occupied || old.heightOnly)
             throw std::runtime_error(MapGenPatchLocation("curve_changes_protected_cell", x, y));
         changed = true;
     });
     if (!changed) throw std::runtime_error("curve_unchanged");
 }
 
-MapGenError ApplyGeneratedMap(const GeneratedMap& generator, const MapGenTarget& target,
-                              const MapGenSelection* selection, std::string* failureDetail,
-                              MapGenCurve* redraw = nullptr, const MapGenCurve* previous = nullptr);
+// The host keeps the survey and the accepted delta on the child pipe.
+// A result file can veto publication but cannot enlarge this receipt.
+class MapGenRedrawReceipt final
+{
+    std::map<MapCoord, MapGenCell> frames;
+    MapGenCurve trace;
+    static std::vector<int> Guide(const MapGenCurve& curve)
+    {
+        const auto tag = curve.reference.find("CURVE1");
+        if (tag == std::string::npos) throw std::runtime_error("missing_curve_guide");
+        std::istringstream in(curve.reference.substr(tag + 6));
+        std::vector<int> values;
+        while (!(in >> std::ws).eof())
+        {
+            int field;
+            if (!(in >> field)) throw std::runtime_error("invalid_curve_guide");
+            values.push_back(field);
+        }
+        // Datum, count, two four-field sockets, then the original stations.
+        if (values.size() < 10 || values[1] < 2 || (values.size() - 10) % 2 ||
+            (values.size() - 10) / 2 != size_t(values[1]))
+            throw std::runtime_error("incomplete_curve_guide");
+        return values;
+    }
+public:
+    MapGenRedrawReceipt(const std::string& output, const MapGenSelection& map, const MapGenCurve& prior)
+    {
+        std::istringstream lines(output);
+        std::string line;
+        std::set<MapCoord> released, permit, margins;
+        bool opened = false, closed = false;
+        while (std::getline(lines, line))
+        {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.starts_with("NG_SCOPE1 "))
+            {
+                std::istringstream in(line.substr(10));
+                if (opened || ReadMapGenMask(in, map) != prior.cells)
+                    throw std::runtime_error("foreign_curve_scope");
+                released = ReadMapGenMask(in, map);
+                permit = ReadMapGenMask(in, map);
+                margins = ReadMapGenMask(in, map, true);
+                if (!(in >> std::ws).eof()) throw std::runtime_error("invalid_curve_scope");
+                for (const auto& p : released)
+                    if (!prior.cells.contains(p) || !permit.contains(p))
+                        throw std::runtime_error("foreign_curve_release");
+                opened = true;
+            }
+            else if (line.starts_with("NG_SEAL1 "))
+            {
+                std::istringstream in(line.substr(9));
+                int count;
+                if (!opened || closed || !(in >> count) || count <= 0)
+                    throw std::runtime_error("invalid_curve_seal");
+                for (int i = 0; i < count; ++i)
+                {
+                    MapCoord p;
+                    MapGenCell cell;
+                    if (!(in >> p.Y >> p.X >> cell.tile >> cell.sub >> cell.level)
+                        || (!permit.contains(p) && !margins.contains(p))
+                        || (prior.cells.contains(p) && !released.contains(p))
+                        || !frames.emplace(p, cell).second)
+                        throw std::runtime_error("curve_outside_survey");
+                    const auto& old = map.At(p.X, p.Y);
+                    if (!old.Editable() || old.occupied || old.heightOnly || old.playerStart)
+                        throw std::runtime_error("curve_protected_frame");
+                }
+                std::string reference;
+                std::getline(in >> std::ws, reference);
+                trace = ReadMapGenCurve(std::move(reference), map);
+                const auto baseline = Guide(trace);
+                if (trace.family != prior.family || trace.closed != prior.closed ||
+                    (!prior.reference.starts_with("RANGE1 ") && Guide(prior) != baseline))
+                    throw std::runtime_error("curve_identity_changed");
+                for (const auto& p : prior.cells)
+                    if (released.contains(p) ? !frames.contains(p) : !trace.cells.contains(p))
+                        throw std::runtime_error("incomplete_curve_release");
+                for (const auto& p : trace.cells)
+                    if (!(prior.cells.contains(p) && !released.contains(p)) &&
+                        (!permit.contains(p) || !frames.contains(p)))
+                        throw std::runtime_error("curve_outside_native_permit");
+                closed = true;
+            }
+        }
+        if (!closed) throw std::runtime_error("missing_curve_receipt");
+    }
+    MapGenCurve Trace() const { return trace; }
+    std::set<MapCoord> Mask() const
+    {
+        std::set<MapCoord> cells;
+        for (const auto& row : frames) cells.insert(row.first);
+        return cells;
+    }
+    void Check(const GeneratedMap& result, const MapGenTarget& target) const
+    {
+        if (!target.mask || target.mask->size() != frames.size())
+            throw std::runtime_error("curve_mask_mismatch");
+        for (const auto& [p, expected] : frames)
+        {
+            const auto& cell = result.cells.at(p.Y + p.X * result.stride);
+            if (!target.Contains(p.X, p.Y) || cell.tile != expected.tile || cell.sub != expected.sub ||
+                cell.level != expected.level)
+                throw std::runtime_error(MapGenPatchLocation("curve_receipt_mismatch", p.X, p.Y));
+        }
+    }
+};
+
+// Only the two generator commands can consume a completed job. A decoded
+// GeneratedMap remains useful for inspection but grants no editor access.
+class MapGenPublication final
+{
+public:
+    static MapGenError Run(const MapGenRequest&, int, int, int, int, std::string*);
+    static MapGenError RunCurve(MapGenCurve&, std::optional<MapCoord>, int, unsigned,
+                                std::string*, MapGenCurvePick = MapGenCurvePick::Whole);
+private:
+    // The only constructor runs the command. Bind the scope, original
+    // snapshot, curve and decoded result for the entire transaction.
+    struct Completed final
+    {
+        const std::shared_ptr<const MapGenSelection> original;
+        const std::optional<MapGenCurve> previous;
+        const std::optional<MapGenRedrawReceipt> receipt;
+        const GeneratedMap result;
+        const MapGenRequest request;
+        const MapGenTarget target;
+        Completed(const std::filesystem::path&, std::shared_ptr<const MapGenSelection>,
+                  MapGenRequest, int width, int height, MapGenTarget,
+                  const MapGenCurve* = nullptr, int wave = 0);
+        Completed(const Completed&) = delete;
+        Completed& operator=(const Completed&) = delete;
+    };
+    static MapGenError Apply(const Completed&, std::string*, MapGenCurve* = nullptr);
+};

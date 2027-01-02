@@ -102,7 +102,7 @@ namespace
         return fs::path(module).parent_path() / "NewGeneratorCli.exe";
     }
 
-    void Generate(const fs::path& path, const std::string& args, const fs::path& exe = GeneratorPath())
+    std::string Generate(const fs::path& path, const std::string& args, const fs::path& exe = GeneratorPath())
     {
         auto command = NewGeneratorCommand(args);
         SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
@@ -138,8 +138,16 @@ namespace
         CloseHandle(process.hProcess);
         if (result)
         {
+            // Keep the potentially large coordinate records out of the error dialog.
+            std::istringstream lines(message);
+            std::string line;
+            message.clear();
+            while (std::getline(lines, line))
+                if (!line.starts_with("NG_SCOPE1 ") && !line.starts_with("NG_SEAL1 ") &&
+                    !line.empty() && line != "\r") message += line + "\n";
             throw std::runtime_error(message.empty() ? "NewGenerator exit code " + std::to_string(result) : message);
         }
+        return message;
     }
 
     MapGenError CheckMap(std::string* failureDetail)
@@ -235,112 +243,129 @@ namespace
     // worker in a DLL static destructor while the loader lock is held.
     CurveSession* session = nullptr;
 
-    MapGenError RunCurve(MapGenCurve& curve, std::optional<MapCoord> click,
+}
+
+MapGenPublication::Completed::Completed(const std::filesystem::path& path,
+    std::shared_ptr<const MapGenSelection> snapshot, MapGenRequest req, int width, int height,
+    MapGenTarget area, const MapGenCurve* source, int wave)
+    : original(std::move(snapshot)),
+      previous(source ? std::optional<MapGenCurve>(*source) : std::nullopt),
+      receipt([&]() -> std::optional<MapGenRedrawReceipt> {
+          if (!original || (previous && (req.wholeMap || !previous->snapshot || *previous->snapshot != *original)))
+              throw std::runtime_error("stale_generator_request");
+          if (!req.wholeMap) WriteSelection(path, *original);
+          auto args = NewGeneratorArguments(req, width, height);
+          if (previous)
+          {
+              WriteAsset(path / "reference.tsv", previous->reference);
+              args += " --redraw-receipt 1 --redraw-curve " + std::to_string(std::clamp(wave, -100, 100));
+          }
+          const auto output = Generate(path, args);
+          if (!previous) return std::nullopt;
+          return MapGenRedrawReceipt(output, *original, *previous);
+      }()),
+      result([&] {
+          std::ifstream file(path / "result.yrm");
+          return NewGeneratorImport::ReadResult(file, width + height);
+      }()),
+      request([&] {
+          if (receipt) req.selected = receipt->Mask();
+          return req;
+      }()),
+      target(GetMapGenTarget(request, width, height, area.left, area.top, area.right, area.bottom))
+{
+}
+
+MapGenError MapGenPublication::RunCurve(MapGenCurve& curve, std::optional<MapCoord> click,
                          int wave, unsigned seed, std::string* failureDetail,
-                         MapGenCurvePick mode = MapGenCurvePick::Whole)
+                         MapGenCurvePick mode)
+{
+    if (const auto error = CheckMap(failureDetail); error != MapGenError::None)
     {
-        if (const auto error = CheckMap(failureDetail); error != MapGenError::None)
+        curve = {};
+        return error;
+    }
+    VEHGuard guard(false);
+    try
+    {
+        const auto size = CMapData::Instance->Size;
+        const int stride = size.Width + size.Height;
+        const auto selection = CaptureCurveMap(stride);
+        if (!click && MapGenCurveHasStart(curve, *selection))
         {
-            curve = {};
-            return error;
+            return MapGenError::PlayerStartBlocked;
         }
-        VEHGuard guard(false);
-        try
+        if (!click && (!curve.snapshot || *selection != *curve.snapshot || curve.reference.empty()))
         {
-            const auto size = CMapData::Instance->Size;
-            const int stride = size.Width + size.Height;
-            const auto selection = CaptureCurveMap(stride);
-            if (!click && MapGenCurveHasStart(curve, *selection))
+            if (failureDetail) *failureDetail = "curve_selection_stale";
+            return MapGenError::PatchRejected;
+        }
+        if (click && !selection->Contains(click->X, click->Y) && mode != MapGenCurvePick::Extend)
+            throw std::runtime_error("invalid_curve_click");
+        if (session && !session->Current())
+            CMapGenBridge::ReleaseCurveIndex();
+        if (!session && mode != MapGenCurvePick::Whole) session = new CurveSession;
+        if (session)
+        {
+            try
             {
-                return MapGenError::PlayerStartBlocked;
+                if (click) session->Prepare(selection, size.Width, size.Height);
+                const auto& index = session->pending.get();
+                if (click)
+                {
+                    const auto result = index.Pick(*click, mode, curve);
+                    if (failureDetail && result == MapGenError::GenFailed)
+                        *failureDetail = "point is not on a complete ordinary curve piece";
+                    if (failureDetail && result == MapGenError::PatchRejected)
+                        *failureDetail = "curve_selection_stale";
+                    return result;
+                }
             }
-            if (!click && (!curve.snapshot || *selection != *curve.snapshot || curve.reference.empty()))
+            catch (const std::exception&)
             {
-                if (failureDetail) *failureDetail = "curve_selection_stale";
-                return MapGenError::PatchRejected;
-            }
-            if (click && !selection->Contains(click->X, click->Y) && mode != MapGenCurvePick::Extend)
-                throw std::runtime_error("invalid_curve_click");
-            if (session && !session->Current())
+                // An unavailable index must not disable single-curve tracing.
                 CMapGenBridge::ReleaseCurveIndex();
-            if (!session && mode != MapGenCurvePick::Whole) session = new CurveSession;
-            if (session)
-            {
-                try
-                {
-                    if (click) session->Prepare(selection, size.Width, size.Height);
-                    const auto& index = session->pending.get();
-                    if (click)
-                    {
-                        const auto result = index.Pick(*click, mode, curve);
-                        if (failureDetail && result == MapGenError::GenFailed)
-                            *failureDetail = "point is not on a complete ordinary curve piece";
-                        if (failureDetail && result == MapGenError::PatchRejected)
-                            *failureDetail = "curve_selection_stale";
-                        return result;
-                    }
-                }
-                catch (const std::exception&)
-                {
-                    // An unavailable index must not disable single-curve tracing.
-                    CMapGenBridge::ReleaseCurveIndex();
-                    if (mode != MapGenCurvePick::Whole) throw;
-                }
+                if (mode != MapGenCurvePick::Whole) throw;
             }
-            std::optional<Job> fallback;
-            const Job& job = session ? session->job : fallback.emplace();
-            if (fallback) ExportAssets(job.path);
-            for (const auto* file : {"curve.tsv", "allowed.tsv", "result.yrm", "reference.tsv"})
-                fs::remove(job.path / file);
+        }
+        std::optional<Job> fallback;
+        const Job& job = session ? session->job : fallback.emplace();
+        if (fallback) ExportAssets(job.path);
+        for (const auto* file : {"curve.tsv", "allowed.tsv", "result.yrm", "reference.tsv"})
+            fs::remove(job.path / file);
+        MapGenRequest request;
+        request.seed = seed;
+        request.withTech = false;
+        MapGenCurve next;
+        if (click)
+        {
             WriteSelection(job.path, *selection);
-            MapGenRequest request;
-            request.seed = seed;
-            request.withTech = false;
             auto args = NewGeneratorArguments(request, size.Width, size.Height);
-            if (click)
-            {
-                args += " --trace-curve " + std::to_string(click->Y) + "," + std::to_string(click->X);
-            }
-            else
-            {
-                WriteAsset(job.path / "reference.tsv", curve.reference);
-                args += " --redraw-curve " + std::to_string(std::clamp(wave, -100, 100));
-            }
+            args += " --trace-curve " + std::to_string(click->Y) + "," + std::to_string(click->X);
             Generate(job.path, args);
             std::ifstream input(job.path / "curve.tsv", std::ios::binary);
             std::ostringstream reference;
             reference << input.rdbuf();
-            auto next = ReadMapGenCurve(reference.str(), *selection);
+            next = ReadMapGenCurve(reference.str(), *selection);
             if (MapGenCurveHasStart(next, *selection)) return MapGenError::PlayerStartBlocked;
-            if (click)
-            {
-                if (!next.cells.contains(*click)) throw std::runtime_error("curve_misses_click");
-                next.snapshot = selection;
-            }
-            else
-            {
-                if (next.family != curve.family || next.closed != curve.closed)
-                    throw std::runtime_error("curve_identity_changed");
-                std::ifstream allowed(job.path / "allowed.tsv");
-                request.selected = ReadMapGenMask(allowed, *selection);
-                if (!(allowed >> std::ws).eof()) throw std::runtime_error("invalid_curve_mask");
-                const auto target = GetMapGenTarget(request, size.Width, size.Height, 0, 0, 0, 0);
-                std::ifstream result(job.path / "result.yrm");
-                const auto map = NewGeneratorImport::ReadResult(result, stride);
-                next.historySession = curve.historySession;
-                const auto error = ApplyGeneratedMap(map, target, selection.get(), failureDetail, &next, &curve);
-                if (error != MapGenError::None) return error;
-            }
-            curve = std::move(next);
-            return MapGenError::None;
+            if (!next.cells.contains(*click)) throw std::runtime_error("curve_misses_click");
+            next.snapshot = selection;
         }
-        catch (const std::exception& ex)
+        else
         {
-            if (failureDetail) *failureDetail = ex.what();
-            if (std::string_view(ex.what()).find("curve_player_start_blocked") != std::string_view::npos)
-                return MapGenError::PlayerStartBlocked;
-            return MapGenError::GenFailed;
+            const Completed completed(job.path, selection, request, size.Width, size.Height, {}, &curve, wave);
+            const auto error = Apply(completed, failureDetail, &next);
+            if (error != MapGenError::None) return error;
         }
+        curve = std::move(next);
+        return MapGenError::None;
+    }
+    catch (const std::exception& ex)
+    {
+        if (failureDetail) *failureDetail = ex.what();
+        if (std::string_view(ex.what()).find("curve_player_start_blocked") != std::string_view::npos)
+            return MapGenError::PlayerStartBlocked;
+        return MapGenError::GenFailed;
     }
 }
 
@@ -372,27 +397,33 @@ void CMapGenBridge::ReleaseCurveIndex()
 MapGenError CMapGenBridge::TraceCurve(MapCoord click, MapGenCurve& curve, std::string* failureDetail)
 {
     curve = {};
-    return RunCurve(curve, click, 0, 0, failureDetail);
+    return MapGenPublication::RunCurve(curve, click, 0, 0, failureDetail);
 }
 
 MapGenError CMapGenBridge::BeginCurveRange(MapCoord click, MapGenCurve& curve, std::string* failureDetail)
 {
-    return RunCurve(curve, click, 0, 0, failureDetail, MapGenCurvePick::Begin);
+    return MapGenPublication::RunCurve(curve, click, 0, 0, failureDetail, MapGenCurvePick::Begin);
 }
 
 MapGenError CMapGenBridge::FinishCurveRange(MapCoord click, MapGenCurve& curve, std::string* failureDetail)
 {
-    return RunCurve(curve, click, 0, 0, failureDetail, MapGenCurvePick::Extend);
+    return MapGenPublication::RunCurve(curve, click, 0, 0, failureDetail, MapGenCurvePick::Extend);
 }
 
 MapGenError CMapGenBridge::RedrawCurve(MapGenCurve& curve, int wave, unsigned seed, std::string* failureDetail)
 {
-    return RunCurve(curve, std::nullopt, wave, seed, failureDetail);
+    return MapGenPublication::RunCurve(curve, std::nullopt, wave, seed, failureDetail);
 }
 
 MapGenError CMapGenBridge::Run(const MapGenRequest& req,
                                int ax1, int ay1, int ax2, int ay2,
                                std::string* failureDetail)
+{
+    return MapGenPublication::Run(req, ax1, ay1, ax2, ay2, failureDetail);
+}
+
+MapGenError MapGenPublication::Run(const MapGenRequest& req, int ax1, int ay1, int ax2, int ay2,
+                                   std::string* failureDetail)
 {
     if (const auto error = CheckMap(failureDetail); error != MapGenError::None)
         return error;
@@ -403,21 +434,12 @@ MapGenError CMapGenBridge::Run(const MapGenRequest& req,
     try
     {
         const auto target = GetMapGenTarget(req, mapWidth, mapHeight, ax1, ay1, ax2, ay2);
-        std::optional<MapGenSelection> selection;
+        const auto original = std::make_shared<const MapGenSelection>(CaptureMapGenSelection(target));
+        if (!req.wholeMap && !original->HasEditableCells()) return MapGenError::None;
         Job job;
-        if (!req.wholeMap)
-        {
-            selection.emplace(CaptureMapGenSelection(target));
-            if (!selection->HasEditableCells())
-                return MapGenError::None;
-            WriteSelection(job.path, *selection);
-        }
-        const auto args = NewGeneratorArguments(req, mapWidth, mapHeight);
         ExportAssets(job.path);
-        Generate(job.path, args);
-        std::ifstream output(job.path / "result.yrm");
-        const auto map = NewGeneratorImport::ReadResult(output, mapWidth + mapHeight);
-        return ApplyGeneratedMap(map, target, selection ? &*selection : nullptr, failureDetail);
+        const Completed completed(job.path, original, req, mapWidth, mapHeight, target);
+        return Apply(completed, failureDetail);
     }
     catch (const std::exception& ex)
     {

@@ -434,15 +434,28 @@ bool CMapGenBridge::RestoreCurve(const HistoryRecord* record, bool redo, MapGenC
     }
 }
 
-MapGenError ApplyGeneratedMap(const GeneratedMap& generator, const MapGenTarget& target,
-                              const MapGenSelection* selection, std::string* failureDetail, MapGenCurve* redraw, const MapGenCurve* previous)
+MapGenError MapGenPublication::Apply(const Completed& job, std::string* failureDetail, MapGenCurve* redraw)
 {
+    const auto& original = *job.original;
+    const auto& target = job.target;
+    const auto& generator = job.result;
+    const auto& previous = job.previous;
+    const auto& receipt = job.receipt;
+    const bool wholeMap = job.request.wholeMap;
     auto& map = *CMapDataExt::GetExtension();
     const auto fail = [&](MapGenError error, const std::string& reason) {
         if (failureDetail)
             *failureDetail = reason;
         return error;
     };
+    const int last = map.Size.Width + map.Size.Height - 1;
+    const MapGenTarget all{1, 1, last, last};
+    if ((redraw != nullptr) != previous.has_value() || (redraw != nullptr) != receipt.has_value() ||
+        (wholeMap && (redraw || target.mask)) ||
+        CaptureMapGenSelection(redraw ? all : target, redraw != nullptr) != original)
+        return fail(MapGenError::PatchRejected, "stale_generator_request");
+
+    const auto* selection = wholeMap ? nullptr : &original;
     MapPatch patch{target, selection};
     std::string reason;
     if (redraw)
@@ -450,6 +463,10 @@ MapGenError ApplyGeneratedMap(const GeneratedMap& generator, const MapGenTarget&
         if (!selection) return fail(MapGenError::PatchRejected, "missing_curve_snapshot");
         try
         {
+            *redraw = receipt->Trace();
+            if (MapGenCurveHasStart(*redraw, original)) return MapGenError::PlayerStartBlocked;
+            redraw->historySession = previous->historySession;
+            receipt->Check(generator, target);
             ValidateMapGenRedraw(generator, *selection, target);
         }
         catch (const std::exception& ex)
@@ -533,7 +550,8 @@ MapGenError ApplyGeneratedMap(const GeneratedMap& generator, const MapGenTarget&
             std::vector<BYTE> mask(map.CellDataCount);
             for (const auto& edit : patch.cells)
                 if (const auto& old = patch.selection->At(edit.x, edit.y);
-                    !old.heightOnly && (redraw || !old.tile || old.painted || old.ordinarySlope))
+                    !old.heightOnly && (redraw ? !redraw->cells.contains({edit.x, edit.y})
+                                                : !old.tile || old.painted || old.ordinarySlope))
                     mask[edit.index] = 1;
             CMapDataExt::SmoothLAT(mask);
             CMapDataExt::SmoothWater(mask);
@@ -558,9 +576,18 @@ MapGenError ApplyGeneratedMap(const GeneratedMap& generator, const MapGenTarget&
         {
             // Snapshot after local LAT and water normalization, while rollback
             // is still possible if the effective edit disappeared.
-            const int last = map.Size.Width + map.Size.Height - 1;
             redraw->snapshot = std::make_shared<MapGenSelection>(
                 CaptureMapGenSelection({1, 1, last, last}, true));
+            selection->ForEach([&](int x, int y) {
+                const auto& before = selection->At(x, y);
+                const auto& after = redraw->snapshot->At(x, y);
+                if (!target.Contains(x, y) && before != after)
+                    throw std::runtime_error(MapGenPatchLocation("curve_finish_outside_scope", x, y));
+                if (!redraw->cells.contains({x, y})) return;
+                const auto& sealed = generator.cells.at(y + x * generator.stride);
+                if (after.tile != sealed.tile || after.sub != sealed.sub || after.level != sealed.level)
+                    throw std::runtime_error(MapGenPatchLocation("curve_finish_changed_native_frame", x, y));
+            });
             if (*redraw->snapshot == *selection)
                 reason = "curve_unchanged";
         }

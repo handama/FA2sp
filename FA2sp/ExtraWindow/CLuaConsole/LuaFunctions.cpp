@@ -3448,7 +3448,7 @@ namespace LuaFunctions
 		if (!CMapData::Instance->IsCoordInMap(x, y))
 			return;
 
-		int OverlayCount = Variables::RulesMap.ParseIndicies("OverlayTypes").size();
+		int OverlayCount = Variables::RulesMap.ParseIndicies("OverlayTypes", true).size();
 		int limit = (ExtConfigs::ExtOverlays || CMapDataExt::NewINIFormat >= 5) ? 0xFFFF : 0xFF;
 		if (overlay >= limit || (overlay < 0 && overlayData < 0))
 		{

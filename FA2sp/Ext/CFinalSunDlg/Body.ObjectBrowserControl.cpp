@@ -1005,10 +1005,14 @@ void CViewObjectsExt::Redraw_Initialize()
 
     auto loadIgnore = [](const char* pTypeName, bool isOverlay = false)
     {
-        auto&& section = Variables::RulesMap.GetSection(pTypeName);
-        for (auto& itr : section)
-            if (Variables::RulesMap.GetBool(itr.second, isOverlay ?  "FA2IgnoreOverlay" : "FA2Ignore", false))
-                isOverlay ? IgnoreOverlaySet.insert(itr.second) : IgnoreSet.insert(itr.second);
+        if (isOverlay)
+        {
+            for (const auto& id : Variables::RulesMap.ParseIndicies(pTypeName, true))
+                if (Variables::RulesMap.GetBool(id, "FA2IgnoreOverlay", false)) IgnoreOverlaySet.insert(id);
+            return;
+        }
+        for (auto& itr : Variables::RulesMap.GetSection(pTypeName))
+            if (Variables::RulesMap.GetBool(itr.second, "FA2Ignore", false)) IgnoreSet.insert(itr.second);
     };
 
     loadIgnore("BuildingTypes");
@@ -2779,9 +2783,6 @@ void CViewObjectsExt::Redraw_Overlay()
                 nodes[translation] = { this->InsertTranslatedString(translation, -1, hOverlay), contains };
         }
     }
-    if (Variables::RulesMap.GetSection("OverlayTypes").empty())
-        return;
-
     const auto& overlays = Variables::RulesMap.ParseIndicies("OverlayTypes", true);
     int indexWall = Wall;
     CViewObjectsExt::WallDamageStages.clear();
@@ -4673,7 +4674,7 @@ bool CViewObjectsExt::UpdateEngine(int nData)
                 "Set overlay manually");
 
             bool enableExtOverlay = CMapDataExt::NewINIFormat >= 5
-                || (ExtConfigs::ExtOverlays && Variables::RulesMap.ParseIndicies("OverlayTypes").size() >= 255);
+                || (ExtConfigs::ExtOverlays && Variables::RulesMap.ParseIndicies("OverlayTypes", true).size() >= 255);
             if (enableExtOverlay)
             {
                 message = Translations::TranslateOrDefault("ManualOverlayMessageExt",

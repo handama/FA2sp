@@ -135,7 +135,7 @@ SequencedKeyList* CINIOrderTracker::GetOrCreateKeyOrder(CINI* ini, const ppmfc::
     return nullptr;
 }
 
-std::vector<SectionItem> CINIOrderTracker::GetSections(CINI* ini, bool preserveOrder)
+std::vector<SectionItem> CINIOrderTracker::GetSections(CINI* ini, bool preserveOrder, bool updateOrder)
 {
     std::vector<SectionItem> result;
     if (!ini)
@@ -167,7 +167,7 @@ std::vector<SectionItem> CINIOrderTracker::GetSections(CINI* ini, bool preserveO
         for (auto& pair : ini->Dict)
             if (!order || !order->Contains(pair.first))
             {
-                RecordSection(ini, pair.first);
+                if (updateOrder) RecordSection(ini, pair.first);
                 result.push_back({pair.first, &pair.second});
             }
 
@@ -186,7 +186,7 @@ std::vector<ppmfc::CString> CINIOrderTracker::GetSectionNames(CINI* ini, bool pr
     return names;
 }
 
-std::vector<KeyValueItem> CINIOrderTracker::GetEntries(CINI* ini, const ppmfc::CString& sectionName, INISection* section, bool adaptiveSorting)
+std::vector<KeyValueItem> CINIOrderTracker::GetEntries(CINI* ini, const ppmfc::CString& sectionName, INISection* section, bool adaptiveSorting, bool updateOrder)
 {
     std::vector<KeyValueItem> result;
     if (!section)
@@ -223,7 +223,7 @@ std::vector<KeyValueItem> CINIOrderTracker::GetEntries(CINI* ini, const ppmfc::C
         for (const auto& pair : entities)
             if (!order || !order->Contains(pair.first))
             {
-                RecordKey(ini, sectionName, pair.first);
+                if (updateOrder) RecordKey(ini, sectionName, pair.first);
                 result.push_back({pair.first, pair.second});
             }
 
@@ -249,7 +249,7 @@ std::vector<KeyValueItem> CINIOrderTracker::GetEntries(CINI* ini, const ppmfc::C
             });
             for (size_t i = 0; i < positions.size(); ++i)
                 result[positions[i]] = std::move(numeric[i]);
-            if (auto* sorted = GetOrCreateKeyOrder(ini, sectionName))
+            if (auto* sorted = updateOrder ? GetOrCreateKeyOrder(ini, sectionName) : nullptr)
             {
                 sorted->Clear();
                 for (const auto& entry : result)

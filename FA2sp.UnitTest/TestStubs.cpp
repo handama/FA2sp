@@ -105,3 +105,14 @@ std::vector<ppmfc::CString> STDHelpers::SplitStringTrimmed(const ppmfc::CString&
     }
     return result;
 }
+
+#include <Helpers/TriggerRegistry.h>
+
+MultimapHelper Variables::RulesMap;
+MultimapHelper Variables::Rules;
+const GameRules::Registry* TestOverlayRules = nullptr;
+const GameRules::Registry* TestOverlayMap = nullptr;
+const GameRules::Registry* TriggerRegistry::Current(GameRules::Type, std::string_view source)
+{
+    return source == "rules" ? TestOverlayRules : TestOverlayMap;
+}

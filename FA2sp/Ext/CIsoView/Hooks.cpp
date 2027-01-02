@@ -91,9 +91,7 @@ DEFINE_HOOK(469A69, CIsoView_CalculateOverlayConnection_OverlayAutoConnectionFix
 
 	if (nOverlayIndex >= 0 && nOverlayIndex < 255)
 	{
-		char lpKey[4];
-		_itoa(nOverlayIndex, lpKey, 10);
-		auto pRegName = Variables::RulesMap.GetString("OverlayTypes", lpKey, "");
+		auto pRegName = Variables::RulesMap.GetValueAt("OverlayTypes", nOverlayIndex);
 		bool bWall = Variables::RulesMap.GetBool(pRegName, "Wall", false);
 		if (bWall)
 			return CanConnect;

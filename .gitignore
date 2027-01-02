@@ -92,3 +92,6 @@ rmg_diag.log
 radar_preview.png
 seed_history.txt
 *.isopack5.txt
+
+/build/GameRules/
+/Tools/GameRules/__pycache__/

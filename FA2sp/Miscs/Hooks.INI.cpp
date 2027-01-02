@@ -1,4 +1,5 @@
 #include "Hooks.INI.h"
+#include "../Helpers/TriggerRegistry.h"
 #include "../MapObjects/ObjectIni.h"
 #include "../LogicObjects/Store.h"
 #include "../Ext/CMapData/Body.h"
@@ -258,6 +259,16 @@ COLORREF CINIExt::GetColor(INISection* section, ppmfc::CString key, COLORREF fal
     return CINI::GetColor(section, key, fallback);
 }
 
+static void InvalidateOverlayList(CINI* ini, const ppmfc::CString& section)
+{
+    if (ini != &CINI::CurrentDocument && ini != &CINI::Rules) return;
+    if (section == "OverlayTypes" || section == "#include" || section == "$Include")
+    {
+        if (ini == &CINI::Rules) Variables::Rules.ClearMap("OverlayTypes");
+        Variables::RulesMap.ClearMap("OverlayTypes");
+    }
+}
+
 bool CINIExt::WriteString(ppmfc::CString pSection, ppmfc::CString pKey, ppmfc::CString pValue)
 {
     MapObjects::BeforeAccess(this, pSection);
@@ -273,6 +284,7 @@ bool CINIExt::WriteString(ppmfc::CString pSection, ppmfc::CString pKey, ppmfc::C
         INISection empty;
         section = &InsertSection(pSection, &empty).first->second;
     }
+    InvalidateOverlayList(this,pSection);
     const bool replaced = SetValue(*this, section, pSection, pKey, pValue);
     MapObjects::AfterAccess(this, pSection, pKey, pValue);
     return replaced;
@@ -297,6 +309,7 @@ bool CINIExt::DeleteKey(ppmfc::CString pSection, ppmfc::CString pKey)
     bool bDeleted = CINI::DeleteKey(pSection, pKey);
     if (bDeleted)
     {
+        InvalidateOverlayList(this,pSection);
         FnRemoveKey(this, pSection, pKey);
         MapObjects::AfterAccess(this, pSection, pKey);
     }
@@ -320,6 +333,7 @@ bool CINIExt::DeleteSection(ppmfc::CString pSection)
     bool bDeleted = CINI::DeleteSection(pSection);
     if (bDeleted)
     {
+        InvalidateOverlayList(this,pSection);
         FnRemoveSection(this, pSection);
         MapObjects::AfterAccess(this, pSection);
     }
@@ -407,10 +421,18 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
 {
     MapObjects::IniBatch edit;
     MapObjects::BeforeDocument(this);
+    if (this == &CINI::Rules || this == &CINI::Art || this == &CurrentDocument ||
+        this == &CINI::Ai || this == &CINI::Sound || this == &CINI::Eva || this == &CINI::Theme)
+    {
+        ++TriggerRegistry::generation;
+        Variables::RulesMap.ClearMap("OverlayTypes");
+        Variables::Rules.ClearMap("OverlayTypes");
+    }
     if (bClear)
     {
         if (this == &CurrentDocument)
         {
+            TriggerRegistry::inheritedMap.clear();
             for (const char* name : MapObjects::Sections) MapObjects::AfterAccess(this, name);
             Logic::Active().ImportAll();
         }
@@ -441,17 +463,74 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
     FString PendingComment;
 
     static FMap<int> plusEuqal;
-    static std::map<CINIExt*, FMap<std::vector<FString>>> InheritSections;
-    static std::vector<FString> PhobosInheritSectionOrders;
     FSet LoadedSections;
-    if (bAllowInclude) {
-        plusEuqal.clear();
-        InheritSections.clear();
-        PhobosInheritSectionOrders.clear();
-    }
+    if (bAllowInclude) plusEuqal.clear();
     bool findTargetSection = false;
     bool firstLine = true;
     bool keepComment = this == &CINIExt::CurrentDocument && ExtConfigs::SaveMap_KeepComments;
+
+    // Full game files use the same parser as the index replay. FAData's [Include],
+    // raw paste operations and section-only imports have editor-specific syntax.
+    const bool gameFile = bAllowInclude && bTrimSpace && !lpSection && !IsLoadingFAini &&
+        this != &CINI::FAData && this != &CINI::FALanguage;
+    if (gameFile)
+    {
+        auto features = TriggerRegistry::Settings();
+        const auto engine = TriggerRegistry::EngineFor(features);
+        const bool editable = this != &CINI::Rules && this != &CINI::Art && this != &CINI::Ai &&
+            this != &CINI::Sound && this != &CINI::Eva && this != &CINI::Theme;
+        // Preserve empty values, long map lines and a final line without a newline in the editor.
+        features.editor = editable;
+        auto root = CINIManager::GetInstance().GetProperty(this).Name;
+        if (root.empty()) root = "<document>";
+        const char* directive = ExtConfigs::IncludeType ? "$Include" : "#include";
+        bool first = true;
+        auto read = [&](std::string_view file) -> std::optional<std::string> {
+            if (first)
+            {
+                first = false;
+                if (!parentIncludeInis) return std::string(input);
+                std::string text = std::string("[") + directive + "]\n";
+                for (const auto& [key,value] : *parentIncludeInis)
+                    text.append(key.GetString()).append("=").append(value.GetString()).append("\n");
+                return text;
+            }
+            if (file.empty() || file.front()=='/' || file.front()=='\\' ||
+                file.find(':')!=file.npos || file.find("..")!=file.npos) return std::nullopt;
+            DWORD size = 0;
+            auto* bytes = static_cast<byte*>(CLoadingExt::GetExtension()->ReadWholeFile(
+                std::string(file).c_str(), &size, false, false));
+            if (!bytes) return std::nullopt;
+            auto enc = STDHelpers::GetFileEncoding(bytes,size);
+            FString text(std::string_view(reinterpret_cast<char*>(bytes),size));
+            GameDeleteArray(bytes,size);
+            if ((ExtConfigs::UTF8Support_InferEncoding && enc==UTF8) || enc==UTF8_BOM)
+                text.toANSI();
+            return text;
+        };
+        GameRules::Session session{engine,read,0,features};
+        GameRules::Ini ini(session);
+        ini.load(root.c_str(),this == &CurrentDocument);
+        if (this == &CurrentDocument && ExtConfigs::AllowIncludes && ini.hasSection(directive))
+            INIIncludes::MapINIWarn = true;
+        for (const auto& section : ini.physical())
+        {
+            const auto& name = section.name;
+            if (name.empty() || (parentIncludeInis && name == directive) ||
+                !LoadedSections.insert(name.c_str()).second) continue;
+            ParsedSection target{this,AddOrGetSection(name.c_str()),name.c_str()};
+            const bool phobos = this == &CurrentDocument && features.inherit==GameRules::Engine::Phobos &&
+                ini.exists(name,"$Inherits");
+            for (auto& entry : ini.effective(name))
+            {
+                if (phobos && !ini.exists(name,entry.key))
+                    TriggerRegistry::inheritedMap[name][entry.key] = entry.value;
+                target.Put(entry.key.c_str(),entry.value.c_str());
+            }
+        }
+        // The second pass only associates original comments with editable map keys.
+        if (!keepComment) input = {};
+    }
 
     FString line;
     while (!input.empty())
@@ -500,16 +579,6 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
 
                 CurrentSectionName = line.substr(1, closePos - 1);
 
-                if (closePos + 1 < line.size() && line[closePos + 1] == ':') {
-                    size_t p = closePos + 2;
-                    if (p < line.size() && line[p] == '[') {
-                        size_t close2 = line.find(']', p);
-                        if (close2 != FString::npos) {
-                            InheritSections[this][CurrentSectionName].push_back(line.substr(p + 1, close2 - (p + 1)));
-                        }
-                    }
-                }
-
                 if (!CurrentSectionName.empty()) {
                     if (lpSection && CurrentSectionName != lpSection) {
                         current.section = nullptr;
@@ -526,8 +595,9 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
                     // for include files, all sections will be read
                     current.name = CurrentSectionName;
                     current.order = nullptr;
-                    current.section = bAllowInclude && !LoadedSections.insert(CurrentSectionName).second
-                        ? nullptr : AddOrGetSection(current.name);
+                    current.section = gameFile ? GetSection(current.name) :
+                        bAllowInclude && !LoadedSections.insert(CurrentSectionName).second
+                            ? nullptr : AddOrGetSection(current.name);
 
                     if (keepComment) {
                         PendingComment.Trim();
@@ -578,7 +648,7 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
                 }
 
                 if (!key.empty()) {
-                    current.Put(key, value);
+                    if (!gameFile) current.Put(key, value);
 
                     if (keepComment) {
                         PendingComment.Trim();
@@ -592,15 +662,6 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
                         }
                     }
 
-                    if (ExtConfigs::AllowInherits && ExtConfigs::InheritType && !IsLoadingFAini
-                        && key == "$Inherits")
-                    {
-                        auto& order = PhobosInheritSectionOrders;
-                        if (std::find(order.begin(), order.end(), CurrentSectionName) == order.end())
-                        {
-                            order.push_back(CurrentSectionName);
-                        }
-                    }
                 }
             }
             else {
@@ -613,59 +674,18 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
         }
     }
  
-    auto loadAresInheritedIni = [&](CINIExt* ini)
+    if (IsLoadingFAini && bAllowInclude)
     {
-        // ares mode
-        if (ExtConfigs::AllowInherits && !ExtConfigs::InheritType) {
-            auto itr = InheritSections.find(ini);
-            if (itr != InheritSections.end()) {
-                const auto& pairs = itr->second;
-                for (const auto& [main, inherits] : pairs) {
-                    auto pSectionA = GetSection(main);
-                    ParsedSection target{ this, pSectionA, main };
-                    auto pSectionA_New = ini->GetSection(main);
-                    for (const auto& inherit : inherits) {
-                        auto pSectionB = GetSection(inherit);
-                        if (pSectionA && pSectionB) {
-                            for (const auto& [key, value] : pSectionB->GetEntities())
-                            {
-                                if (pSectionA_New
-                                    && pSectionA_New->GetEntities().find(key)
-                                    != pSectionA_New->GetEntities().end())
-                                    continue;
-
-                                target.Put(key, value);
-                            }
-                        }
-                    }            
-                }
-                InheritSections.erase(itr);
-            }
-        }
-    };
-
-    if (ExtConfigs::AllowIncludes && bAllowInclude || IsLoadingFAini)
-    {
-        const char* includeSection = IsLoadingFAini ? "Include" : (ExtConfigs::IncludeType ? "$Include" : "#include");
+        const char* includeSection = "Include";
         auto pIncludeSection = GetSection(includeSection);
-        if (pIncludeSection || parentIncludeInis) {
-            if (this == &CINIExt::CurrentDocument) {
-                INIIncludes::MapINIWarn = true;
-            }
+        if (pIncludeSection) {
             std::set<ppmfc::CString> includedInis;
 
             std::vector<INIPair> currentIncludeInis;
 
-            if (parentIncludeInis)
-            {
-                currentIncludeInis.assign(parentIncludeInis->begin(), parentIncludeInis->end());
-            }
-            else
-            {
-                VisitIndexedIniEntries(*pIncludeSection, [&](const auto& key, const auto& value) {
-                    currentIncludeInis.emplace_back(key, value);
-                });
-            }
+            VisitIndexedIniEntries(*pIncludeSection, [&](const auto& key, const auto& value) {
+                currentIncludeInis.emplace_back(key, value);
+            });
 
             while (!currentIncludeInis.empty()) {
                 std::vector<INIPair> nextIncludeInis;
@@ -730,7 +750,7 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
                                     target.Put(key, value);
                             }
 
-                            loadAresInheritedIni(&ini);
+
                         }
                     }
                 }
@@ -739,20 +759,6 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
             }
         }
     }
-    // main ini
-    if(bAllowInclude)
-        loadAresInheritedIni(this);
-    // phobos mode
-    if (ExtConfigs::AllowInherits && ExtConfigs::InheritType && !IsLoadingFAini)
-    {
-        std::set<ppmfc::CString> visited; 
-        for (auto& sectionA : PhobosInheritSectionOrders)
-        {
-            visited.clear();
-            InheritSectionRecursive(sectionA, visited);
-        }
-    }
-
     if (CMapDataExt::IsLoadingMapFile && this == &CINIExt::CurrentDocument) {
         if (loadAsUTF8) {
             Logger::Debug("CINIExt::LoadINIExt(): Load map file using UTF8 encoding.\n");
@@ -771,41 +777,6 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
             if (_strcmpi(n, theater) == 0)
             {
                 WriteString("Map", "Theater", o);
-            }
-        }
-    }
-}
-
-void CINIExt::InheritSectionRecursive(const ppmfc::CString& sectionName,
-    std::set<ppmfc::CString>& visited)
-{
-    if (visited.count(sectionName)) {
-        return;
-    }
-    visited.insert(sectionName);
-
-    auto pSection = GetSection(sectionName);
-    if (!pSection) return;
-
-    if (auto* value = pSection->TryGetString("$Inherits"))
-    {
-        const auto inherits = STDHelpers::SplitString(*value);
-        for (const auto& parent : inherits)
-            if (!parent.IsEmpty())
-                InheritSectionRecursive(parent, visited);
-
-        ParsedSection target{ this, pSection, sectionName };
-        for (const auto& parentName : inherits)
-        {
-            if (parentName.IsEmpty()) continue;
-
-            if (auto pParent = GetSection(parentName))
-            {
-                for (const auto& [key, value] : pParent->GetEntities())
-                {
-                    if (pSection->GetEntities().find(key) == pSection->GetEntities().end())
-                        target.Put(key, value);
-                }
             }
         }
     }
@@ -857,6 +828,7 @@ DEFINE_HOOK(452CC0, CINI_ParseINI, 8)
     }
     file.close();
 
+    CINIManager::GetInstance().SetProperty(pThis, lpPath);
     pThis->LoadINIExt(buffer.get(), fileSize, lpSection, false, /*bTrimSpace*/true, true);
  
     R->EAX(0);

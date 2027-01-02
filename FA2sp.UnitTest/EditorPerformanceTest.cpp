@@ -865,23 +865,55 @@ TEST_F(IncludeTest, ParsedSectionHandlesMixedLineEndingsAndDuplicates)
             CINIExt::SetAdaptiveSorting(keys);
             CINIExt::SetKeepSectionSorting(sections);
             Load("\xEF\xBB\xBF; UTF8\r\n[Types]\r\n Z = old  ;ignored\nA=one=two\nZ = changed\n"
-                 "Empty=\r\n+=new\n[Types]\nExtra=no\n[Other]\nName=last");
-            EXPECT_EQ(Keys(), (std::vector<std::string>{"Z", "A", "Empty", "FA2sp0"}));
+                 "Empty=\r\n+=new\n[Other]\nName=last");
+            EXPECT_EQ(Keys(), (std::vector<std::string>{"A", "Z", "Empty", "var_0"}));
             EXPECT_STREQ(data.GetString("Types", "Z"), "changed");
             EXPECT_STREQ(data.GetString("Types", "A"), "one=two");
             EXPECT_STREQ(data.GetString("Other", "Name"), "last");
-            EXPECT_FALSE(data.KeyExists("Types", "Extra"));
+            EXPECT_EQ(data.GetString("Types", "var_0"), "new");
             EXPECT_EQ(CINIOrderTracker::GetKeyOrder(&data, "Types") != nullptr, keys);
             EXPECT_EQ(CINIOrderTracker::GetSectionOrder(&data) != nullptr, sections || keys);
         }
 }
 
-TEST_F(IncludeTest, InheritancePreservesLocalValuesAndOnlyAddsMissingKeys)
+TEST_F(IncludeTest, DuplicateSectionUsesAresLookupWinner)
+{
+    Load("[Types]\nZ=old\nA=test\n[Types]\nExtra=visible\n[Other]\nName=last\n");
+    EXPECT_EQ(Keys(), (std::vector<std::string>{"Extra"}));
+    EXPECT_STREQ(data.GetString("Types","Extra"),"visible");
+    EXPECT_FALSE(data.KeyExists("Types","Z"));
+}
+
+TEST_F(IncludeTest, IncludeAndInheritanceSwitchesAreIndependent)
+{
+    TestIncludeFiles["a.ini"]="[First]\nKey=1\n[Types]:[Parent]\nLocal=yes\n";
+    TestIncludeFiles["p.ini"]="[Nested]\nKey=1\n[$Include]\n2=next.ini\n";
+    TestIncludeFiles["next.ini"]="[Added]\nKey=2\n";
+    const std::string text="[Parent]\nBase=yes\n[#include]\n1=a.ini\n[$Include]\n1=p.ini\n"
+        "[Child]\n$Inherits=Parent\n";
+    for (bool allowInclude : {false,true})
+        for (bool allowInherit : {false,true})
+            for (bool phobos : {false,true})
+            {
+                ExtConfigs::AllowIncludes=allowInclude;
+                ExtConfigs::AllowInherits=allowInherit;
+                ExtConfigs::IncludeType=ExtConfigs::InheritType=phobos;
+                Load(text);
+                EXPECT_EQ(!!data.KeyExists("First","Key"),allowInclude && !phobos);
+                EXPECT_EQ(!!data.KeyExists("Nested","Key"),allowInclude && phobos);
+                EXPECT_EQ(!!data.KeyExists("Added","Key"),allowInclude && phobos);
+                EXPECT_EQ(!!data.KeyExists("Child","Base"),allowInherit && phobos);
+                EXPECT_EQ(!!data.KeyExists("Types","Base"),allowInclude && allowInherit && !phobos);
+            }
+}
+
+TEST_F(IncludeTest, AresMainCopyAndPhobosLookupHaveDifferentVisibility)
 {
     ExtConfigs::AllowInherits = true;
     ExtConfigs::InheritType = false;
     Load("[Parent]\nX=1\nY=base\n[Types]:[Parent]\nY=local\n");
-    EXPECT_STREQ(data.GetString("Types", "X"), "1");
+    // The copied Ares section and local section coexist. This lookup hits the local one.
+    EXPECT_FALSE(data.KeyExists("Types", "X"));
     EXPECT_STREQ(data.GetString("Types", "Y"), "local");
     ExtConfigs::InheritType = true;
     Load("[Parent]\nX=2\nY=base\n[Middle]\n$Inherits=Parent\nZ=3\n[Types]\n$Inherits=Middle\nY=local\n");

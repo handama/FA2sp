@@ -1,0 +1,93 @@
+#include "Registry.h"
+#include <iostream>
+#include <stdexcept>
+
+using namespace GameRules;
+using namespace std;
+
+void runTests()
+{
+    int checks=0;
+    auto check=[&](bool ok, string_view label) {
+        if (!ok) throw runtime_error("failed: "+string(label));
+        ++checks;
+    };
+    // 29 cases from the original Do_BuildingTypes probe. These are key lookups
+    // in physical enumeration order, before filtering none or reusing an ID.
+    string h="[BuildingTypes]\n";
+    auto native=[&](string first, string expected, string second="") {
+        Session v{Engine::Vanilla,{}};
+        Ini ini(v);
+        ini.mergeBytes(first);
+        if (!second.empty()) ini.mergeBytes(second);
+        string actual;
+        for (const auto& e : ini.enumerate("BuildingTypes"))
+        {
+            if (!actual.empty()) actual+=" ";
+            actual+=e.value;
+        }
+        check(expected==actual,first+" expected "+expected+" got "+actual);
+    };
+    native(h+"1=A\n2=B\n1=C\n3=D\n4=E\n","C B C D E");
+    native(h+"9=A\n1=B\n01=b\nx=none\ny=<none>\n","A B b none <none>");
+    native("[buildingtypes]\nx=Wrong\n"+h+"K=A\nk=B\n","A B");
+    native(h+"k=A\n"+h+"k=B\nx=C\n","A");
+    native(h+"k=A\n"+h+"k=B\n"+h+"k=C\n","C");
+    native(h+"1=A\n2=B\n1=C\n","A B A");
+    native(h+"1=A\n2=B\n1=C\n0=D\n","A B A D");
+    native(h+"1=A\n2=B\n","B C",h+"1=C");
+    native(h+"1=A\n2=B\n","D E",h+"1=C\n"+h+"2=D\n1=E\n");
+    native(h+"k=A\nk=B\n","B B",h+"k=C\n");
+    native(h+"k=A\n"+h+"k=B\n","A C",h+"x=C\n");
+    native(h+"x= \n"+h+"x=A\nx=;comment\n","A");
+    native(h+"x=A\n","A",h+"x= \n");
+    native(h+"x=A\ny=B","A");
+    native(h+"x=\n","A",h+"x=A\ny=B");
+    native(h+"$Inherits=P,Q\n[P]\n1=A\n","P,Q");
+    native(h+"+=A\n+=B\n","A A");
+    native(h+"0="+string(40,'x')+"\n",string(31,'x'));
+    native("[ BuildingTypes ]\nx=A\n","");
+    native(h+"a=\"A;B\"\nb=B=C\n","\"A B=C");
+    for (int n=2;n<=10;++n)
+    {
+        string input=h,expected;
+        for (int i=0;i<n;++i)
+        {
+            input+="k="+to_string(i)+"\n";
+            if (i) expected+=" ";
+            expected+="023344500"[n-2];
+        }
+        native(input,expected);
+    }
+    check(Ini::hash("$Inherits")==-1871638965,"game CRC");
+    Session p{Engine::Phobos,{}};
+    Ini inheritance(p);
+    inheritance.mergeBytes("[C]\n$Inherits=P,Q\n[P]\nA=1\n[Q]\nB=2\n[Loop]\n$Inherits=Loop\n");
+    check(inheritance.get("C","B")=="2","second parent");
+    check(inheritance.get("C","B","DEF")=="DEF","nonempty default");
+    check(!inheritance.exists("C","B"),"inherited key is not local");
+    check(inheritance.get("Loop","K").empty() && !inheritance.warnings().empty(),"bounded cycles");
+    for (auto profile : {Engine::Vanilla,Engine::Ares,Engine::Phobos})
+    {
+        Session s{profile,{}};
+        Ini rules(s),art(s),map(s);
+        rules.mergeBytes("[General]\nDropPodWeapon=Start\n[WeaponTypes]\n9=List\n"
+            "[Animations]\n1=First\n[BuildingTypes]\n0=B\n[B]\nPrimary=Gun\n"
+            "[AircraftTypes]\n0=A\n[A]\nPrimary=Air\n[VehicleTypes]\n0=V\n[V]\nPrimary=Tank\n"
+            "[Test]\nHex=$10\nPercent=50%\nYes=true\n");
+        art.mergeBytes("[First]\nNext=Second\n[Second]\nNext=First\n");
+        map.mergeBytes("[Animations]\n1=FIRST\n2=MapAnim\n[B]\nPrimary=MapGun\n");
+        Registry reg;
+        reg.apply(rules,art,"rules");
+        check(reg.indexOf(Type::WeaponTypes,"LIST").has_value()==(profile==Engine::Ares),"explicit weapons");
+        check(reg.indexOf(Type::WeaponTypes,"Air")<reg.indexOf(Type::WeaponTypes,"Tank"),"aircraft first");
+        check(reg.indexOf(Type::Animations,"second")==1u,"live iteration");
+        auto baseline=reg;
+        reg.apply(map,art,"map");
+        check(reg.indexOf(Type::Animations,"mapanim")==2u && baseline.entries(Type::Animations).size()==2,"map reuse");
+        check(reg.entries(Type::WeaponTypes).back().id=="MapGun","map weapon");
+        check(rules.getInt("Test","Hex")== (profile==Engine::Phobos ? 10 : 16),"integer");
+        check(rules.getDouble("Test","Percent")==0.5 && rules.getBool("Test","Yes"),"numeric fields");
+    }
+    cout << "PASS " << checks << " checks\n";
+}

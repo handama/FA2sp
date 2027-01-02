@@ -1,4 +1,5 @@
 #include "RendererTypes.h"
+#include "../../Helpers/TriggerRegistry.h"
 
 using namespace Renderer;
 
@@ -877,6 +878,12 @@ TerrainType* Renderer::GetOrCreateTerrain(FString_view id)
 
 OverlayType* Renderer::GetOrCreateOverlay(WORD nOverlay)
 {
+    static unsigned revision = 0;
+    if (revision != TriggerRegistry::overlayRevision)
+    {
+        revision = TriggerRegistry::overlayRevision;
+        OverlayTypes.clear();
+    }
     auto [itr, inserted] = OverlayTypes.try_emplace(nOverlay);
 
     if (inserted)

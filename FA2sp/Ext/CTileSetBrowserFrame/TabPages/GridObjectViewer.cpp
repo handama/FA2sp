@@ -881,9 +881,13 @@ void GridObjectViewer::UpdateControls()
                 return;
 
             int index = -1;
-            for (auto& [_, obj] : Variables::RulesMap.GetSection(section))
+            std::vector<ppmfc::CString> entries;
+            if (isOverlay) entries = Variables::RulesMap.ParseIndicies(section, true);
+            else for (auto& [_, id] : Variables::RulesMap.GetSection(section)) entries.push_back(id);
+            for (const auto& obj : entries)
             {
                 index++;
+                if (isOverlay && index >= 255 && !ExtConfigs::ExtOverlays && CMapDataExt::NewINIFormat < 5) break;
                 if (CViewObjectsExt::IsIgnored(obj))
                     continue;
 
@@ -991,9 +995,9 @@ void GridObjectViewer::UpdateControls()
         auto& g = g_groups.emplace_back();
         int index = 0;
         FString buffer;
-        for (auto& obj : Variables::RulesMap.ParseIndicies("OverlayTypes"))
+        for (auto& obj : Variables::RulesMap.ParseIndicies("OverlayTypes", true))
         {
-            if (index >= 255 && (ExtConfigs::ExtOverlays || CMapDataExt::NewINIFormat >= 5))
+            if (index >= 255 && !ExtConfigs::ExtOverlays && CMapDataExt::NewINIFormat < 5)
                 break;
             if (!CViewObjectsExt::IgnoreOverlaySet.contains(obj))
             {

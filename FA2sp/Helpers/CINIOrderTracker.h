@@ -36,13 +36,13 @@ public:
     static SequencedKeyList* GetOrCreateKeyOrder(CINI* ini, const ppmfc::CString& section);
 
     // Range / iteration helpers: returns items in preserved queue order (or map dictionary order if preserveOrder is false)
-    static std::vector<SectionItem> GetSections(CINI* ini, bool preserveOrder = true);
+    static std::vector<SectionItem> GetSections(CINI* ini, bool preserveOrder = true, bool updateOrder = true);
     static std::vector<ppmfc::CString> GetSectionNames(CINI* ini, bool preserveOrder = true);
-    static std::vector<KeyValueItem> GetEntries(CINI* ini, const ppmfc::CString& sectionName, INISection* section = nullptr, bool adaptiveSorting = true);
+    static std::vector<KeyValueItem> GetEntries(CINI* ini, const ppmfc::CString& sectionName, INISection* section = nullptr, bool adaptiveSorting = true, bool updateOrder = true);
     // Read-only visitors avoid copying every CString when dictionary order
     // is requested. Writers which mutate the dictionary must use a snapshot.
     template<class Ini, class Visit>
-    static void VisitSections(Ini* ini, bool preserveOrder, Visit visit)
+    static void VisitSections(Ini* ini, bool preserveOrder, Visit visit, bool updateOrder = true)
     {
         if (!ini)
             return;
@@ -52,12 +52,12 @@ public:
                 visit(name, &section);
             return;
         }
-        for (const auto& [name, section] : GetSections(ini, true))
+        for (const auto& [name, section] : GetSections(ini, true, updateOrder))
             visit(name, section);
     }
 
     template<class Section, class Visit>
-    static void VisitEntries(CINI* ini, const ppmfc::CString& name, Section* section, bool adaptiveSorting, Visit visit)
+    static void VisitEntries(CINI* ini, const ppmfc::CString& name, Section* section, bool adaptiveSorting, Visit visit, bool updateOrder = true)
     {
         if (section && (!adaptiveSorting || !ini))
         {
@@ -65,7 +65,7 @@ public:
                 visit(key, value);
             return;
         }
-        for (const auto& [key, value] : GetEntries(ini, name, section, adaptiveSorting))
+        for (const auto& [key, value] : GetEntries(ini, name, section, adaptiveSorting, updateOrder))
             visit(key, value);
     }
 

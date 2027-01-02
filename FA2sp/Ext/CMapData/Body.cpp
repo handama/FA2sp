@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "../../Helpers/TriggerRegistry.h"
 #include "../CLoading/AssetLookup.h"
 #include "IndexedCellStore.h"
 #include "MinimapObjects.h"
@@ -1243,8 +1244,8 @@ void CMapDataExt::PlaceWallAt(int dwPos, int overlay, int damageStage, bool firs
 		damageStage = Map->GetOverlayDataAt(dwPos) / 16;
 	else if (damageStage == -2)
 	{
-		auto&& overlays = Variables::RulesMap.ParseIndicies("OverlayTypes", true);
-		int damageLevel = CINI::Art().GetInteger(overlays[overlay], "DamageLevels", 1);
+		auto id = Variables::RulesMap.GetValueAt("OverlayTypes", overlay);
+		int damageLevel = CINI::Art().GetInteger(id, "DamageLevels", 1);
 		std::vector<int> rnd;
 		for (int i = 0; i < damageLevel; i++)
 			rnd.push_back(i);
@@ -1982,8 +1983,67 @@ WORD CMapDataExt::GetOverlayAt(int pos)
 	return CellDataExts[pos].NewOverlay;
 }
 
+static unsigned overlayDataRevision = 0;
+
+static void RefreshOverlayData()
+{
+    overlayDataRevision = TriggerRegistry::overlayRevision;
+	int ovrIdx = 0;
+	CMapDataExt::OverlayTypeDatas.clear();
+	const auto& overlays = Variables::RulesMap.ParseIndicies("OverlayTypes", true);
+	LoadExtraBridgeSets(overlays);
+	CMapDataExt::OverlayTypeDatas.reserve(overlays.size());
+	for (const auto& ol : overlays)
+	{
+		auto& item = CMapDataExt::OverlayTypeDatas.emplace_back();
+		item.Rock = Variables::RulesMap.GetBool(ol, "IsARock");
+		item.Wall = Variables::RulesMap.GetBool(ol, "Wall");
+		item.Crate = Variables::RulesMap.GetBool(ol, "Crate");
+		item.Veins = Variables::RulesMap.GetBool(ol, "IsVeins");
+		item.Rubble = Variables::RulesMap.GetBool(ol, "IsRubble");
+		item.Tiberium = Variables::RulesMap.GetBool(ol, "Tiberium");
+		item.Crushable = Variables::RulesMap.GetBool(ol, "Crushable");
+		item.Overrides = Variables::RulesMap.GetBool(ol, "Overrides");
+		const auto land = Variables::RulesMap.GetString(ol, "Land", "");
+		item.Road = land == "Road";
+		item.CustomPaletteName = CINI::Art->GetString(ol, "Palette");
+		item.TerrainRock = land == "Rock";
+		auto name = Variables::RulesMap.GetString(ol, "Name", "");
+		name.MakeLower();
+		item.RailRoad = land == "Railroad"
+			|| name.Find("track") > -1 || name.Find("rail") > -1;
+		std::vector<FString> colors;
+
+		if (RIPARIUS_BEGIN <= ovrIdx && ovrIdx <= RIPARIUS_END && Variables::RulesMap.KeyExists("Riparius", "MinimapColor"))
+		{
+			colors = FString::SplitString(Variables::RulesMap.GetString("Riparius", "MinimapColor", "0,0,0"), 2);
+		}
+		else if (CRUENTUS_BEGIN <= ovrIdx && ovrIdx <= CRUENTUS_END && Variables::RulesMap.KeyExists("Cruentus", "MinimapColor"))
+		{
+			colors = FString::SplitString(Variables::RulesMap.GetString("Cruentus", "MinimapColor", "0,0,0"), 2);
+		}
+		else if (VINIFERA_BEGIN <= ovrIdx && ovrIdx <= VINIFERA_END && Variables::RulesMap.KeyExists("Vinifera", "MinimapColor"))
+		{
+			colors = FString::SplitString(Variables::RulesMap.GetString("Vinifera", "MinimapColor", "0,0,0"), 2);
+		}
+		else if (ABOREUS_BEGIN <= ovrIdx && ovrIdx <= ABOREUS_END && Variables::RulesMap.KeyExists("Aboreus", "MinimapColor"))
+		{
+			colors = FString::SplitString(Variables::RulesMap.GetString("Aboreus", "MinimapColor", "0,0,0"), 2);
+		}
+		else
+		{
+			colors = FString::SplitString(Variables::RulesMap.GetString(ol, "RadarColor", "0,0,0"), 2);
+		}
+		item.RadarColor.R = atoi(colors[0]);
+		item.RadarColor.G = atoi(colors[1]);
+		item.RadarColor.B = atoi(colors[2]);
+		ovrIdx++;
+	}
+}
+
 OverlayTypeData CMapDataExt::GetOverlayTypeData(WORD index)
 {
+	if (overlayDataRevision != TriggerRegistry::overlayRevision) RefreshOverlayData();
 	if (index < CMapDataExt::OverlayTypeDatas.size())
 	{
 		return CMapDataExt::OverlayTypeDatas[index];
@@ -4794,57 +4854,7 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 		CncImgSetPhobosVoxelLighting(fixedVoxelLighting, hasVoxelLightSource ? light : nullptr);
 	}
 
-	int ovrIdx = 0;
-	CMapDataExt::OverlayTypeDatas.clear();
-	const auto& overlays = Variables::RulesMap.ParseIndicies("OverlayTypes", true);
-	LoadExtraBridgeSets(overlays);
-	OverlayTypeDatas.reserve(overlays.size());
-	for (const auto& ol : overlays)
-	{
-		auto& item = CMapDataExt::OverlayTypeDatas.emplace_back();
-		item.Rock = Variables::RulesMap.GetBool(ol, "IsARock");
-		item.Wall = Variables::RulesMap.GetBool(ol, "Wall");
-		item.Crate = Variables::RulesMap.GetBool(ol, "Crate");
-		item.Veins = Variables::RulesMap.GetBool(ol, "IsVeins");
-		item.Rubble = Variables::RulesMap.GetBool(ol, "IsRubble");
-		item.Tiberium = Variables::RulesMap.GetBool(ol, "Tiberium");
-		item.Crushable = Variables::RulesMap.GetBool(ol, "Crushable");
-		item.Overrides = Variables::RulesMap.GetBool(ol, "Overrides");
-		const auto land = Variables::RulesMap.GetString(ol, "Land", "");
-		item.Road = land == "Road";
-		item.CustomPaletteName = CINI::Art->GetString(ol, "Palette");
-		item.TerrainRock = land == "Rock";
-		auto name = Variables::RulesMap.GetString(ol, "Name", "");
-		name.MakeLower();
-		item.RailRoad = land == "Railroad"
-			|| name.Find("track") > -1 || name.Find("rail") > -1;
-		std::vector<FString> colors;
-
-		if (RIPARIUS_BEGIN <= ovrIdx && ovrIdx <= RIPARIUS_END && Variables::RulesMap.KeyExists("Riparius", "MinimapColor"))
-		{
-			colors = FString::SplitString(Variables::RulesMap.GetString("Riparius", "MinimapColor", "0,0,0"), 2);
-		}
-		else if (CRUENTUS_BEGIN <= ovrIdx && ovrIdx <= CRUENTUS_END && Variables::RulesMap.KeyExists("Cruentus", "MinimapColor"))
-		{
-			colors = FString::SplitString(Variables::RulesMap.GetString("Cruentus", "MinimapColor", "0,0,0"), 2);
-		}
-		else if (VINIFERA_BEGIN <= ovrIdx && ovrIdx <= VINIFERA_END && Variables::RulesMap.KeyExists("Vinifera", "MinimapColor"))
-		{
-			colors = FString::SplitString(Variables::RulesMap.GetString("Vinifera", "MinimapColor", "0,0,0"), 2);
-		}
-		else if (ABOREUS_BEGIN <= ovrIdx && ovrIdx <= ABOREUS_END && Variables::RulesMap.KeyExists("Aboreus", "MinimapColor"))
-		{
-			colors = FString::SplitString(Variables::RulesMap.GetString("Aboreus", "MinimapColor", "0,0,0"), 2);
-		}
-		else
-		{
-			colors = FString::SplitString(Variables::RulesMap.GetString(ol, "RadarColor", "0,0,0"), 2);
-		}
-		item.RadarColor.R = atoi(colors[0]);
-		item.RadarColor.G = atoi(colors[1]);
-		item.RadarColor.B = atoi(colors[2]);
-		ovrIdx++;
-	}
+	RefreshOverlayData();
 
 	CFinalSunDlgExt::CurrentLighting = 31000;
 	CheckMenuRadioItem(*CFinalSunDlg::Instance->GetMenu(), 31000, 31003, 31000, MF_UNCHECKED);

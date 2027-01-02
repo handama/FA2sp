@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "../../Helpers/TriggerRegistry.h"
 #include "AssetLookup.h"
 #include "BuildingAnimationData.h"
 
@@ -183,10 +184,9 @@ FString CLoadingExt::GetAlphaImageName(const FString& ID, int nRawFacing, int nA
 FString CLoadingExt::GetOverlayName(WORD ovr, BYTE ovrd, bool bShadow)
 {
 	FString ret;
-	if (bShadow)
-		ret.Format("OVRL\233%d_%dSHADOW", ovr, ovrd);
-	else
-		ret.Format("OVRL\233%d_%d", ovr, ovrd);
+	// An edited map can assign the same numeric slot to a different image.
+	const auto id = Variables::RulesMap.GetValueAt("OverlayTypes", ovr);
+	ret.Format("OVRL\233%d_%d%s:%s", ovr, ovrd, bShadow ? "SHADOW" : "", id.GetString());
 	return ret;
 }
 
@@ -440,9 +440,21 @@ bool CLoadingExt::IsSurfaceObjectLoaded(const FString& pRegName)
 	return LoadedSurfaceObjects.find(pRegName) != LoadedSurfaceObjects.end();
 }
 
+static void SyncOverlayImages()
+{
+    static unsigned revision = 0;
+    if (revision != TriggerRegistry::overlayRevision)
+    {
+        revision = TriggerRegistry::overlayRevision;
+        CLoadingExt::LoadedOverlays.clear();
+        CLoadingExt::OverlayDataLimits.clear();
+    }
+}
+
 bool CLoadingExt::IsOverlayLoaded(const FString& pRegName)
 {
-	return LoadedOverlays.find(pRegName) != LoadedOverlays.end();
+    SyncOverlayImages();
+    return LoadedOverlays.find(pRegName) != LoadedOverlays.end();
 }
 
 FString CLoadingExt::GetTerrainOrSmudgeFileID(const FString& ID)
@@ -4861,6 +4873,7 @@ std::unique_ptr<ImageDataClassSafe> CLoadingExt::BindClippedImages(const std::ve
 
 void CLoadingExt::LoadOverlay(const FString& pRegName, int nIndex)
 {
+	SyncOverlayImages();
 	if (pRegName == "")
 		return;
 

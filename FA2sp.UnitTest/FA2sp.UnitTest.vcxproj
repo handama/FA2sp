@@ -115,6 +115,9 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="SequencedKeyListTest.cpp" />
     <ClCompile Include="CINIOrderTrackerTest.cpp" />
+    <ClCompile Include="TriggerRegistryTest.cpp" />
+    <ClCompile Include="..\FA2sp\GameRules\GameIni.cpp" />
+    <ClCompile Include="..\FA2sp\GameRules\Registry.cpp" />
     <ClCompile Include="LuaBrushTest.cpp" />
     <ClCompile Include="SHPVehicleFacingTest.cpp" />
     <ClCompile Include="MapRenderLightingTest.cpp" />

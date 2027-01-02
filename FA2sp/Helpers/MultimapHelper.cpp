@@ -10,6 +10,7 @@
 */
 
 #include "MultimapHelper.h"
+#include "TriggerRegistry.h"
 #include "STDHelpers.h"
 #include "IndexedIniEntries.h"
 #include "../MapObjects/ObjectIni.h"
@@ -167,6 +168,25 @@ std::vector<ppmfc::CString> MultimapHelper::ParseIndicies(ppmfc::CString pSectio
     if (auto it = cache.find(pSection); it != cache.end())
         return it->second;
 
+    // Both directions must use the same engine slots. Equal INI keys across layers
+    // can name different IDs, and a repeated ID retains its first registered slot.
+    if (pSection == "OverlayTypes" && !data.empty() && data.front() == &CINI::Rules &&
+        (data.size() == 1 || (data.size() == 2 && data.back() == &CINI::CurrentDocument)))
+    {
+        constexpr auto type = GameRules::Type::OverlayTypes;
+        if (auto* registry = TriggerRegistry::Current(type, data.size() == 1 ? "rules" : "rules+map"))
+        {
+            std::vector<ppmfc::CString> ids, keys;
+            for (const auto& entry : registry->entries(type))
+            {
+                ids.emplace_back(entry.id.c_str());
+                keys.emplace_back(entry.key.c_str());
+            }
+            ValueIndiciesMap[pSection] = std::move(ids);
+            KeyIndiciesMap[pSection] = std::move(keys);
+            return cache.at(pSection);
+        }
+    }
     auto result = CollectIniIndices(data, pSection, bParseIntoValue);
     cache.emplace(pSection, result);
     return result;
@@ -202,6 +222,8 @@ ppmfc::CString MultimapHelper::GetKeyAt(ppmfc::CString section, int index, ppmfc
 
 void MultimapHelper::ClearMap(ppmfc::CString section)
 {
+    if (this == &Variables::RulesMap && (section.IsEmpty() || section == "OverlayTypes"))
+        ++TriggerRegistry::overlayRevision;
     if (section == "")
     {
         KeyIndiciesMap.clear();

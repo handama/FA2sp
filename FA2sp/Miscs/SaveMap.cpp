@@ -35,6 +35,7 @@
 #include "../Helpers/Helper.h"
 #include "../Helpers/TheaterHelpers.h"
 #include "../Helpers/CINIOrderTracker.h"
+#include "../Helpers/TriggerRegistry.h"
 
 std::optional<std::filesystem::file_time_type> SaveMapExt::SaveTime;
 
@@ -268,6 +269,27 @@ bool SaveMapExt::SaveMapSilent(FString filepath, bool panic)
     return false;
 }
 
+std::unique_ptr<CINIExt, GameUniqueDeleter<CINIExt>> SaveMapExt::LoadIncludedEntries(CINI* pINI)
+{
+    const char* includeSection = ExtConfigs::IncludeType ? "$Include" : "#include";
+    auto pInclude = pINI->GetSection(includeSection);
+
+    std::unique_ptr<CINIExt, GameUniqueDeleter<CINIExt>> includeIni;
+    if (pInclude && ExtConfigs::AllowIncludes)
+    {
+        includeIni = MakeGameUnique<CINIExt>();
+        FString buffer = " \n";
+
+        std::vector<std::pair<ppmfc::CString, ppmfc::CString>> currentIncludeInis;
+
+        CINIOrderTracker::VisitEntries(pINI, includeSection, pInclude, ExtConfigs::SaveMap_AdaptiveSorting,
+            [&](const auto& key, const auto& value) { currentIncludeInis.emplace_back(key, value); }, false);
+        includeIni->LoadINIExt((uint8_t*)buffer.data(), buffer.length(), nullptr, true, true, true, &currentIncludeInis);
+    }
+
+    return includeIni;
+}
+
 bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, int previewOption, bool showDialog, bool panic)
 {
     MapObjects::BeforeDocument(pINI);
@@ -345,8 +367,8 @@ bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, 
         if (ExtConfigs::SaveMaps_BetterMapPreview && CMapData::Instance->IsMultiOnly())
         {
             std::unordered_set<ppmfc::CString> IgnoreObjects;
-            const auto& overlays = Variables::RulesMap.GetSection("OverlayTypes");
-            for (auto& [_, ID] : overlays)
+            const auto& overlays = Variables::RulesMap.ParseIndicies("OverlayTypes", true);
+            for (const auto& ID : overlays)
             {
                 if (Variables::RulesMap.GetBool(ID, "IsRubble"))
                     IgnoreObjects.insert(ID);
@@ -707,22 +729,7 @@ bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, 
                 oss << comments;
             }
 
-            const char* includeSection = ExtConfigs::IncludeType ? "$Include" : "#include";
-            auto pInclude = pINI->GetSection(includeSection);
-
-            std::unique_ptr<CINIExt, GameUniqueDeleter<CINIExt>> includeIni;
-            if (pInclude && ExtConfigs::AllowIncludes && !panic)
-            {
-                includeIni = MakeGameUnique<CINIExt>();
-                FString buffer = " \n";
-
-                std::vector<std::pair<ppmfc::CString, ppmfc::CString>> currentIncludeInis;
-
-                for (auto& pair : pInclude->GetEntities()) {
-                    currentIncludeInis.push_back(pair);
-                }
-                includeIni->LoadINIExt((uint8_t*)buffer.data(), buffer.length(), nullptr, true, true, true, &currentIncludeInis);
-            }
+            auto includeIni = panic ? nullptr : LoadIncludedEntries(pINI);
 
             auto saveSection = [&oss, &includeIni, pINI](INISection* pSection, const FString& sectionName)
             {
@@ -779,6 +786,7 @@ bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, 
 
                 auto writeEntry = [&](const ppmfc::CString& key, const ppmfc::CString& value)
                 {
+                    if (pINI == &CINI::CurrentDocument && TriggerRegistry::IsInherited(sectionName,key,value)) return;
                     if (included)
                     {
                         auto& keys = included->GetEntities();

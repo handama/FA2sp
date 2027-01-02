@@ -1,4 +1,5 @@
 #include "Common.h"
+#include "../Helpers/TriggerRegistry.h"
 #include "../MapObjects/ObjectStore.h"
 #include "CNewTrigger/CNewTrigger.h"
 #include "../Helpers/Helper.h"
@@ -376,6 +377,49 @@ void ExtraWindow::LoadParams(VirtualComboBoxEx& vcb, FString idx, CNewTrigger* i
                 auto& strictOrder = atoms3[2];
                 auto& showUIName = atoms3[3];
                 auto& useValue = atoms3[4];
+                // StrictOrder stores the engine array index. Registered types supply their own
+                // source layers, including implicit allocations and map additions.
+                if (strictOrder == "1" && useValue != "1")
+                {
+                    int index = 0;
+                    const bool colored = isColoredSection(sectionName, loadFrom);
+                    auto addIndex = [&](const FString& id)
+                    {
+                        FString output;
+                        output.Format("%d - %s", index++, id.c_str());
+                        if (showUIName == "1")
+                        {
+                            FString label = CViewObjectsExt::QueryUIName(id, true);
+                            if (!label.empty() && label != id)
+                                output += " - " + label;
+                        }
+                        if (colored) vcb.AddString(output, GetTriggerColor(id));
+                        else vcb.AddString(output);
+                    };
+                    const bool editorList = loadFrom == "0" || loadFrom == "fadata";
+                    if (!editorList)
+                    {
+                        if (auto type = GameRules::Registry::typeOf(sectionName.c_str()))
+                        {
+                            if (auto* tables = TriggerRegistry::Current(*type, loadFrom.c_str()))
+                            {
+                                for (const auto& entry : tables->entries(*type))
+                                    addIndex(entry.id);
+                                return;
+                            }
+                        }
+                    }
+                    // FAData and unrecognized extension lists keep their configured source order.
+                    MultimapHelper source;
+                    LoadFrom(source, loadFrom);
+                    if (editorList) sectionName = ExtraWindow::GetTranslatedSectionName(sectionName);
+                    for (auto* ini : source.GetINIData())
+                        if (ini == &CINIExt::CurrentDocument)
+                            CMapDataExt::UpdateMapSectionIndicies(sectionName);
+                    for (const auto& value : source.ParseIndicies(sectionName, true))
+                        addIndex(value.GetString());
+                    return;
+                }
                 // Only map IDs can use the shared model. Literal values,
                 // positional indices and mixed AI/map lists keep their formats.
                 const auto kind = Logic::SectionKind(sectionName);
@@ -422,65 +466,29 @@ void ExtraWindow::LoadParams(VirtualComboBoxEx& vcb, FString idx, CNewTrigger* i
                 }
                 else
                 {
-                    if (strictOrder == "1")
+                    int i = 0;
+                    auto section = mmh.GetUnorderedUnionSection(sectionName);
+                    for (auto& kvp : section)
                     {
-                        for (auto pINI : mmh.GetINIData())
+                        FString output;
+                        output.Format("%s - %s", kvp.first, kvp.second);
+                        if (showUIName == "1")
                         {
-                            if (pINI == &CINIExt::CurrentDocument)
+                            FString uiname = CViewObjectsExt::QueryUIName(kvp.second, true);
+                            if (uiname != kvp.second && uiname != "")
                             {
-                                // refresh indicies
-                                CMapDataExt::UpdateMapSectionIndicies(sectionName);
+                                output.Format("%s - %s", output, uiname);
                             }
                         }
-                        auto&& entries = mmh.ParseIndicies(sectionName, true);
-                        for (size_t i = 0, sz = entries.size(); i < sz; i++)
+                        if (colored)
                         {
-                            FString output;
-                            output.Format("%d - %s", i, entries[i]);
-                            if (showUIName == "1")
-                            {
-                                FString uiname = CViewObjectsExt::QueryUIName(entries[i], true);
-                                if (uiname != entries[i] && uiname != "")
-                                {
-                                    output.Format("%s - %s", output, uiname);
-                                }
-                            }
-                            if (colored)
-                            {
-                                vcb.AddString(output, GetTriggerColor(entries[i]));
-                            }
-                            else
-                            {
-                                vcb.AddString(output);
-                            }
+                            vcb.AddString(output, GetTriggerColor(kvp.second));
                         }
-                    }
-                    else
-                    {
-                        int i = 0;
-                        auto section = mmh.GetUnorderedUnionSection(sectionName);
-                        for (auto& kvp : section)
+                        else
                         {
-                            FString output;
-                            output.Format("%s - %s", kvp.first, kvp.second);
-                            if (showUIName == "1")
-                            {
-                                FString uiname = CViewObjectsExt::QueryUIName(kvp.second, true);
-                                if (uiname != kvp.second && uiname != "")
-                                {
-                                    output.Format("%s - %s", output, uiname);
-                                }
-                            }
-                            if (colored)
-                            {
-                                vcb.AddString(output, GetTriggerColor(kvp.second));
-                            }
-                            else
-                            {
-                                vcb.AddString(output);
-                            }
-                            i++;
+                            vcb.AddString(output);
                         }
+                        i++;
                     }
                 }
             }

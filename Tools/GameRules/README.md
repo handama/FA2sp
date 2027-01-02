@@ -123,7 +123,17 @@ P48 启用 Phobos B48 默认投射物，P 保留 B44。使用 Replay.exe animati
 
 ### 手动核对触发参数
 
-设置中的 Ares 3.0 指实测版本，不代表首次引入版本。包含文件可追溯到 Ares 0.1。Phobos 数值读取、包含和继承标注 B34+。为兼容已有配置，“使用 Phobos 的类型注册顺序”继续读取 PhobosDefaultProjectile。当前该开关控制 B48 新增的默认投射物位置，不会切换 AresRegistryOrder，也不会改变 42 号行为使用的武器表。
+设置按公开源码中的发布版本标注，组合开关采用其中最晚加入的已确认行为。实际差分基准为 Ares 3.0，未逐版运行旧版 DLL。
+
+| 功能 | 版本依据 |
+|---|---|
+| 包含和 MIX 加载 | 0.1 已有 [#include](https://github.com/Ares-Developers/Ares/blob/0.1/Misc/Includes.cpp)、[提前加载扩展包](https://github.com/Ares-Developers/Ares/blob/0.1/Misc/Bugfixes.cpp#L47-L63)和 [ares.mix](https://github.com/Ares-Developers/Ares/blob/0.1/Ares.cpp#L43-L46)。 |
+| 小节继承 | 0.1 和 0.1p1 没有该实现。[0.2 的 IniSectionIncludes](https://github.com/Ares-Developers/Ares/blob/0.2/src/Misc/IniSectionIncludes.cpp) 在解析小节头时查找并复制父节。 |
+| NewTheater | [0.2 的素材读取](https://github.com/Ares-Developers/Ares/blob/0.2/src/Ext/TechnoType/Hooks.Art.cpp#L65-L107) 对首字母放宽到 A-Z，第二位仍须为 A 或 T，动画查找失败再尝试 G。严格查找也适用于原版尤复。 |
+| 类型注册顺序 | [0.1 预注册 WeaponTypes](https://github.com/Ares-Developers/Ares/blob/0.1/Ext/Rules/Body.cpp#L55-L65)，[0.2 注册 NukePayload](https://github.com/Ares-Developers/Ares/blob/0.2/src/Misc/SWTypes/Nuke.cpp#L24-L32)。[0.9 的武器 Anim](https://github.com/Ares-Developers/Ares/blob/e88e09e3fc2e29370b74047fd8656dbddb207101/src/Misc/Bugfixes.Buffer.cpp#L272-L283) 经 [Parser 查找已有类型](https://github.com/Ares-Developers/Ares/blob/e88e09e3fc2e29370b74047fd8656dbddb207101/src/Utilities/Parser.h#L139)，不再因该字段追加动画。0.8 发布提交 23da0b22 尚无这个钩子。 |
+| Ares INI 兼容 | 早期的[列表缓冲区扩展](https://github.com/Ares-Developers/Ares/blob/0.1/Misc/Bugfixes.Buffer.cpp#L24-L40)只覆盖部分字段。公开主线截至 [0.A](https://github.com/Ares-Developers/Ares/commit/f642263ec12dd393bdc02ba122e63d87cd09faaa)，未找到 Antares 的 IniIndex.cpp 中的查找和字节裁剪钩子。保留 3.0 作为实测版本，未判定首次引入版本。 |
+
+Phobos 数值读取、包含和继承标注 B34+。为兼容已有配置，“使用 Phobos 的类型注册顺序”继续读取 PhobosDefaultProjectile。当前该开关控制 B48 新增的默认投射物位置，不会切换 AresRegistryOrder，也不会改变 42 号行为使用的武器表。
 
 使用原版 rulesmd.ini、artmd.ini 和没有额外注册项的地图，切换设置后重启。以下为从 0 开始的下标，匹配的是 ID，不含界面翻译。
 

@@ -1243,7 +1243,7 @@ void ExtConfigs::UpdateOptionTranslations()
 		.Type = ExtConfigs::SpecialOptionType::Restart});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.AllowInherits", "Load inherited INI sections (Ares 3.0 / Phobos B34+)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.AllowInherits", "Load inherited INI sections (Ares 0.2+ / Phobos B34+)"),
 		.IniKey = "AllowInherits",
 		.Value = &ExtConfigs::AllowInherits,
 		.Type = ExtConfigs::SpecialOptionType::Restart});
@@ -1261,7 +1261,7 @@ void ExtConfigs::UpdateOptionTranslations()
 		.Type = ExtConfigs::SpecialOptionType::Restart});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.InheritType", "Inheritance syntax (Y = Phobos B34+, N = Ares 3.0)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.InheritType", "Inheritance syntax (Y = Phobos B34+, N = Ares 0.2+)"),
 		.IniKey = "InheritType",
 		.Value = &ExtConfigs::InheritType,
 		.Type = ExtConfigs::SpecialOptionType::Restart});
@@ -1352,7 +1352,7 @@ void ExtConfigs::UpdateOptionTranslations()
 		.Type = ExtConfigs::SpecialOptionType::Restart});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.AresRegistryOrder", "Use Ares type registration order (Ares 3.0)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.AresRegistryOrder", "Use Ares type registration order (Ares 0.9+)"),
 		.IniKey = "AresRegistryOrder",
 		.Value = &ExtConfigs::AresRegistryOrder,
 		.Type = ExtConfigs::SpecialOptionType::Restart});
@@ -1364,19 +1364,19 @@ void ExtConfigs::UpdateOptionTranslations()
 		.Type = ExtConfigs::SpecialOptionType::Restart});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.AresMixOrder", "Use Ares MIX loading order (Ares 3.0)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.AresMixOrder", "Use Ares MIX loading order (Ares 0.1+)"),
 		.IniKey = "AresMixOrder",
 		.Value = &ExtConfigs::AresMixOrder,
 		.Type = ExtConfigs::SpecialOptionType::Restart});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.UseStrictNewTheater", "Use strict NewTheater lookup (YR 1.001 / Ares 3.0)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.UseStrictNewTheater", "Use strict NewTheater lookup (YR 1.001 / Ares 0.2+)"),
 		.IniKey = "UseStrictNewTheater",
 		.Value = &ExtConfigs::UseStrictNewTheater,
 		.Type = ExtConfigs::SpecialOptionType::ReloadMap});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.NewTheaterType", "NewTheater rules (Y = Ares 3.0, N = YR 1.001)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.NewTheaterType", "NewTheater rules (Y = Ares 0.2+, N = YR 1.001)"),
 		.IniKey = "NewTheaterType",
 		.Value = &ExtConfigs::NewTheaterType,
 		.Type = ExtConfigs::SpecialOptionType::ReloadMap});

@@ -39,11 +39,7 @@ namespace TriggerRegistry
         if (!tables || tables->profile != profile)
         {
             auto next = std::make_unique<Tables>(profile, Read);
-            if (!next->Initialize())
-            {
-                Logger::Error("GameRules: could not load source %s, retaining numeric parameter.\n", std::string(loadFrom).c_str());
-                return nullptr;
-            }
+            if (!next->Initialize()) return nullptr;
             tables = std::move(next);
         }
         if (!tables->Available(type)) return nullptr;
@@ -53,9 +49,8 @@ namespace TriggerRegistry
         return &tables->ForMap(Snapshot(doc, ExtConfigs::SaveMap_PreserveINISorting,
             ExtConfigs::SaveMap_AdaptiveSorting));
     }
-    catch (const std::exception& e)
+    catch (const std::exception&)
     {
-        Logger::Error("GameRules: %s\n", e.what());
         return nullptr;
     }
 }

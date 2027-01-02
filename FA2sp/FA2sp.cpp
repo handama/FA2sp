@@ -1340,7 +1340,7 @@ void ExtConfigs::UpdateOptionTranslations()
 		.Type = ExtConfigs::SpecialOptionType::None});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.AresIniCompatibility", "Use Ares INI lookup, trimming and length checks (Ares 3.0)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.AresIniCompatibility", "Use Ares INI lookup, trimming and length checks (Ares)"),
 		.IniKey = "AresIniCompatibility",
 		.Value = &ExtConfigs::AresIniCompatibility,
 		.Type = ExtConfigs::SpecialOptionType::Restart});

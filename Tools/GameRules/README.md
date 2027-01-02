@@ -120,3 +120,18 @@ P48 启用 Phobos B48 默认投射物，P 保留 B44。使用 Replay.exe animati
 - 21 局媒体及颜色样本对照 SoundList、DialogList、Themes、Movies、Colors 和 ColorAdd。ColorAdd 只有 16 个物理位置，未命名尾部按零值校验，列表仅展示已命名项。多人 Houses 的真人和电脑位置由开局参数产生。
 - 另外 3 局使用本地 Phobos 3b8dcc1eb 测试构建对照十个扩展列表。RadiationTypes 在显式规则条目之后补 Radiation，地图条目继续追加。AITargetTypes 和 AIScriptsList 仅按逗号拆分。无效目标被跳过，空列表仍占一个位置。以上两组总计 156 张表、25964 个位置。
 - RevengeNow 配置 568 指向 [TeamTargetTechnoTypes]。本机样本的 37 项与该小节一致。[General] 的同名键只列了前 34 项。尚无该版本运行时数组的独立证据，不能据此确定最后三项在该模组内是否可用。
+
+### 手动核对触发参数
+
+设置中的 Ares 3.0 指实测版本，不代表首次引入版本。包含文件可追溯到 Ares 0.1。Phobos 数值读取、包含和继承标注 B34+。为兼容已有配置，“使用 Phobos 的类型注册顺序”继续读取 PhobosDefaultProjectile。当前该开关控制 B48 新增的默认投射物位置，不会切换 AresRegistryOrder，也不会改变 42 号行为使用的武器表。
+
+使用原版 rulesmd.ini、artmd.ini 和没有额外注册项的地图，切换设置后重启。以下为从 0 开始的下标，匹配的是 ID，不含界面翻译。
+
+| 入口 | 原版或单独使用 Phobos | 开启 Ares 注册顺序 |
+|---|---|---|
+| 事件 20，车辆 527 | 80 VISC_LRG，81 VISC_SML | 相同 |
+| 行为 41，动画 515 | 608 WCLBOLT2，620 xxxx | 608 SMOKEY2，615 xxxx |
+| 行为 42，武器 539 | 2 Vulcan，3 RedEye2 | 2 NukePayload，3 Vulcan |
+| 行为 88，粒子系统 534 | 末项 13 SmallGreySmokeSys | 末项 12 PsychCloudSys |
+
+可在测试地图的 [MTNK] 写 Primary=FA2CheckGun，在 [FA2CheckGun] 写 Anim=FA2CheckFlash，无须将这两个名字写到注册表。原版底包下 42 号会多出 204 FA2CheckGun。原版顺序下 41 号还会多出 621 FA2CheckFlash，Ares 顺序下不会从武器 Anim 追加该动画。测试仅核对序号，不要求提供同名素材。

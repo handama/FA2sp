@@ -654,7 +654,7 @@ void FA2sp::ExtConfigsInitialize()
 		((missing("AresIniCompatibility") && legacyAres) ||
 		fa2.GetBool("Options", "ExtendedValidationAres", CINI::FAData->GetBool("ExtConfigs", "ExtendedValidationAres"))))
 	{
-		auto prompt = Translations::TranslateOrDefault("Options.AresIniMigration", "Combine Ares duplicate lookup, string trimming and length checks? Enabling this can truncate Chinese references. No selects standard lookup and length checks.");
+		auto prompt = Translations::TranslateOrDefault("Options.AresIniMigration", "Enable Ares INI lookup, trimming and length checks? Select No to use YR rules.");
 		ExtConfigs::AresIniCompatibility = MessageBoxA(nullptr, prompt, "FA2sp", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES;
 		WritePrivateProfileStringA("Options", "AresIniCompatibility", ExtConfigs::AresIniCompatibility ? "yes" : "no", path.c_str());
 	}
@@ -1237,13 +1237,13 @@ void ExtConfigs::UpdateOptionTranslations()
 	//	});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.AllowIncludes", "Load include INIs (Ares/Phobos B34+)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.AllowIncludes", "Load INI includes (Ares 0.1+ / Phobos B34+)"),
 		.IniKey = "AllowIncludes",
 		.Value = &ExtConfigs::AllowIncludes,
 		.Type = ExtConfigs::SpecialOptionType::Restart});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.AllowInherits", "Load inherited INI sections (Ares/Phobos B34+)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.AllowInherits", "Load inherited INI sections (Ares 3.0 / Phobos B34+)"),
 		.IniKey = "AllowInherits",
 		.Value = &ExtConfigs::AllowInherits,
 		.Type = ExtConfigs::SpecialOptionType::Restart});
@@ -1255,13 +1255,13 @@ void ExtConfigs::UpdateOptionTranslations()
 		.Type = ExtConfigs::SpecialOptionType::Restart});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.IncludeType", "Set include type (Y = Phobos, N = Ares)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.IncludeType", "Include syntax (Y = Phobos B34+, N = Ares 0.1+)"),
 		.IniKey = "IncludeType",
 		.Value = &ExtConfigs::IncludeType,
 		.Type = ExtConfigs::SpecialOptionType::Restart});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.InheritType", "Set inherit type (Y = Phobos, N = Ares)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.InheritType", "Inheritance syntax (Y = Phobos B34+, N = Ares 3.0)"),
 		.IniKey = "InheritType",
 		.Value = &ExtConfigs::InheritType,
 		.Type = ExtConfigs::SpecialOptionType::Restart});
@@ -1340,43 +1340,43 @@ void ExtConfigs::UpdateOptionTranslations()
 		.Type = ExtConfigs::SpecialOptionType::None});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.AresIniCompatibility", "Use Ares INI lookup, byte trimming and length checks (may truncate Chinese references)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.AresIniCompatibility", "Use Ares INI lookup, trimming and length checks (Ares 3.0)"),
 		.IniKey = "AresIniCompatibility",
 		.Value = &ExtConfigs::AresIniCompatibility,
 		.Type = ExtConfigs::SpecialOptionType::Restart});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.PhobosNumberParsing", "Read INI numbers using Phobos rules (Phobos)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.PhobosNumberParsing", "Read INI numbers using Phobos rules (Phobos B34+)"),
 		.IniKey = "PhobosNumberParsing",
 		.Value = &ExtConfigs::PhobosNumberParsing,
 		.Type = ExtConfigs::SpecialOptionType::Restart});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.AresRegistryOrder", "Use Ares type registration order (Ares)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.AresRegistryOrder", "Use Ares type registration order (Ares 3.0)"),
 		.IniKey = "AresRegistryOrder",
 		.Value = &ExtConfigs::AresRegistryOrder,
 		.Type = ExtConfigs::SpecialOptionType::Restart});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.PhobosDefaultProjectile", "Initialize the default projectile (Phobos B48+)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.PhobosDefaultProjectile", "Use Phobos type registration order (Phobos B48+)"),
 		.IniKey = "PhobosDefaultProjectile",
 		.Value = &ExtConfigs::PhobosDefaultProjectile,
 		.Type = ExtConfigs::SpecialOptionType::Restart});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.AresMixOrder", "Use Ares MIX loading order (Ares)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.AresMixOrder", "Use Ares MIX loading order (Ares 3.0)"),
 		.IniKey = "AresMixOrder",
 		.Value = &ExtConfigs::AresMixOrder,
 		.Type = ExtConfigs::SpecialOptionType::Restart});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.UseStrictNewTheater", "Use strict NewTheater rule when loading images"),
+		.DisplayName = Translations::TranslateOrDefault("Options.UseStrictNewTheater", "Use strict NewTheater lookup (YR 1.001 / Ares 3.0)"),
 		.IniKey = "UseStrictNewTheater",
 		.Value = &ExtConfigs::UseStrictNewTheater,
 		.Type = ExtConfigs::SpecialOptionType::ReloadMap});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.NewTheaterType", "Set NewTheater type (Y = Ares, N = YR)"),
+		.DisplayName = Translations::TranslateOrDefault("Options.NewTheaterType", "NewTheater rules (Y = Ares 3.0, N = YR 1.001)"),
 		.IniKey = "NewTheaterType",
 		.Value = &ExtConfigs::NewTheaterType,
 		.Type = ExtConfigs::SpecialOptionType::ReloadMap});

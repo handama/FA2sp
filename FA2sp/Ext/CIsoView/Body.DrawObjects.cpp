@@ -1626,7 +1626,7 @@ static void DrawMap()
 			{
 				int result = MessageBox(CIsoView::GetInstance()->GetSafeHwnd(),
 										Translations::TranslateOrDefault("MapIncludeWarningMessage",
-																		 "Included values will be saved directly in the map. External files will not be modified.\n"
+																		 "Saving keeps the include directives and skips unchanged entries from included files. External files will not be modified.\n"
 																		 "If you click 'OK', this warning will no longer pop up in this map."),
 										Translations::TranslateOrDefault("Warning", "Warning"),
 										MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONEXCLAMATION);

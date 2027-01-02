@@ -51,12 +51,93 @@ TEST(TriggerRegistryTest, VanillaMapChangesKeepBaseAndModeIndices)
     CINIOrderTracker::Clear(&doc);
 }
 
+TEST(TriggerRegistryTest, OnlyRootIncludeDirectivesBelongToTheMap)
+{
+    for (auto engine : {Engine::Ares, Engine::Phobos})
+    {
+        const std::string header = engine == Engine::Phobos ? "[$Include]\n" : "[#include]\n";
+        GameRules::Session session{engine, [&](std::string_view file) -> std::optional<std::string> {
+            if (file == "map") return header + "1=outer.ini\n";
+            if (file == "outer.ini") return header + "2=more.ini\n";
+            return Read(file);
+        }};
+        GameRules::Ini ini(session);
+        std::optional<GameRules::Ini> root;
+        ASSERT_TRUE(ini.load("map", true, &root));
+        ASSERT_TRUE(root);
+        const auto directives = root->effective(engine == Engine::Phobos ? "$Include" : "#include");
+        ASSERT_EQ(directives.size(), 1u);
+        EXPECT_EQ(directives.front().value, "outer.ini");
+        EXPECT_EQ(ini.get("Animations", "1"), "Included");
+    }
+}
+
+TEST(TriggerRegistryTest, MapSavePreservesLocalValuesAndPlusKeys)
+{
+    for (auto engine : {Engine::Ares, Engine::Phobos})
+    {
+        const std::string directive = engine == Engine::Phobos ? "$Include" : "#include";
+        const auto header = "[" + directive + "]\n";
+        const std::string original = header + "8=one.ini\n2=two.ini\n[Shared]\nSame=x\nKey=map\n+=local\n";
+        int reads = 0;
+        GameRules::Session session{engine, [&](std::string_view file) -> std::optional<std::string> {
+            if (file == "map") return original;
+            ++reads;
+            if (file == "one.ini") return "[Shared]\nSame=x\nKey=one\n+=external\n[Only]\nKey=secret\n";
+            if (file == "two.ini") return "[Shared]\nKey=two\n";
+            return std::nullopt;
+        }};
+        session.features.plus = true;
+        GameRules::Ini ini(session);
+        std::optional<GameRules::Ini> root;
+        ASSERT_TRUE(ini.load("map", true, &root));
+        ASSERT_TRUE(root);
+        ASSERT_EQ(reads, 2);
+        MapIniSource source;
+        CINIExt doc;
+        for (const auto& section : ini.physical())
+        {
+            const auto& name = section.name;
+            auto local = root->effective(name, false);
+            auto loaded = name == directive ? local : ini.effective(name);
+            source.Record(name, local, loaded);
+            for (const auto& entry : loaded)
+                doc.WriteString(name.c_str(), entry.key.c_str(), entry.value.c_str());
+        }
+        for (bool sorted : {false, true})
+        {
+            const auto saved = Snapshot(doc, sorted, sorted, source);
+            EXPECT_NE(saved.find("8=one.ini"), std::string::npos);
+            EXPECT_NE(saved.find("2=two.ini"), std::string::npos);
+            EXPECT_NE(saved.find("+=local"), std::string::npos);
+            EXPECT_NE(saved.find("Key=map"), std::string::npos);
+            EXPECT_NE(saved.find("Same=x"), std::string::npos);
+            EXPECT_EQ(saved.find("external"), std::string::npos);
+            EXPECT_EQ(saved.find("[Only]"), std::string::npos);
+        }
+        doc.WriteString("Only", "Key", "edited");
+        doc.WriteString("Shared", "Key", "changed");
+        const auto edited = Snapshot(doc, true, true, source);
+        EXPECT_NE(edited.find("Key=edited"), std::string::npos);
+        EXPECT_NE(edited.find("Key=changed"), std::string::npos);
+        EXPECT_EQ(reads, 2);
+        CINIOrderTracker::Clear(&doc);
+    }
+}
+
 TEST(TriggerRegistryTest, ExtensionsAndIncludedMapEntries)
 {
     CINIExt doc;
+    MapIniSource source;
+    doc.WriteString("#include", "1", "more.ini");
     doc.WriteString("Animations", "1", "Included");
-    const auto snapshot = Snapshot(doc, true, true);
-    EXPECT_NE(snapshot.find("1=Included"), std::string::npos);
+    source.Record("Animations", {}, {{"1", "Included"}});
+    const auto snapshot = Snapshot(doc, true, true, source);
+    EXPECT_NE(snapshot.find("[#include]\r\n1=more.ini"), std::string::npos);
+    EXPECT_EQ(snapshot.find("1=Included"), std::string::npos);
+    EXPECT_EQ(snapshot.find("[Animations]"), std::string::npos);
+    doc.WriteString("Animations", "1", "Edited");
+    EXPECT_NE(Snapshot(doc, true, true, source).find("1=Edited"), std::string::npos);
     Tables ares({Engine::Ares, "", "rules", "art", "", 0}, Read);
     ASSERT_TRUE(ares.Initialize());
     const auto& a = ares.ForMap(snapshot);

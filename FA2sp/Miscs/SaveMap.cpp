@@ -35,7 +35,7 @@
 #include "../Helpers/Helper.h"
 #include "../Helpers/TheaterHelpers.h"
 #include "../Helpers/CINIOrderTracker.h"
-#include "../Helpers/TriggerRegistry.h"
+#include "../Helpers/MapIniSource.h"
 
 std::optional<std::filesystem::file_time_type> SaveMapExt::SaveTime;
 
@@ -708,7 +708,10 @@ bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, 
                 oss << comments;
             }
 
-            auto saveSection = [&oss, pINI](INISection* pSection, const FString& sectionName)
+            const MapIniSource empty;
+            const auto& source = pINI == &CINI::CurrentDocument ? currentMapSource : empty;
+
+            auto saveSection = [&oss, &source, pINI](INISection* pSection, const FString& sectionName)
             {
                 const auto front = CMapDataExt::MapFrontlineComments.find(sectionName);
                 const auto inLine = CMapDataExt::MapInlineComments.find(sectionName);
@@ -774,7 +777,7 @@ bool SaveMapExt::SaveMap(CINI* pINI, CFinalSunDlg* pFinalSun, FString filepath, 
                     oss << "\n";
                 };
 
-                CINIOrderTracker::VisitEntries(pINI, sectionName, pSection, ExtConfigs::SaveMap_AdaptiveSorting, writeEntry);
+                source.VisitEntries(pINI, sectionName, pSection, ExtConfigs::SaveMap_AdaptiveSorting, writeEntry, true);
 
                 if (wroteSection)
                     oss << "\n";

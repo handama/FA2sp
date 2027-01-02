@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "StructureOverlaps.h"
 
 #include "../../Helpers/Translations.h"
 #include "../../Helpers/STDHelpers.h"
@@ -324,9 +325,10 @@ void CMapValidatorExt::ValidateStructureOverlapping(BOOL& result)
 	}
 
 	const auto format = FetchLanguageString("MV_OverlapStructures", "%1 structures overlap at (%2, %3): ");
+	StructureOverlaps reported;
 	for (const auto& [pos, objects] : overlaps)
 	{
-		if (objects.size() < 2) continue;
+		if (!reported.HasNewPair(objects)) continue;
 		const int x = map.GetXFromCoordIndex(pos), y = map.GetYFromCoordIndex(pos);
 		auto buffer = format;
 		buffer.ReplaceNumString(1, objects.size());

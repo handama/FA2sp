@@ -1,5 +1,4 @@
 #include "../Miscs/Hooks.INI.h"
-#include "../Miscs/SaveMap.h"
 #include <CMapData.h>
 #include "../Ext/CLoading/AssetLookup.h"
 #include "../Logger.h"
@@ -47,7 +46,11 @@ namespace TriggerRegistry
         auto& doc = CINIExt::CurrentDocument();
         if (type != GameRules::Type::OverlayTypes) MapObjects::BeforeDocument(&doc);
         return &tables->ForMap(Snapshot(doc, ExtConfigs::SaveMap_PreserveINISorting,
-            ExtConfigs::SaveMap_AdaptiveSorting));
+            ExtConfigs::SaveMap_AdaptiveSorting), [](std::string_view file) -> std::optional<std::string> {
+                auto it = currentMapSource.files.find(std::string(file));
+                if (it == currentMapSource.files.end()) return std::nullopt;
+                return it->second;
+            });
     }
     catch (const std::exception&)
     {

@@ -442,7 +442,7 @@ namespace
 }
 
 void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
-    bool bClear, bool bTrimSpace, bool bAllowInclude, std::vector<INIPair>* parentIncludeInis)
+    bool bClear, bool bTrimSpace, bool bAllowInclude)
 {
     MapObjects::IniBatch edit;
     MapObjects::BeforeDocument(this);
@@ -457,6 +457,7 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
     {
         if (this == &CurrentDocument)
         {
+            currentMapSource = {};
             INIIncludes::MapINIWarn = false;
             for (const char* name : MapObjects::Sections) MapObjects::AfterAccess(this, name);
             Logic::Active().ImportAll();
@@ -506,19 +507,16 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
             this != &CINI::Sound && this != &CINI::Eva && this != &CINI::Theme;
         // Preserve empty values, long map lines and a final line without a newline in the editor.
         features.editor = editable;
-        auto root = CINIManager::GetInstance().GetProperty(this).Name;
-        if (root.empty()) root = "<document>";
+        auto rootName = CINIManager::GetInstance().GetProperty(this).Name;
+        if (rootName.empty()) rootName = "<document>";
         const char* directive = ExtConfigs::IncludeType ? "$Include" : "#include";
+        const bool mapIncludes = this == &CurrentDocument && ExtConfigs::AllowIncludes;
         bool first = true;
         auto read = [&](std::string_view file) -> std::optional<std::string> {
             if (first)
             {
                 first = false;
-                if (!parentIncludeInis) return std::string(input);
-                std::string text = std::string("[") + directive + "]\n";
-                for (const auto& [key,value] : *parentIncludeInis)
-                    text.append(key.GetString()).append("=").append(value.GetString()).append("\n");
-                return text;
+                return std::string(input);
             }
             if (file.empty() || file.front()=='/' || file.front()=='\\' ||
                 file.find(':')!=file.npos || file.find("..")!=file.npos) return std::nullopt;
@@ -531,27 +529,26 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
             GameDeleteArray(bytes,size);
             if ((ExtConfigs::UTF8Support_InferEncoding && enc==UTF8) || enc==UTF8_BOM)
                 text.toANSI();
+            if (mapIncludes) currentMapSource.files.emplace(file, text);
             return text;
         };
         GameRules::Session session{engine,read,0,features};
         GameRules::Ini ini(session);
-        ini.load(root.c_str(),this == &CurrentDocument);
-        if (this == &CurrentDocument && ExtConfigs::AllowIncludes && ini.hasSection(directive))
-            INIIncludes::MapINIWarn = true;
+        std::optional<GameRules::Ini> root;
+        ini.load(rootName.c_str(),this == &CurrentDocument, mapIncludes ? &root : nullptr);
+        if (root) INIIncludes::MapINIWarn = true;
         for (const auto& section : ini.physical())
         {
             const auto& name = section.name;
-            if (name.empty() || ((parentIncludeInis || (this == &CurrentDocument && ExtConfigs::AllowIncludes)) && name == directive) ||
-                !LoadedSections.insert(name.c_str()).second) continue;
+            if (name.empty() || !LoadedSections.insert(name.c_str()).second) continue;
             ParsedSection target{this,AddOrGetSection(name.c_str()),name.c_str()};
-            const bool phobos = this == &CurrentDocument && features.inherit==GameRules::Engine::Phobos &&
-                ini.exists(name,"$Inherits");
-            for (auto& entry : ini.effective(name))
-            {
-                // Editable maps store the decoded entries exactly once.
-                if (phobos && entry.key=="$Inherits") continue;
+            const bool directiveSection = root && name == directive;
+            auto entries = directiveSection ? root->effective(name, false) : ini.effective(name);
+            if (root || (this == &CurrentDocument && features.inherit == GameRules::Engine::Phobos &&
+                ini.exists(name, "$Inherits")))
+                currentMapSource.Record(name, (root ? *root : ini).effective(name, false), entries);
+            for (const auto& entry : entries)
                 target.Put(entry.key.c_str(),entry.value.c_str());
-            }
         }
         // The second pass only associates original comments with editable map keys.
         if (!keepComment) input = {};

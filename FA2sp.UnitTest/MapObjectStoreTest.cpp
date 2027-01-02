@@ -1,6 +1,7 @@
 #include "TestCommon.h"
 #include <MapObjects/Host.h>
 #include <MapObjects/CellLayers.h>
+#include <Ext/CMapValidator/StructureOverlaps.h>
 #include <Miscs/ClipboardRows.h>
 #include <Miscs/ClipboardUnits.h>
 #include <Miscs/Hooks.INI.h>
@@ -19,6 +20,26 @@ namespace
         });
         return result;
     }
+}
+
+TEST(MapObjectStore, ReportsOnlyFirstSharedCellPerBuildingPair)
+{
+    Pool buildings(Kind::Building);
+    Data data;
+    data.TypeID = "GAPOWR";
+    for (int i = 0; i < 3; ++i)
+        buildings.Add(data);
+    const auto* a = buildings.At(0);
+    const auto* b = buildings.At(1);
+    const auto* c = buildings.At(2);
+
+    StructureOverlaps reported;
+    EXPECT_FALSE(reported.HasNewPair({a}));
+    EXPECT_TRUE(reported.HasNewPair({a, b}));
+    EXPECT_FALSE(reported.HasNewPair({b, a}));
+    EXPECT_TRUE(reported.HasNewPair({a, b, c}));
+    EXPECT_FALSE(reported.HasNewPair({c, a}));
+    EXPECT_FALSE(reported.HasNewPair({b, c}));
 }
 
 TEST(MapObjectStore, DeleteHeadIsLocalAndSlotsAreGenerationChecked)

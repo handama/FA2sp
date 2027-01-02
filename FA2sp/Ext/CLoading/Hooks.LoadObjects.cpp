@@ -1,5 +1,6 @@
 #include "Body.h"
 #include "AssetLookup.h"
+#include "../../Helpers/MapIniSource.h"
 
 #include <Helpers/Macro.h>
 
@@ -251,6 +252,8 @@ DEFINE_HOOK(49D63A, CLoading_LoadMap_ReloadGame, 5)
     CMapDataExt::IsLoadingMapFile = true;
     MapObjects::ResetDocument();
     CINIOrderTracker::Clear(&CINIExt::CurrentDocument);
+    currentMapSource = {};
+    INIIncludes::MapINIWarn = false;
     CMapDataExt::MapInlineComments.clear();
     CMapDataExt::MapFrontlineComments.clear();
     CMapDataExt::MapInsectionComments.clear();

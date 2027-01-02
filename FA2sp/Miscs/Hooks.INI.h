@@ -71,7 +71,7 @@ public:
     int ClearAndLoad(const char* lpPath, int bTrimSpace = 0);
 
     void LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
-        bool bClear, bool bTrimSpace, bool bAllowInclude, std::vector<std::pair<ppmfc::CString, ppmfc::CString>>* parentIncludeInis = nullptr);
+        bool bClear, bool bTrimSpace, bool bAllowInclude);
     void LoadFASetting(const FString& path);
     static bool IsLoadingFAini;
 

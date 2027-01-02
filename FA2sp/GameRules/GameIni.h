@@ -35,6 +35,7 @@ namespace GameRules
     struct Entry
     {
         std::string key, value;
+        bool appended = false;
     };
 
     namespace Detail
@@ -63,7 +64,7 @@ namespace GameRules
     {
     public:
         explicit Ini(Session& session) : session_(session) {}
-        bool load(std::string_view file, bool map = false);
+        bool load(std::string_view file, bool map = false, std::optional<Ini>* root = nullptr);
         bool mergeBytes(std::string_view data);
         bool hasSection(std::string_view name);
         bool exists(std::string_view name, std::string_view key);

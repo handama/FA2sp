@@ -24,9 +24,9 @@ FAData_TriggerAndScript.ini 中，行为 41 经参数 25 使用 515，行为 42 
 - AllowInherits 控制继承。InheritType=false 处理 Ares 的 [子节]:[父节]，true 处理 Phobos 的 $Inherits。AllowPlusEqual 单独控制加号键。语法选项与下列读取、注册及挂载选项互相独立。
 - AresIniCompatibility 合并重复节键查找、整值首尾字节裁剪和原 ExtendedValidationAres 长度检查。开启时中文引用可能被截断，键名保留。校验上限不改变具体读取函数的缓冲区。
 - PhobosNumberParsing 控制数值解析。AresRegistryOrder 选择类型预注册与隐式引用顺序。PhobosDefaultProjectile 在基础规则完成后初始化 B48 默认投射物，先于模式及地图。
-- AresMixOrder 控制语言包和 ares.mix 的挂载位置。UseStrictNewTheater 限制战区和素材回退。NewTheaterType 控制第二字母替换范围。
+- AresMixOrder 控制语言包和 ares.mix 的挂载位置。UseStrictNewTheater 限制地图类型和素材回退。NewTheaterType 控制第二字母替换范围。
 - 随附标准版与 RevengeNow 默认只开启上述五个兼容选项中的 AresRegistryOrder。选择 Ares 3.0 对照环境时还需启用 AresIniCompatibility 和 AresMixOrder。Phobos B44 对照使用 PhobosNumberParsing，B48 另启用 PhobosDefaultProjectile。独立工具的预设与用户偏好分离。
-- CINI 每个节名和键名只能保留一个值。加载时将查询命中值写入编辑器字典，并展开可见的 Phobos 继承值。当前地图保存和注册表快照均使用平铺后的条目，已处理的包含与继承指令不再保留，外部文件不被改写。编辑器保留空值、长行、无末尾换行的地图行与原始注释。编辑器内存中已合并的重复项无法无损还原。
+- CINI 每个节名和键名只能保留一个值。加载时将查询命中值写入编辑器字典，并展开可见的 Phobos 继承值。加载地图时记录包含文件内容、地图原值和合并后的值。保存地图和生成注册表快照时保留地图自身的包含指令及 $Inherits，未修改的外部键不写入地图，被覆盖的本地键保留原值。编辑器内修改过的值写入地图。保存时不再读取或改写外部文件。重新加载时仍按游戏的包含规则处理同名键。编辑器保留空值、长行、无末尾换行的地图行与原始注释。编辑器内存中已合并的重复项无法无损还原。
 - 地图快照使用手动保存顺序，不写文件或改动键队列。编辑器不自动附加多人模式文件。完整实机回放仍可显式传入模式文件。
 
 ### 覆盖物
@@ -112,11 +112,11 @@ P48 启用 Phobos B48 默认投射物，P 保留 B44。使用 Replay.exe animati
 
 ### 宿主和新增注册表验证
 
-原版、Ares 3.0、Phobos B44 分开运行。六个战区各跑到第 150 帧。FA2SP 测试副本依次打开温带、雪地、城市、新城市、沙漠和月球，调用正式的参数加载、整图渲染、地形历史和地图保存路径。测试代码只存在于独立副本中。复测见相邻 ra2_decomp 仓库的 tools/yr_registry/complete_check.py。
+原版、Ares 3.0、Phobos B44 分开运行。六种地图类型各跑到第 150 帧。FA2SP 测试副本依次打开温带、雪地、城市、新城市、沙漠和月球，调用正式的参数加载、整图渲染、地形历史和地图保存路径。测试代码只存在于独立副本中。复测见相邻 ra2_decomp 仓库的 tools/yr_registry/complete_check.py。
 
 - 18 次地图加载各验证 515、527、539 和临时的覆盖物、纯 rules 动画参数，共 32412 个列表位置。四个 rules+map 列表用实机数组对照，另在编辑器中追加一个动画并核对其新下标。纯 rules 用离线基准核对，不得出现该动画。
-- 三种配置均保存并重开了编号 256 的覆盖物。历史记录撤销恢复为空，重做恢复为 256。Ares 和 Phobos 各自的包含与继承测试保留展开后的值，输出不残留指令。
-- 18 张整图使用编辑器导出。每次对照五个动画的文件名和 SHP 宽度，含 GAPOWR_A。雪地使用 GAPOWR_A.SHP，其他五个战区在此样本中使用 GGPOWR_A.SHP。文件来源和渲染画面分开验证，没有进行游戏逐帧像素比对。
+- 三种配置均保存并重开了编号 256 的覆盖物。历史记录撤销恢复为空，重做恢复为 256。当时的包含与继承测试针对旧版展开保存行为，不覆盖当前的包含指令保留逻辑。
+- 18 张整图使用编辑器导出。每次对照五个动画的文件名和 SHP 宽度，含 GAPOWR_A。雪地使用 GAPOWR_A.SHP，其他五种地图类型在此样本中使用 GGPOWR_A.SHP。文件来源和渲染画面分开验证，没有进行游戏逐帧像素比对。
 - 21 局媒体及颜色样本对照 SoundList、DialogList、Themes、Movies、Colors 和 ColorAdd。ColorAdd 只有 16 个物理位置，未命名尾部按零值校验，列表仅展示已命名项。多人 Houses 的真人和电脑位置由开局参数产生。
 - 另外 3 局使用本地 Phobos 3b8dcc1eb 测试构建对照十个扩展列表。RadiationTypes 在显式规则条目之后补 Radiation，地图条目继续追加。AITargetTypes 和 AIScriptsList 仅按逗号拆分。无效目标被跳过，空列表仍占一个位置。以上两组总计 156 张表、25964 个位置。
 - RevengeNow 配置 568 指向 [TeamTargetTechnoTypes]。本机样本的 37 项与该小节一致。[General] 的同名键只列了前 34 项。尚无该版本运行时数组的独立证据，不能据此确定最后三项在该模组内是否可用。

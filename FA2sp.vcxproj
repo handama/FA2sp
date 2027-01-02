@@ -504,6 +504,7 @@
     <ClInclude Include="FA2sp\Ext\CMapData\IndexedCellStore.h" />
     <ClInclude Include="FA2sp\Ext\CMapData\MinimapObjects.h" />
     <ClInclude Include="FA2sp\Ext\CMapValidator\Body.h" />
+    <ClInclude Include="FA2sp\Ext\CMapValidator\StructureOverlaps.h" />
     <ClInclude Include="FA2sp\Ext\CMinimap\Body.h" />
     <ClInclude Include="FA2sp\Ext\COptions\Body.h" />
     <ClInclude Include="FA2sp\Ext\CPropertyAircraft\Body.h" />
@@ -528,6 +529,7 @@
     <ClInclude Include="FA2sp\GameRules\TriggerTables.h" />
     <ClInclude Include="FA2sp\GameRules\Registry.h" />
     <ClInclude Include="FA2sp\Helpers\TriggerRegistry.h" />
+    <ClInclude Include="FA2sp\Helpers\MapIniSource.h" />
     <ClInclude Include="FA2sp\FA2sp.h" />
     <ClInclude Include="FA2sp\FA2sp.Constants.h" />
     <ClInclude Include="FA2sp\Helpers\FString.h" />

@@ -214,16 +214,17 @@ namespace GameRules
             if (eq == string_view::npos) continue;
             auto k = trim(v.substr(0, eq)), value = trim(v.substr(eq+1));
             if (k.empty() || (!editor && value.empty())) continue;
-            string key = k == "+" && session_.features.plus.value_or(aresIni()) ?
+            const bool appended = k == "+" && session_.features.plus.value_or(aresIni());
+            string key = appended ?
                 "var_" + to_string(session_.nextPlus++) : string(k);
-            write(merging ? ensure(pending.name) : pending, {std::move(key), string(value)}, merging);
+            write(merging ? ensure(pending.name) : pending, {std::move(key), string(value), appended}, merging);
         }
         flush();
         return found;
     }
 
 
-    bool Ini::load(string_view file, bool map)
+    bool Ini::load(string_view file, bool map, optional<Ini>* root)
     {
         unordered_set<string> visited;
         if (session_.includes() == Engine::Ares) visited.emplace(file);
@@ -249,6 +250,9 @@ namespace GameRules
             }
             files_.push_back(name);
             bool ok = mergeBytes(*bytes);
+            // Keep the map's own entries before any recursive merge changes them.
+            if (!depth && root && hasSection(session_.includes() == Engine::Phobos ? "$Include" : "#include"))
+                root->emplace(*this);
             // CCINIClass::Load consumes the map digest before the Ares exit hook.
             if (map && !depth && ok && session_.includes() != Engine::Phobos) consumeDigest();
             if (session_.includes() == Engine::Ares)
@@ -434,7 +438,7 @@ namespace GameRules
                 if (!depth)
                 {
                     auto* winner = lookup(current,e.key,aresIni());
-                    if (winner) result.push_back({e.key,winner->value});
+                    if (winner) result.push_back({e.key,winner->value,winner->appended});
                 }
                 else
                 {

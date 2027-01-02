@@ -1,6 +1,7 @@
 #include "Body.h"
 #include "../../MapObjects/CellLayers.h"
 #include "../../Miscs/Hooks.INI.h"
+#include "../../Helpers/MapIniSource.h"
 
 #include <Helpers/Macro.h>
 #include <CINI.h>
@@ -474,6 +475,7 @@ DEFINE_HOOK(4B9E38, CMapData_CreateMap_InitializeMapDataExt, 5)
 	CMapDataExt::InitializeAllHdmEdition();
 	CViewObjectsExt::SetBrowserLoad(true);
 	CINIOrderTracker::Clear(&CINIExt::CurrentDocument);
+	currentMapSource = {};
 	CMapDataExt::MapInlineComments.clear();
 	CMapDataExt::MapFrontlineComments.clear();
 	CMapDataExt::MapInsectionComments.clear();

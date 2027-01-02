@@ -118,7 +118,7 @@ namespace TriggerRegistry
             return true;
         }
 
-        const GameRules::Registry& ForMap(std::string bytes)
+        const GameRules::Registry& ForMap(std::string bytes, GameRules::Reader included = {})
         {
             if (profile.input && !profile.input->map) return base_;
             if (bytes.empty() && !profile.input) return base_;
@@ -126,8 +126,15 @@ namespace TriggerRegistry
             reusable_ = false;
             snapshot_ = std::move(bytes);
             session_.nextPlus = plus_;
-            GameRules::Ini map(session_);
+            auto mapSession = session_;
+            if (included)
+                mapSession.read = [&](std::string_view file) -> std::optional<std::string> {
+                    if (file == "<current-map>") return snapshot_;
+                    return included(file);
+                };
+            GameRules::Ini map(mapSession);
             if (!snapshot_.empty() && !map.load("<current-map>", true)) return base_;
+            session_.nextPlus = mapSession.nextPlus;
             auto art = art_;
             current_ = base_;
             const auto source = profile.input ? profile.input->source : Source::Rules;

@@ -33,6 +33,9 @@
     <ClInclude Include="FA2sp\Helpers\TriggerRegistry.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="FA2sp\Helpers\MapIniSource.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="FA2sp\FA2sp.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -239,6 +242,9 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="FA2sp\Ext\CMapValidator\Body.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FA2sp\Ext\CMapValidator\StructureOverlaps.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="FA2sp\Helpers\InstructionSet.h">

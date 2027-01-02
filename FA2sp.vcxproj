@@ -523,6 +523,7 @@
     <ClInclude Include="FA2sp\Ext\CTileSetBrowserFrame\TabPages\WaypointSort.h" />
     <ClInclude Include="FA2sp\Ext\FA2Expand.h" />
     <ClInclude Include="FA2sp\Ext\CTileSetBrowserFrame\Body.h" />
+    <ClInclude Include="FA2sp\GameRules\AnimationFile.h" />
     <ClInclude Include="FA2sp\GameRules\GameIni.h" />
     <ClInclude Include="FA2sp\GameRules\TriggerTables.h" />
     <ClInclude Include="FA2sp\GameRules\Registry.h" />

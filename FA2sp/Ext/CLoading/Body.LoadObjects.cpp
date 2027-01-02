@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "../../GameRules/AnimationFile.h"
 #include "../../Helpers/TriggerRegistry.h"
 #include "AssetLookup.h"
 #include "BuildingAnimationData.h"
@@ -489,25 +490,21 @@ FString CLoadingExt::GetBuildingFileID(const FString& ID)
 
 FString CLoadingExt::GetInfantryFileID(const FString& ID)
 {
-	FString ArtID = GetArtID(ID);
-
-	FString ImageID = ArtID;
-
-	if (ExtConfigs::ArtImageSwap)
-		ImageID = CINI::Art->GetString(ArtID, "Image", ArtID);
-
+	FString art = GetArtID(ID);
+	FString image = art;
+	if (ExtConfigs::ArtImageSwap) image = CINI::Art->GetString(art, "Image", art);
 	if (Variables::RulesMap.GetBool(ID, "AlternateTheaterArt"))
-		ImageID += this->TheaterIdentifier;
-	else if (Variables::RulesMap.GetBool(ID, "AlternateArcticArt"))
-		if (this->TheaterIdentifier == 'A')
-		{
-			auto& letter = TheaterHelpers::GetFileTheaterLetter();
-			ImageID += letter['A'];
-		}
-	if (!CINI::Art->SectionExists(ImageID))
-		ImageID = ArtID;
-
-	return ImageID;
+	{
+		FString variant = image;
+		variant += this->TheaterIdentifier;
+		if (CINI::Art->SectionExists(variant)) return variant;
+	}
+	else if (this->TheaterIdentifier == 'A' && Variables::RulesMap.GetBool(ID, "AlternateArcticArt"))
+	{
+		// Arctic art does not require a separate Art section.
+		image += TheaterHelpers::GetFileTheaterLetter()['A'];
+	}
+	return image;
 }
 
 FString CLoadingExt::GetArtID(const FString& ID)
@@ -600,6 +597,38 @@ bool CLoadingExt::IsBioReactor(const FString& ID)
 	if (!isBioReactor) return false;
 
 	return true;
+}
+
+// Direct building parts, animation IDs and their Image aliases have different lookup rules.
+static FString AnimationFile(CLoadingExt* loader, const FString& id, bool direct)
+{
+	FString image = id;
+	if (!direct) image = CINI::Art->GetString(id, "Image", id);
+	auto flag = [](const FString& section) -> std::optional<bool> {
+		if (CINI::Art->KeyExists(section, "NewTheater")) return CINI::Art->GetBool(section, "NewTheater");
+		return std::nullopt;
+	};
+	const auto theater = loader->TheaterIdentifier;
+	const char letterCode = TheaterHelpers::GetFileTheaterLetter()[theater];
+	const auto found = GameRules::AnimationFile(id.c_str(), image.c_str(),
+		!direct && CINI::Art->GetBool(id, "Theater"), loader->GetFileExtension().GetString(),
+		direct ? std::optional<bool>(true) : flag(id), image == id ? std::nullopt : flag(image),
+		letterCode ? letterCode : theater, ExtConfigs::NewTheaterType,
+		[](const std::string& file) { return CLoadingExt::HasFileExt(file.c_str()); });
+	if (!found.empty()) return found.c_str();
+	FString original = image + ".SHP";
+	FString file = original;
+	if (!ExtConfigs::UseStrictNewTheater && image.GetLength() >= 2)
+	{
+		if (CLoadingExt::HasFileExt(original)) return original;
+		auto& letter = TheaterHelpers::GetFileTheaterLetter();
+		for (char c : {'T','A','U','N','L','D'})
+		{
+			file.SetAt(1, letter[c]);
+			if (CLoadingExt::HasFileExt(file)) return file;
+		}
+	}
+	return "";
 }
 
 static FString GetFinalLoopAnim(const FString& image)
@@ -723,54 +752,10 @@ void CLoadingExt::LoadBuilding_Normal(const FString& ID, bool loadAsGarrisonDama
 		int deltaY = 0, FString customPal = "", bool shadow = false, int forceNewTheater = -1,
 		bool isBib = false, const FString* animationID = nullptr) -> bool
 	{
-		bool applyNewTheater = CINI::Art->GetBool(name, "NewTheater");
 		int opacity = 255 - CINI::Art->GetInteger(name, "Translucency") * 256 / 100;
 		opacity = std::clamp(opacity, 0, 255);
-		name = CINI::Art->GetString(name, "Image", name);
-		applyNewTheater = CINI::Art->GetBool(name, "NewTheater", applyNewTheater);
-
-		FString file = name + ".SHP";
-		int loadedMix = CLoadingExt::HasFileMix(file);
-		// if anim file in RA2(MD).mix, always use NewTheater = yes
-		if (Ra2dotMixes.find(loadedMix) != Ra2dotMixes.end())
-		{
-			applyNewTheater = true;
-		}
-
-		if (applyNewTheater || forceNewTheater == 1)
-			SetTheaterLetter(file, ExtConfigs::NewTheaterType ? 1 : 0);
-		if (!HasFileExt(file))
-		{
-			SetGenericTheaterLetter(file);
-			if (!HasFileExt(file))
-			{
-				if (!ExtConfigs::UseStrictNewTheater)
-				{
-					auto searchNewTheater = [this, &file](char t)
-						{
-							if (file.GetLength() >= 2)
-								file.SetAt(1, t);
-							return HasFileExt(file);
-						};
-					file = name + ".SHP";
-
-					auto& letter = TheaterHelpers::GetFileTheaterLetter();
-					if (!HasFileExt(file))
-						if (!searchNewTheater(letter['T']))
-							if (!searchNewTheater(letter['A']))
-								if (!searchNewTheater(letter['U']))
-									if (!searchNewTheater(letter['N']))
-										if (!searchNewTheater(letter['L']))
-											if (!searchNewTheater(letter['D']))
-												return false;
-				}
-				else
-				{
-					return false;
-				}
-			}
-		}
-
+		const auto file = AnimationFile(this, name, forceNewTheater == 1);
+		if (file.IsEmpty()) return false;
 		if (!CMixFile::LoadSHP(file))
 			return false;
 		ShapeHeader header;
@@ -1249,53 +1234,10 @@ void CLoadingExt::LoadBuilding_Damaged(const FString& ID, bool loadAsRubble)
 		int deltaY = 0, FString customPal = "", bool shadow = false, int forceNewTheater = -1,
 		bool isBib = false, const FString* animationID = nullptr) -> bool
 	{
-			bool applyNewTheater = CINI::Art->GetBool(name, "NewTheater");
-			int opacity = 255 - CINI::Art->GetInteger(name, "Translucency") * 256 / 100;
-			opacity = std::clamp(opacity, 0, 255);
-			name = CINI::Art->GetString(name, "Image", name);
-			applyNewTheater = CINI::Art->GetBool(name, "NewTheater", applyNewTheater);
-
-			FString file = name + ".SHP";
-			int loadedMix = CLoadingExt::HasFileMix(file);
-			// if anim file in RA2(MD).mix, always use NewTheater = yes
-			if (Ra2dotMixes.find(loadedMix) != Ra2dotMixes.end())
-			{
-				applyNewTheater = true;
-			}
-
-			if (applyNewTheater || forceNewTheater == 1)
-				SetTheaterLetter(file, ExtConfigs::NewTheaterType ? 1 : 0);
-			if (!HasFileExt(file))
-			{
-				SetGenericTheaterLetter(file);
-				if (!HasFileExt(file))
-				{
-					if (!ExtConfigs::UseStrictNewTheater)
-					{
-						auto searchNewTheater = [this, &file](char t)
-							{
-								if (file.GetLength() >= 2)
-									file.SetAt(1, t);
-								return HasFileExt(file);
-							};
-						file = name + ".SHP";
-						auto& letter = TheaterHelpers::GetFileTheaterLetter();
-						if (!HasFileExt(file))
-							if (!searchNewTheater(letter['T']))
-								if (!searchNewTheater(letter['A']))
-									if (!searchNewTheater(letter['U']))
-										if (!searchNewTheater(letter['N']))
-											if (!searchNewTheater(letter['L']))
-												if (!searchNewTheater(letter['D']))
-													return false;
-					}
-					else
-					{
-						return false;
-					}
-				}
-			}
-
+		int opacity = 255 - CINI::Art->GetInteger(name, "Translucency") * 256 / 100;
+		opacity = std::clamp(opacity, 0, 255);
+		const auto file = AnimationFile(this, name, forceNewTheater == 1);
+		if (file.IsEmpty()) return false;
 		if (!CMixFile::LoadSHP(file))
 			return false;
 		ShapeHeader header;
@@ -1769,51 +1711,8 @@ void CLoadingExt::LoadBuilding_Rubble(const FString& ID)
 		int deltaY = 0, bool shadow = false, int forceNewTheater = -1,
 		bool isBib = false) -> bool
 	{
-			bool applyNewTheater = CINI::Art->GetBool(name, "NewTheater");
-			name = CINI::Art->GetString(name, "Image", name);
-			applyNewTheater = CINI::Art->GetBool(name, "NewTheater", applyNewTheater);
-
-			FString file = name + ".SHP";
-			int loadedMix = CLoadingExt::HasFileMix(file);
-			// if anim file in RA2(MD).mix, always use NewTheater = yes
-			if (Ra2dotMixes.find(loadedMix) != Ra2dotMixes.end())
-			{
-				applyNewTheater = true;
-			}
-
-			if (applyNewTheater || forceNewTheater == 1)
-				SetTheaterLetter(file, ExtConfigs::NewTheaterType ? 1 : 0);
-			if (!HasFileExt(file))
-			{
-				SetGenericTheaterLetter(file);
-				if (!HasFileExt(file))
-				{
-					if (!ExtConfigs::UseStrictNewTheater)
-					{
-						auto searchNewTheater = [this, &file](char t)
-							{
-								if (file.GetLength() >= 2)
-									file.SetAt(1, t);
-								return HasFileExt(file);
-							};
-						file = name + ".SHP";
-						auto& letter = TheaterHelpers::GetFileTheaterLetter();
-						if (!HasFileExt(file))
-							if (!searchNewTheater(letter['T']))
-								if (!searchNewTheater(letter['A']))
-									if (!searchNewTheater(letter['U']))
-										if (!searchNewTheater(letter['N']))
-											if (!searchNewTheater(letter['L']))
-												if (!searchNewTheater(letter['D']))
-													return false;
-					}
-					else
-					{
-						return false;
-					}
-				}
-			}
-
+		const auto file = AnimationFile(this, name, forceNewTheater == 1);
+		if (file.IsEmpty()) return false;
 		if (!CMixFile::LoadSHP(file))
 			return false;
 		ShapeHeader header;
@@ -1873,7 +1772,7 @@ void CLoadingExt::LoadInfantry(const FString& ID)
 	FString ImageID = GetInfantryFileID(ID);
 	bool bHasShadow = !Variables::RulesMap.GetBool(ID, "NoShadow");
 
-	FString sequenceName = CINI::Art->GetString(ImageID, "Sequence");
+	FString sequenceName = CINI::Art->GetString(ImageID, "Sequence", CINI::Art->GetString(ArtID, "Sequence"));
 	bool deployable = Variables::RulesMap.GetBool(ID, "Deployer") && CINI::Art->KeyExists(sequenceName, "Deployed");
 	bool waterable = Variables::RulesMap.GetString(ID, "MovementZone") == "AmphibiousDestroyer" 
 		&& CINI::Art->KeyExists(sequenceName, "Swim");
@@ -1974,10 +1873,14 @@ void CLoadingExt::LoadTerrainOrSmudge(const FString& ID, bool terrain)
 {
 	FString ArtID = GetArtID(ID);
 	FString ImageID = GetTerrainOrSmudgeFileID(ID);
-	FString FileName = ImageID + this->GetFileExtension();
+	const bool theater = CINI::Art->GetBool(ArtID, "Theater");
+	FString FileName = ImageID + ".shp";
+	if (theater) FileName = ID + this->GetFileExtension();
 	if (!CMixFile::LoadSHP(FileName))
 	{
-		FileName = ImageID + ".shp";
+		if (ExtConfigs::UseStrictNewTheater) return;
+		if (theater) FileName = ImageID + ".shp";
+		else FileName = ImageID + this->GetFileExtension();
 		if (!CMixFile::LoadSHP(FileName))
 			return;
 	}
@@ -2189,7 +2092,7 @@ void CLoadingExt::LoadVehicleOrAircraft(const FString& ID, int tiltType)
 	LoadInsignia(ID);
 	FString ArtID = GetArtID(ID);
 	const bool useDepthBuffer = CINI::Art->GetBool(ArtID, "UseBuffer");
-	FString ImageID = GetVehicleOrAircraftFileID(ID);
+	FString ImageID = CINI::Art->GetBool(ArtID, "Voxel") ? GetVehicleOrAircraftFileID(ID) : GetInfantryFileID(ID);
 	bool bHasTurret = Variables::RulesMap.GetBool(ID, "Turret");
 	bool bHasShadow = !Variables::RulesMap.GetBool(ID, "NoShadow");
 	int facings = ExtConfigs::ExtFacings ? 32 : 8;
@@ -4357,8 +4260,8 @@ void CLoadingExt::LoadFires(const ppmfc::CString& ImageID)
 {
 	auto loadingExt = (CLoadingExt*)CLoading::Instance();
 	auto finalID = GetFinalLoopAnim(ImageID);
-	finalID = CINI::Art->GetString(finalID, "Image", finalID);
-	auto fileName = finalID + ".shp";
+	auto fileName = AnimationFile(loadingExt, finalID, false);
+	if (fileName.IsEmpty()) return;
 	if (auto pal = PalettesManager::LoadPalette("anim.pal"))
 	{
 		if (!CMixFile::LoadSHP(fileName))
@@ -4908,78 +4811,37 @@ void CLoadingExt::LoadOverlay(const FString& pRegName, int nIndex)
 	ArtID = GetArtID(lpOvrlName);
 	ImageID = CINI::Art->GetString(ArtID, "Image", ArtID);
 
-	filename = ArtID + GetFileExtension();
-
-	auto probe = [](const FString& candidate) {
-		return CLoadingExt::HasFileExt(candidate);
-	};
+	auto probe = [](const FString& candidate) { return CLoadingExt::HasFileExt(candidate); };
+	const bool theater = CINI::Art->GetBool(ArtID, "Theater");
+	const bool newTheater = CINI::Art->GetBool(ArtID, "NewTheater");
+	filename = ImageID + ".SHP";
+	if (theater) filename = ImageID + GetFileExtension();
+	if (!theater && newTheater)
+		SetTheaterLetter(filename, ExtConfigs::NewTheaterType ? 1 : 0);
 	bool findFile = probe(filename);
-
-	if (!findFile)
+	if (!findFile && newTheater && ImageID.GetLength() >= 2)
 	{
-		auto searchNewTheater = [&findFile, &filename, &probe](char t)
-			{
-				if (!findFile)
-				{
-					filename.SetAt(1, t);
-					findFile = probe(filename);
-				}
-			};
-
-		filename = ArtID + ".shp";
-
+		SetGenericTheaterLetter(filename);
+		findFile = probe(filename);
+	}
+	if (!findFile && !ExtConfigs::UseStrictNewTheater)
+	{
+		auto& suffixes = TheaterHelpers::GetFileTheaterSuffix();
+		auto& letters = TheaterHelpers::GetFileTheaterLetter();
+		for (char c : {'T','A','U','N','L','D'})
+		{
+			filename = ImageID + ".SHP";
+			if (ImageID.GetLength() >= 2) filename.SetAt(1, letters[c]);
+			if ((findFile = probe(filename))) break;
+			filename = ImageID + "." + suffixes[c];
+			if ((findFile = probe(filename))) break;
+		}
+	}
+	if (!theater && findFile)
+	{
 		palName = "unit";
 		GetFullPaletteName(palName);
 		palette = PalettesManager::LoadPalette(palName);
-
-		if (strlen(ArtID) >= 2)
-		{		
-			if (!findFile)
-			{
-				SetTheaterLetter(filename, ExtConfigs::NewTheaterType ? 1 : 0);
-				findFile = probe(filename);
-			}
-			searchNewTheater('G');
-			searchNewTheater(ArtID[1]);
-			if (!ExtConfigs::UseStrictNewTheater)
-			{
-				auto& letter = TheaterHelpers::GetFileTheaterLetter();
-				searchNewTheater(letter['T']);
-				searchNewTheater(letter['A']);
-				searchNewTheater(letter['U']);
-				searchNewTheater(letter['N']);
-				searchNewTheater(letter['L']);
-				searchNewTheater(letter['D']);
-			}
-		}
-		else
-		{
-			findFile = probe(filename);
-		}
-	}
-	auto searchOtherTheater = [this, &filename, &ArtID, &findFile, &palette, &probe](const char* theater)
-		{
-			if (!findFile)
-			{
-				filename = ArtID + "." + theater;
-				findFile = probe(filename);
-				if (findFile)
-				{
-					FString palName;
-					palName.Format("iso%s.pal", theater);
-					palette = PalettesManager::LoadPalette(palName);
-				}
-			}
-		};
-	if (!findFile)
-	{
-		auto& suffixes = TheaterHelpers::GetFileTheaterSuffix();
-		searchOtherTheater(suffixes['T']);
-		searchOtherTheater(suffixes['A']);
-		searchOtherTheater(suffixes['U']);
-		searchOtherTheater(suffixes['N']);
-		searchOtherTheater(suffixes['L']);
-		searchOtherTheater(suffixes['D']);
 	}
 	if (istiberium || isveinhole || isveins)
 		palette = PalettesManager::LoadPalette("temperat.pal");
@@ -4999,51 +4861,8 @@ void CLoadingExt::LoadOverlay(const FString& pRegName, int nIndex)
 		int deltaY = 0, FString customPal = "", bool shadow = false, int forceNewTheater = -1) -> bool
 	{
 		FString CurrentLoadingAnim;
-		bool applyNewTheater = CINI::Art->GetBool(name, "NewTheater");
-		name = CINI::Art->GetString(name, "Image", name);
-		applyNewTheater = CINI::Art->GetBool(name, "NewTheater", applyNewTheater);
-
-		FString file = name + ".SHP";
-		int loadedMix = CLoadingExt::HasFileMix(file);
-		// if anim file in RA2(MD).mix, always use NewTheater = yes
-		if (Ra2dotMixes.find(loadedMix) != Ra2dotMixes.end())
-		{
-			applyNewTheater = true;
-		}
-
-		if (applyNewTheater || forceNewTheater == 1)
-			SetTheaterLetter(file, ExtConfigs::NewTheaterType ? 1 : 0);
-		if (!probe(file))
-		{
-			SetGenericTheaterLetter(file);
-			if (!probe(file))
-			{
-				if (!ExtConfigs::UseStrictNewTheater)
-				{
-					auto searchNewTheater = [&file, &probe](char t)
-					{
-						if (file.GetLength() >= 2)
-							file.SetAt(1, t);
-						return probe(file);
-					};
-					file = name + ".SHP";
-					auto& letter = TheaterHelpers::GetFileTheaterLetter();
-					if (!probe(file))
-						if (!searchNewTheater(letter['T']))
-							if (!searchNewTheater(letter['A']))
-								if (!searchNewTheater(letter['U']))
-									if (!searchNewTheater(letter['N']))
-										if (!searchNewTheater(letter['L']))
-											if (!searchNewTheater(letter['D']))
-												return false;
-				}
-				else
-				{
-					return false;
-				}
-			}
-		}
-
+		const auto file = AnimationFile(this, name, forceNewTheater == 1);
+		if (file.IsEmpty()) return false;
 		if (!CMixFile::LoadSHP(file))
 			return false;
 		ShapeHeader header;
@@ -5070,7 +4889,7 @@ void CLoadingExt::LoadOverlay(const FString& pRegName, int nIndex)
 		int nStartFrame = CINI::Art->GetInteger(CellAnimImageID, "LoopStart");
 		int deltaX = CINI::Art->GetInteger(CellAnimImageID, "XDrawOffset");
 		int deltaY = CINI::Art->GetInteger(CellAnimImageID, "YDrawOffset");
-		loadSingleFrameShape(CellAnimImageID, nStartFrame, deltaX, deltaY, "", shadow);
+		loadSingleFrameShape(pCellAnim, nStartFrame, deltaX, deltaY, "", shadow);
 	};
 
 	auto ignoreUnused = CINI::FAData->GetBool("Debug", "IgnoreSHPImageHeadUnused");

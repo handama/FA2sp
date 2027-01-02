@@ -1,4 +1,5 @@
 #include "TriggerTables.h"
+#include "AnimationFile.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -108,6 +109,40 @@ void runTests();
 
 int main(int argc, char** argv) try
 {
+    if (argc==3 && string(argv[1])=="animations")
+    {
+        ifstream input(argv[2]);
+        string row;
+        getline(input,row);
+        size_t count=0, differences=0;
+        auto flag=[](const string& v)->optional<bool> {
+            if (v.empty()) return nullopt;
+            return v=="yes";
+        };
+        while (getline(input,row))
+        {
+            istringstream in(row);
+            array<string,15> v;
+            for (auto& field:v) if (!getline(in,field,'\t')) throw runtime_error("animation fixture");
+            const bool ares=v[0]=="A";
+            const string& id=v[1];
+            const string& image=v[2];
+            auto mask=v[6]=="split" ? string("ATG") : v[6];
+            if (v[3]=="S" && !ares) mask.clear();
+            auto file=AnimationFile(id,image,v[9]=="True",".TEM",flag(v[4]),flag(v[8]),'T',ares,
+                [&](const string& name) {
+                    if (name==id+".TEM") return mask.find('S')!=string::npos;
+                    if (id!=image && name==id+".SHP") return mask.find('I')!=string::npos;
+                    return name.ends_with(".SHP") && mask.find(name[1])!=string::npos;
+                });
+            if ((file.empty()?"-":file)!=v[14]) {
+                if (++differences<=10) cerr<<id<<" expected "<<v[14]<<" got "<<file<<"\n";
+            }
+            ++count;
+        }
+        cout<<count<<" animation filenames, "<<differences<<" differences\n";
+        return !count || differences;
+    }
     if (argc==2 && string(argv[1])=="test") { runTests(); return 0; }
     if (argc < 3) throw runtime_error("Replay V|A|P|P48 inspect [plus-counter]");
     string mode(argv[1]);

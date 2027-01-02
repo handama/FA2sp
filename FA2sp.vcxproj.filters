@@ -18,6 +18,9 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="FA2sp\GameRules\AnimationFile.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="FA2sp\GameRules\GameIni.h">
       <Filter>头文件</Filter>
     </ClInclude>

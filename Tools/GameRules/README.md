@@ -1,6 +1,6 @@
 ﻿# GameRules 离线读取与实机差分
 
-核心位于 FA2sp/GameRules，已加入 FA2sp.vcxproj。触发与脚本编辑器共用的 NewParamTypes 严格下标列表已接入。其余编辑器功能沿用原读取路径。独立工具直接编译同一份 C++20 源码，运行时无需 gamemd、Ares、Phobos 或 FA2。
+核心位于 FA2sp/GameRules，已加入 FA2sp.vcxproj。触发与脚本编辑器共用的 NewParamTypes 严格下标列表已接入。地图 INI 读取、类型列表、覆盖物索引和部分素材查询也复用这些规则。独立工具直接编译同一份 C++20 源码，运行时无需 gamemd、Ares、Phobos 或 FA2。
 
 ## FA2SP 触发参数
 
@@ -21,8 +21,12 @@ FAData_TriggerAndScript.ini 中，行为 41 经参数 25 使用 515，行为 42 
 完整游戏 INI 在 CINIExt::LoadINIExt 中使用 GameRules::Ini。FAData 的 [Include]、原始粘贴和单节导入保留单独的编辑器行为。原始注册表重放使用 AssetLookup 按 [Filenames] 的 RulesYR、ArtYR、AIYR、SoundYR、EVAYR、ThemeYR 读取散装文件及 MIX。外部文件修改后需要重新加载。
 
 - 现有 [ExtConfigs] 的 AllowIncludes 控制包含。IncludeType=false 读 #include，true 读 $Include。
-- AllowInherits 控制继承。InheritType=false 处理 Ares 的 [子节]:[父节]，true 处理 Phobos 的 $Inherits。两项功能都关闭时按原版处理。只启用一项时由该项决定版本。若分别指定两种语法，则各功能使用自己的语法，公共注册表按包含版本处理。AllowPlusEqual 单独控制加号键。
-- CINI 每个节名和键名只能保留一个值。加载时将查询命中值写入编辑器字典，并展开可见的 Phobos 继承值。地图保存和注册表快照跳过未改动的继承值。编辑器保留空值、长行、无末尾换行的地图行与原始注释。编辑器内存中已合并的重复项无法无损还原。
+- AllowInherits 控制继承。InheritType=false 处理 Ares 的 [子节]:[父节]，true 处理 Phobos 的 $Inherits。AllowPlusEqual 单独控制加号键。语法选项与下列读取、注册及挂载选项互相独立。
+- AresIniCompatibility 合并重复节键查找、整值首尾字节裁剪和原 ExtendedValidationAres 长度检查。开启时中文引用可能被截断，键名保留。校验上限不改变具体读取函数的缓冲区。
+- PhobosNumberParsing 控制数值解析。AresRegistryOrder 选择类型预注册与隐式引用顺序。PhobosDefaultProjectile 在基础规则完成后初始化 B48 默认投射物，先于模式及地图。
+- AresMixOrder 控制语言包和 ares.mix 的挂载位置。UseStrictNewTheater 限制战区和素材回退。NewTheaterType 控制第二字母替换范围。
+- 随附标准版与 RevengeNow 默认只开启上述五个兼容选项中的 AresRegistryOrder。选择 Ares 3.0 对照环境时还需启用 AresIniCompatibility 和 AresMixOrder。Phobos B44 对照使用 PhobosNumberParsing，B48 另启用 PhobosDefaultProjectile。独立工具的预设与用户偏好分离。
+- CINI 每个节名和键名只能保留一个值。加载时将查询命中值写入编辑器字典，并展开可见的 Phobos 继承值。当前地图保存和注册表快照均使用平铺后的条目，已处理的包含与继承指令不再保留，外部文件不被改写。编辑器保留空值、长行、无末尾换行的地图行与原始注释。编辑器内存中已合并的重复项无法无损还原。
 - 地图快照使用手动保存顺序，不写文件或改动键队列。编辑器不自动附加多人模式文件。完整实机回放仍可显式传入模式文件。
 
 ### 覆盖物
@@ -100,4 +104,8 @@ physical() 保留重复项及顺序，enumerate() 按物理键逐次查值，get
 
 覆盖范围限于已记录路径。尚未逐项实测所有扩展字段的隐式注册、类型化读取和不同版本的排序差异。地图 Digest 只模拟读取时对节的处理，不验证摘要。循环引用采用有限保护，未模拟悬空指针、崩溃等未定义行为。
 
-Use P48 for Phobos build 48 default projectile initialization. P retains the B44 baseline.
+### 新增实机回放
+
+P48 启用 Phobos B48 默认投射物，P 保留 B44。使用 Replay.exe animations results.tsv 验证动画文件名，测试输入为 artverify0 下的实机记录。该测试按已知文件集合选图，不验证宿主进程实际挂载或逐帧绘制。
+
+补充样本包括 39 局，每局 24 张表，合计 100550 个条目，另有 1128 次字符串查询和 1929 条动画文件名对照。已知的 B48 额外投射物和 Ares 中文裁剪差异已修复。其余未导出的表仍需专门实测。

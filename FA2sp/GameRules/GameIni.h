@@ -15,6 +15,8 @@ namespace GameRules
         std::optional<Engine> include, inherit;
         std::optional<bool> plus;
         bool editor = false;
+        std::optional<bool> aresIni, phobosNumbers, aresOrder;
+        bool defaultProjectile = false, aresMix = false, automaticLists = false;
         bool operator==(const Features&) const = default;
     };
 
@@ -80,6 +82,11 @@ namespace GameRules
         const auto& files() const { return files_; }
         const auto& warnings() const { return warnings_; }
         Engine engine() const { return session_.engine; }
+        bool aresIni() const { return session_.features.aresIni.value_or(engine()==Engine::Ares); }
+        bool phobosNumbers() const { return session_.features.phobosNumbers.value_or(engine()==Engine::Phobos); }
+        bool aresOrder() const { return session_.features.aresOrder.value_or(engine()==Engine::Ares); }
+        bool defaultProjectile() const { return session_.features.defaultProjectile; }
+        bool extensionLists() const { return session_.features.automaticLists || engine()==Engine::Phobos; }
         static std::int32_t hash(std::string_view name);
 
     private:

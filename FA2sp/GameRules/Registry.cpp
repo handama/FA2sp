@@ -127,7 +127,7 @@ namespace GameRules
         if (!ini.hasSection(id)) return;
         fields(ini,id,Animations,"Explosion* DestroyAnim*");
         fields(ini,id,WeaponTypes,"DeathWeapon");
-        if (ini.engine() != Engine::Ares)
+        if (!ini.aresOrder())
         {
             fields(ini,id,VoxelAnims,"DebrisTypes*");
             fields(ini,id,Animations,"DebrisAnims*");
@@ -146,7 +146,7 @@ namespace GameRules
             fields(ini,id,WeaponTypes,"Primary Secondary ElitePrimary EliteSecondary");
         fields(ini,id,VehicleTypes,"PowersUnit");
         fields(ini,id,ParticleSystems,"NaturalParticleSystem RefinerySmokeParticleSystem");
-        if (ini.engine()!=Engine::Ares)
+        if (!ini.aresOrder())
         {
             fields(ini,id,BuildingTypes,"Dock*");
             fields(ini,id,ParticleSystems,"DamageParticleSystems* DestroyParticleSystems*");
@@ -172,7 +172,7 @@ namespace GameRules
 
     void Registry::objects(Ini& ini, Ini& art)
     {
-        bool ares = ini.engine()==Engine::Ares;
+        bool ares = ini.aresOrder();
         if (ares) registerList(ini,WeaponTypes,layer_);
         each(SuperWeaponTypes,[&](const string& id) {
             fields(ini,id,WeaponTypes,"WeaponType");
@@ -218,12 +218,12 @@ namespace GameRules
 
     void Registry::registerList(Ini& ini, Type type, string_view layer)
     {
-        if (type==WeaponTypes && ini.engine()!=Engine::Ares) return;
+        if (type==WeaponTypes && !ini.aresOrder()) return;
         if (type==Projectiles || type==Tiberiums) return;
         layer_ = layer;
         const size_t capacity = type == DialogList ? 200 : type == Houses ? 20 :
             type == ScriptTypes || type == TaskForces ? 24 : type >= AITargetTypes ? 512 : 32;
-        if (type == RadiationTypes && ini.engine() == Engine::Phobos)
+        if (type == RadiationTypes && ini.extensionLists())
             add(type,"Radiation",name(type),"");
         size_t slot = 0;
         for (auto& e : ini.enumerate(name(type),capacity))
@@ -251,7 +251,7 @@ namespace GameRules
                 break;
             case Houses: case AITargetTypes: case AIScriptsList:
                 append(type,e.value,name(type),e.key);
-                if (type==AIScriptsList && ini.engine()==Engine::Phobos)
+                if (type==AIScriptsList && ini.extensionLists())
                     split(e.value, ',', [&](string_view id) {
                         auto start=id.find_first_not_of(" \t");
                         if (start!=id.npos)
@@ -274,7 +274,7 @@ namespace GameRules
     void Registry::apply(Ini& ini, Ini& art, string_view layer, const Observer& observe)
     {
         layer_ = layer;
-        bool ares = ini.engine()==Engine::Ares;
+        bool ares = ini.aresOrder();
         for (auto type : {Colors,ColorAdd,Countries,OverlayTypes,SuperWeaponTypes,Warheads,SmudgeTypes,TerrainTypes,
                           BuildingTypes,VehicleTypes,AircraftTypes,InfantryTypes,Animations,VoxelAnims,
                           Particles,ParticleSystems})

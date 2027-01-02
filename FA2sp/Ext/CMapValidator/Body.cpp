@@ -537,7 +537,7 @@ void CMapValidatorExt::ValidateValueLength(BOOL& result)
 	for (auto& section : CMapData::Instance->INI.Dict)
 	{
 		int Length = 128;
-		if (ExtConfigs::ExtendedValidationAres)
+		if (ExtConfigs::AresIniCompatibility)
 			Length = 512;
 
 		if (!strcmp(section.first, "Actions") 

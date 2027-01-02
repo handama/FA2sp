@@ -13,6 +13,11 @@ bool Logger::bInitialized = false;
 
 // ExtConfigs stubs
 bool ExtConfigs::AllowIncludes = false;
+bool ExtConfigs::AresIniCompatibility = false;
+bool ExtConfigs::PhobosNumberParsing = false;
+bool ExtConfigs::AresRegistryOrder = false;
+bool ExtConfigs::PhobosDefaultProjectile = false;
+bool ExtConfigs::AresMixOrder = false;
 bool ExtConfigs::AllowInherits = false;
 bool ExtConfigs::AllowPlusEqual = false;
 bool ExtConfigs::SaveMap_KeepComments = false;

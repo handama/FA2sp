@@ -164,7 +164,11 @@ bool ExtConfigs::ReloadIniWhenOpeningMap;
 bool ExtConfigs::LoadGameFromMapFolder_OnInit;
 bool ExtConfigs::ArtImageSwap;
 bool ExtConfigs::ExtraRaiseGroundTerrainSupport;
-bool ExtConfigs::ExtendedValidationAres;
+bool ExtConfigs::AresIniCompatibility;
+bool ExtConfigs::PhobosNumberParsing;
+bool ExtConfigs::AresRegistryOrder;
+bool ExtConfigs::PhobosDefaultProjectile;
+bool ExtConfigs::AresMixOrder;
 bool ExtConfigs::AIRepairDefaultYes;
 bool ExtConfigs::AISellableDefaultYes;
 bool ExtConfigs::SaveMaps_BetterMapPreview;
@@ -515,7 +519,11 @@ void FA2sp::ExtConfigsInitialize()
 	ExtConfigs::LoadGameFromMapFolder_OnInit = CINI::FAData->GetBool("ExtConfigs", "LoadGameFromMapFolder.OnInit");
 	// ExtConfigs::ArtImageSwap = CINI::FAData->GetBool("ExtConfigs", "ArtImageSwap");
 	ExtConfigs::ExtraRaiseGroundTerrainSupport = CINI::FAData->GetBool("ExtConfigs", "ExtraRaiseGroundTerrainSupport");
-	ExtConfigs::ExtendedValidationAres = CINI::FAData->GetBool("ExtConfigs", "ExtendedValidationAres");
+	ExtConfigs::AresIniCompatibility = CINI::FAData->GetBool("ExtConfigs", "AresIniCompatibility");
+	ExtConfigs::PhobosNumberParsing = CINI::FAData->GetBool("ExtConfigs", "PhobosNumberParsing");
+	ExtConfigs::AresRegistryOrder = CINI::FAData->GetBool("ExtConfigs", "AresRegistryOrder");
+	ExtConfigs::PhobosDefaultProjectile = CINI::FAData->GetBool("ExtConfigs", "PhobosDefaultProjectile");
+	ExtConfigs::AresMixOrder = CINI::FAData->GetBool("ExtConfigs", "AresMixOrder");
 	ExtConfigs::SaveMaps_BetterMapPreview = CINI::FAData->GetBool("ExtConfigs", "SaveMap.BetterMapPreview");
 	ExtConfigs::ShowMapBoundInMiniMap = CINI::FAData->GetBool("ExtConfigs", "ShowMapBoundInMiniMap");
 
@@ -625,6 +633,31 @@ void FA2sp::ExtConfigsInitialize()
 			*opt.Value = fa2.GetBool("Options", opt.IniKey, *opt.Value);
 	}
 
+
+	// Only migrate legacy profiles. A length check alone must not enable byte trimming.
+	const auto missing = [&](const char* key) {
+		return fa2.GetString("Options", key).IsEmpty() && CINI::FAData->GetString("ExtConfigs", key).IsEmpty();
+	};
+	const bool legacyAres = ExtConfigs::AllowIncludes ? !ExtConfigs::IncludeType :
+		ExtConfigs::AllowInherits && !ExtConfigs::InheritType;
+	if (missing("AresRegistryOrder"))
+	{
+		ExtConfigs::AresRegistryOrder = legacyAres;
+		WritePrivateProfileStringA("Options", "AresRegistryOrder", legacyAres ? "yes" : "no", path.c_str());
+	}
+	if (missing("PhobosNumberParsing"))
+	{
+		ExtConfigs::PhobosNumberParsing = !legacyAres && (ExtConfigs::AllowIncludes || ExtConfigs::AllowInherits);
+		WritePrivateProfileStringA("Options", "PhobosNumberParsing", ExtConfigs::PhobosNumberParsing ? "yes" : "no", path.c_str());
+	}
+	if (fa2.GetString("Options", "AresIniCompatibility").IsEmpty() &&
+		((missing("AresIniCompatibility") && legacyAres) ||
+		fa2.GetBool("Options", "ExtendedValidationAres", CINI::FAData->GetBool("ExtConfigs", "ExtendedValidationAres"))))
+	{
+		auto prompt = Translations::TranslateOrDefault("Options.AresIniMigration", "Combine Ares duplicate lookup, string trimming and length checks? Enabling this can truncate Chinese references. No selects standard lookup and length checks.");
+		ExtConfigs::AresIniCompatibility = MessageBoxA(nullptr, prompt, "FA2sp", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES;
+		WritePrivateProfileStringA("Options", "AresIniCompatibility", ExtConfigs::AresIniCompatibility ? "yes" : "no", path.c_str());
+	}
 
 	CINIExt::SetKeepSectionSorting(ExtConfigs::SaveMap_PreserveINISorting);
 	CINIExt::SetAdaptiveSorting(ExtConfigs::SaveMap_AdaptiveSorting);
@@ -1307,10 +1340,34 @@ void ExtConfigs::UpdateOptionTranslations()
 		.Type = ExtConfigs::SpecialOptionType::None});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
-		.DisplayName = Translations::TranslateOrDefault("Options.ExtendedValidationAres", "When checking INI length, use 512 instead of 128 (Ares)"),
-		.IniKey = "ExtendedValidationAres",
-		.Value = &ExtConfigs::ExtendedValidationAres,
-		.Type = ExtConfigs::SpecialOptionType::None});
+		.DisplayName = Translations::TranslateOrDefault("Options.AresIniCompatibility", "Use Ares INI lookup, byte trimming and length checks (may truncate Chinese references)"),
+		.IniKey = "AresIniCompatibility",
+		.Value = &ExtConfigs::AresIniCompatibility,
+		.Type = ExtConfigs::SpecialOptionType::Restart});
+
+	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
+		.DisplayName = Translations::TranslateOrDefault("Options.PhobosNumberParsing", "Read INI numbers using Phobos rules (Phobos)"),
+		.IniKey = "PhobosNumberParsing",
+		.Value = &ExtConfigs::PhobosNumberParsing,
+		.Type = ExtConfigs::SpecialOptionType::Restart});
+
+	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
+		.DisplayName = Translations::TranslateOrDefault("Options.AresRegistryOrder", "Use Ares type registration order (Ares)"),
+		.IniKey = "AresRegistryOrder",
+		.Value = &ExtConfigs::AresRegistryOrder,
+		.Type = ExtConfigs::SpecialOptionType::Restart});
+
+	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
+		.DisplayName = Translations::TranslateOrDefault("Options.PhobosDefaultProjectile", "Initialize the default projectile (Phobos B48+)"),
+		.IniKey = "PhobosDefaultProjectile",
+		.Value = &ExtConfigs::PhobosDefaultProjectile,
+		.Type = ExtConfigs::SpecialOptionType::Restart});
+
+	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
+		.DisplayName = Translations::TranslateOrDefault("Options.AresMixOrder", "Use Ares MIX loading order (Ares)"),
+		.IniKey = "AresMixOrder",
+		.Value = &ExtConfigs::AresMixOrder,
+		.Type = ExtConfigs::SpecialOptionType::Restart});
 
 	ExtConfigs::Options.push_back(ExtConfigs::DynamicOptions{
 		.DisplayName = Translations::TranslateOrDefault("Options.UseStrictNewTheater", "Use strict NewTheater rule when loading images"),

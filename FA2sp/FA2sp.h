@@ -172,7 +172,11 @@ public:
     static bool LoadGameFromMapFolder_OnInit;
     static bool ArtImageSwap;
     static bool ExtraRaiseGroundTerrainSupport;
-    static bool ExtendedValidationAres;
+    static bool AresIniCompatibility;
+    static bool PhobosNumberParsing;
+    static bool AresRegistryOrder;
+    static bool PhobosDefaultProjectile;
+    static bool AresMixOrder;
     static bool AIRepairDefaultYes;
     static bool AISellableDefaultYes;
     static bool SaveMaps_BetterMapPreview;

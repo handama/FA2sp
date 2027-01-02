@@ -24,7 +24,7 @@ namespace TriggerRegistry
         const auto input = ParseSource(loadFrom);
         if (!input) return nullptr;
         const auto features = Settings();
-        Profile profile{EngineFor(features), CFinalSunApp::FilePath(),
+        Profile profile{GameRules::Engine::Vanilla, CFinalSunApp::FilePath(),
             CINI::FAData->GetString("Filenames", "RulesYR", "rulesmd.ini").GetString(),
             CINI::FAData->GetString("Filenames", "ArtYR", "artmd.ini").GetString(),
             "", generation, false,

@@ -15,14 +15,15 @@ namespace TriggerRegistry
         auto select = [](bool enabled, bool phobos) {
             return !enabled ? Engine::Vanilla : phobos ? Engine::Phobos : Engine::Ares;
         };
-        return {select(ExtConfigs::AllowIncludes, ExtConfigs::IncludeType),
-                select(ExtConfigs::AllowInherits, ExtConfigs::InheritType), ExtConfigs::AllowPlusEqual};
-    }
-
-    inline GameRules::Engine EngineFor(const GameRules::Features& settings)
-    {
-        using GameRules::Engine;
-        return settings.include.value_or(Engine::Vanilla) != Engine::Vanilla ? *settings.include : settings.inherit.value_or(Engine::Vanilla);
+        GameRules::Features settings{select(ExtConfigs::AllowIncludes, ExtConfigs::IncludeType),
+            select(ExtConfigs::AllowInherits, ExtConfigs::InheritType), ExtConfigs::AllowPlusEqual};
+        settings.aresIni = ExtConfigs::AresIniCompatibility;
+        settings.phobosNumbers = ExtConfigs::PhobosNumberParsing;
+        settings.aresOrder = ExtConfigs::AresRegistryOrder;
+        settings.defaultProjectile = ExtConfigs::PhobosDefaultProjectile;
+        settings.aresMix = ExtConfigs::AresMixOrder;
+        settings.automaticLists = true;
+        return settings;
     }
 
     // Inherited Phobos values are visible to host CINI consumers, but should not

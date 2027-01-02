@@ -144,7 +144,7 @@ namespace GameRules
     void Ini::write(Section& target, Entry entry, bool merging)
     {
         auto id = hash(entry.key);
-        if (merging || engine() == Engine::Ares)
+        if (merging || aresIni())
         {
             if (auto pos = target.index.find(id, !merging))
             {
@@ -214,7 +214,7 @@ namespace GameRules
             if (eq == string_view::npos) continue;
             auto k = trim(v.substr(0, eq)), value = trim(v.substr(eq+1));
             if (k.empty() || (!editor && value.empty())) continue;
-            string key = k == "+" && session_.features.plus.value_or(engine() == Engine::Ares) ?
+            string key = k == "+" && session_.features.plus.value_or(aresIni()) ?
                 "var_" + to_string(session_.nextPlus++) : string(k);
             write(merging ? ensure(pending.name) : pending, {std::move(key), string(value)}, merging);
         }
@@ -300,7 +300,7 @@ namespace GameRules
         size_t capacity, vector<int32_t>& path)
     {
         auto clipped = [capacity](string_view s) { return string(trim(s.substr(0, capacity-1))); };
-        if (auto entry = lookup(target, key, engine() == Engine::Ares, !path.empty()))
+        if (auto entry = lookup(target, key, aresIni(), !path.empty()))
             return clipped(entry->value);
         if (session_.inherits() != Engine::Phobos || key == "$Inherits") return clipped(fallback);
         auto link = lookup(target, "$Inherits", false, true);
@@ -335,7 +335,7 @@ namespace GameRules
     void Ini::readInto(string& buffer, string_view name, string_view key, string_view fallback, size_t capacity)
     {
         if (capacity < 2) { buffer.clear(); return; }
-        if (auto s = section(name, engine() == Engine::Ares))
+        if (auto s = section(name, aresIni()))
         {
             if (session_.inherits() == Engine::Phobos && key == "$Inherits" && !lookup(*s,key,false) && !buffer.empty())
             {
@@ -360,11 +360,11 @@ namespace GameRules
         auto value = get(name,key);
         if (value.empty()) return fallback;
         bool dollar = value.front() == '$';
-        bool hex = dollar ? engine()!=Engine::Phobos : value.ends_with('h') || value.ends_with('H');
+        bool hex = dollar ? !phobosNumbers() : value.ends_with('h') || value.ends_with('H');
         auto start = value.c_str() + (dollar ? 1 : 0);
         char* end = nullptr;
         auto result = static_cast<int32_t>(strtoul(start,&end,hex ? 16 : 10));
-        if (end == start && (hex || engine()==Engine::Phobos)) return fallback;
+        if (end == start && (hex || phobosNumbers())) return fallback;
         return result;
     }
 
@@ -389,13 +389,13 @@ namespace GameRules
         auto number = strtof(value.c_str(),&end);
         if (end == value.c_str()) return fallback;
         if (value.find('%')==string::npos) return number;
-        return engine()==Engine::Phobos ? number*0.01f : number/100.0;
+        return phobosNumbers() ? number*0.01f : number/100.0;
     }
 
     vector<Entry> Ini::effective(string_view name, bool inherited)
     {
         vector<Entry> result;
-        auto* root = section(name, engine() == Engine::Ares);
+        auto* root = section(name, aresIni());
         if (!root) return result;
         unordered_set<string_view> seen;
         unordered_set<const Section*> visited;
@@ -407,7 +407,7 @@ namespace GameRules
                 if (!seen.emplace(e.key).second) continue;
                 if (!depth)
                 {
-                    auto* winner = lookup(current,e.key,engine()==Engine::Ares);
+                    auto* winner = lookup(current,e.key,aresIni());
                     if (winner) result.push_back({e.key,winner->value});
                 }
                 else

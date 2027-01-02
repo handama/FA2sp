@@ -476,7 +476,7 @@ void CINIExt::LoadINIExt(uint8_t* pFile, size_t fileSize, const char* lpSection,
     if (gameFile)
     {
         auto features = TriggerRegistry::Settings();
-        const auto engine = TriggerRegistry::EngineFor(features);
+        const auto engine = GameRules::Engine::Vanilla;
         const bool editable = this != &CINI::Rules && this != &CINI::Art && this != &CINI::Ai &&
             this != &CINI::Sound && this != &CINI::Eva && this != &CINI::Theme;
         // Preserve empty values, long map lines and a final line without a newline in the editor.

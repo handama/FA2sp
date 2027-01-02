@@ -53,6 +53,43 @@ const std::vector<FString>& CLoadingExt::GetExtraDirectories()
 	return s_extraDirectories;
 }
 
+template<class Loader>
+static void LoadTheaterMixes(Loader& LoadMixFile)
+{
+	// The active theater is filtered at lookup. Mount its ordinary archives before ISO.
+	if (!ExtConfigs::UseStrictNewTheater) LoadMixFile("TEMPERATMD.MIX", 0, true);
+	LoadMixFile("TEMPERAT.MIX", 0, true);
+	LoadMixFile("TEM.MIX", 0, true);
+	LoadMixFile("ISOTEMMD.MIX", 0, true);
+	LoadMixFile("ISOTEMP.MIX", 0, true);
+	LoadMixFile("SNOWMD.MIX", 0, true);
+	LoadMixFile("SNOW.MIX", 0, true);
+	LoadMixFile("SNO.MIX", 0, true);
+	LoadMixFile("ISOSNOMD.MIX", 0, true);
+	LoadMixFile("ISOSNOW.MIX", 0, true);
+	LoadMixFile("ISOSNO.MIX", 0, true);
+	LoadMixFile("URBANMD.MIX", 0, true);
+	LoadMixFile("URBAN.MIX", 0, true);
+	LoadMixFile("URB.MIX", 0, true);
+	LoadMixFile("ISOURBMD.MIX", 0, true);
+	LoadMixFile("ISOURB.MIX", 0, true);
+	LoadMixFile("DESERT.MIX", 0, true);
+	LoadMixFile("DES.MIX", 0, true);
+	LoadMixFile("ISODESMD.MIX", 0, true);
+	LoadMixFile("ISODES.MIX", 0, true);
+	LoadMixFile("DESERTMD.MIX", 0, true);
+	LoadMixFile("URBANNMD.MIX", 0, true);
+	LoadMixFile("URBANN.MIX", 0, true);
+	LoadMixFile("UBN.MIX", 0, true);
+	LoadMixFile("ISOUBNMD.MIX", 0, true);
+	LoadMixFile("ISOUBN.MIX", 0, true);
+	LoadMixFile("LUNARMD.MIX", 0, true);
+	LoadMixFile("LUNAR.MIX", 0, true);
+	LoadMixFile("LUN.MIX", 0, true);
+	LoadMixFile("ISOLUNMD.MIX", 0, true);
+	LoadMixFile("ISOLUN.MIX", 0, true);
+}
+
 void CLoadingExt::TrackMix(int index, const char* name, int parent)
 {
 	static const std::unordered_map<std::string,char> theaters = {
@@ -101,7 +138,7 @@ bool CLoadingExt::VisibleMix(int index)
 	if (!ExtConfigs::UseStrictNewTheater) return true;
 	auto it = TheaterMixes.find(index);
 	if (it == TheaterMixes.end()) return true;
-	const auto theater = CLoading::Instance->TheaterIdentifier;
+	const auto theater = CLoading::Instance() ? CLoading::Instance->TheaterIdentifier : char{};
 	return !theater || theater == it->second;
 }
 
@@ -407,43 +444,7 @@ bool CLoadingExt::InitMixFilesFix()
 			}
 		}
 
-		// Init_Theaters
-		if (!ExtConfigs::UseStrictNewTheater) LoadMixFile("TEMPERATMD.MIX", 0, true);
-		LoadMixFile("TEMPERAT.MIX", 0, true);
-		LoadMixFile("TEM.MIX", 0, true);
-		LoadMixFile("ISOTEMMD.MIX", 0, true);
-		LoadMixFile("ISOTEMP.MIX", 0, true);
-
-		LoadMixFile("SNOWMD.MIX", 0, true);
-		LoadMixFile("ISOSNOMD.MIX", 0, true);
-		LoadMixFile("SNOW.MIX", 0, true);
-		LoadMixFile("ISOSNOW.MIX", 0, true);
-		LoadMixFile("ISOSNO.MIX", 0, true);
-		LoadMixFile("SNO.MIX", 0, true);
-
-		LoadMixFile("URBANMD.MIX", 0, true);
-		LoadMixFile("ISOURBMD.MIX", 0, true);
-		LoadMixFile("URBAN.MIX", 0, true);
-		LoadMixFile("ISOURB.MIX", 0, true);
-		LoadMixFile("URB.MIX", 0, true);
-
-		LoadMixFile("DESERT.MIX", 0, true);
-		LoadMixFile("ISODES.MIX", 0, true);
-		LoadMixFile("ISODESMD.MIX", 0, true);
-		LoadMixFile("DES.MIX", 0, true);
-		LoadMixFile("DESERTMD.MIX", 0, true);
-
-		LoadMixFile("URBANNMD.MIX", 0, true);
-		LoadMixFile("ISOUBNMD.MIX", 0, true);
-		LoadMixFile("URBANN.MIX", 0, true);
-		LoadMixFile("ISOUBN.MIX", 0, true);
-		LoadMixFile("UBN.MIX", 0, true);
-
-		LoadMixFile("LUNARMD.MIX", 0, true);
-		LoadMixFile("ISOLUNMD.MIX", 0, true);
-		LoadMixFile("LUNAR.MIX", 0, true);
-		LoadMixFile("ISOLUN.MIX", 0, true);
-		LoadMixFile("LUN.MIX", 0, true);
+		LoadTheaterMixes(LoadMixFile);
 
 		LoadMixFile("AUDIO.MIX", 0, false);
 
@@ -649,43 +650,7 @@ bool CLoadingExt::InitMixFilesFix()
 			}
 		}
 
-		// Init_Theaters
-		if (!ExtConfigs::UseStrictNewTheater) LoadMixFile("TEMPERATMD.MIX", 0, true);
-		LoadMixFile("TEMPERAT.MIX", 0, true);
-		LoadMixFile("TEM.MIX", 0, true);
-		LoadMixFile("ISOTEMMD.MIX", 0, true);
-		LoadMixFile("ISOTEMP.MIX", 0, true);
-
-		LoadMixFile("SNOWMD.MIX", 0, true);
-		LoadMixFile("ISOSNOMD.MIX", 0, true);
-		LoadMixFile("SNOW.MIX", 0, true);
-		LoadMixFile("ISOSNOW.MIX", 0, true);
-		LoadMixFile("ISOSNO.MIX", 0, true);
-		LoadMixFile("SNO.MIX", 0, true);
-
-		LoadMixFile("URBANMD.MIX", 0, true);
-		LoadMixFile("ISOURBMD.MIX", 0, true);
-		LoadMixFile("URBAN.MIX", 0, true);
-		LoadMixFile("ISOURB.MIX", 0, true);
-		LoadMixFile("URB.MIX", 0, true);
-
-		LoadMixFile("DESERT.MIX", 0, true);
-		LoadMixFile("ISODES.MIX", 0, true);
-		LoadMixFile("ISODESMD.MIX", 0, true);
-		LoadMixFile("DES.MIX", 0, true);
-		LoadMixFile("DESERTMD.MIX", 0, true);
-
-		LoadMixFile("URBANNMD.MIX", 0, true);
-		LoadMixFile("ISOUBNMD.MIX", 0, true);
-		LoadMixFile("URBANN.MIX", 0, true);
-		LoadMixFile("ISOUBN.MIX", 0, true);
-		LoadMixFile("UBN.MIX", 0, true);
-
-		LoadMixFile("LUNARMD.MIX", 0, true);
-		LoadMixFile("ISOLUNMD.MIX", 0, true);
-		LoadMixFile("LUNAR.MIX", 0, true);
-		LoadMixFile("ISOLUN.MIX", 0, true);
-		LoadMixFile("LUN.MIX", 0, true);
+		LoadTheaterMixes(LoadMixFile);
 
 		LoadMixFile("AUDIO.MIX", 0, false);
 

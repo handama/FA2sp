@@ -139,7 +139,7 @@ namespace AssetLookup
         void CheckTheater()
         {
             static thread_local char previous = 0;
-            const char current = CLoading::Instance->TheaterIdentifier;
+            const char current = CLoading::Instance() ? CLoading::Instance->TheaterIdentifier : char{};
             if (previous == current) return;
             previous = current;
             state.locations.clear();

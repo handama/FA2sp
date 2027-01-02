@@ -354,6 +354,10 @@ public:
 	static FHashSet InitialOccupiedBuildings;
 	static FHashMap<int> BioReactors;
 	static std::unordered_set<int> Ra2dotMixes;
+	// One-based archive indices in the current editor mount set.
+	inline static std::unordered_map<int, char> TheaterMixes;
+	static void TrackMix(int index, const char* name, int parent = 0);
+	static bool VisibleMix(int index);
 	static int TallestBuildingHeight;
 	static bool ObjectsNeedReloaded;
 private:
@@ -551,7 +555,8 @@ private:
 	bool SeekFile64(FILE* f, int64_t offset);
 
 	std::vector<MixFile> mixFiles;
-	std::unordered_map<uint32_t, FindFileHelper> fileMap;
+	const FindFileHelper* FindVisible(uint32_t id) const;
+	std::unordered_map<uint32_t, std::vector<FindFileHelper>> fileMap;
 };
 
 struct FileInfo {

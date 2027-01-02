@@ -136,6 +136,17 @@ namespace AssetLookup
 
         thread_local LookupState state;
 
+        void CheckTheater()
+        {
+            static thread_local char previous = 0;
+            const char current = CLoading::Instance->TheaterIdentifier;
+            if (previous == current) return;
+            previous = current;
+            state.locations.clear();
+            state.bytes.Clear();
+            CLoadingExt::NotFoundFiles.clear();
+        }
+
         struct ReadBuffer
         {
             std::string path;
@@ -197,6 +208,7 @@ namespace AssetLookup
         Location Find(const std::string& path, bool editor, int mix, bool fullName,
             ReadBuffer* read, bool useCache)
         {
+            CheckTheater();
             const auto* base = BaseName(path.c_str());
             const char* name = fullName ? path.c_str() : base;
             const bool cache = useCache && state.depth && !editor && mix == -114 &&
@@ -308,6 +320,7 @@ namespace AssetLookup
 
         void* Read(const std::string& path, DWORD* length, bool editor, bool useCache)
         {
+            CheckTheater();
             ++state.stats.requests;
             const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
                 Clock::now().time_since_epoch()).count();

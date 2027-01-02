@@ -53,10 +53,63 @@ const std::vector<FString>& CLoadingExt::GetExtraDirectories()
 	return s_extraDirectories;
 }
 
+void CLoadingExt::TrackMix(int index, const char* name, int parent)
+{
+	static const std::unordered_map<std::string,char> theaters = {
+		{"TEMPERATMD.MIX",'T'},
+		{"TEMPERAT.MIX",'T'},
+		{"TEM.MIX",'T'},
+		{"ISOTEMMD.MIX",'T'},
+		{"ISOTEMP.MIX",'T'},
+		{"SNOWMD.MIX",'A'},
+		{"SNOW.MIX",'A'},
+		{"SNO.MIX",'A'},
+		{"ISOSNOMD.MIX",'A'},
+		{"ISOSNOW.MIX",'A'},
+		{"ISOSNO.MIX",'A'},
+		{"DESERTMD.MIX",'D'},
+		{"DESERT.MIX",'D'},
+		{"DES.MIX",'D'},
+		{"ISODESMD.MIX",'D'},
+		{"ISODES.MIX",'D'},
+		{"URBANMD.MIX",'U'},
+		{"URBAN.MIX",'U'},
+		{"URB.MIX",'U'},
+		{"ISOURBMD.MIX",'U'},
+		{"ISOURB.MIX",'U'},
+		{"URBANNMD.MIX",'N'},
+		{"URBANN.MIX",'N'},
+		{"UBN.MIX",'N'},
+		{"ISOUBNMD.MIX",'N'},
+		{"ISOUBN.MIX",'N'},
+		{"LUNARMD.MIX",'L'},
+		{"LUNAR.MIX",'L'},
+		{"LUN.MIX",'L'},
+		{"ISOLUNMD.MIX",'L'},
+		{"ISOLUN.MIX",'L'},
+	};
+	std::string key(name);
+	for (char& c : key) if (c>='a' && c<='z') c -= 'a'-'A';
+	if (auto it = theaters.find(key); it != theaters.end())
+		TheaterMixes[index] = it->second;
+	else if (auto it = TheaterMixes.find(parent); it != TheaterMixes.end())
+		TheaterMixes[index] = it->second;
+}
+
+bool CLoadingExt::VisibleMix(int index)
+{
+	if (!ExtConfigs::UseStrictNewTheater) return true;
+	auto it = TheaterMixes.find(index);
+	if (it == TheaterMixes.end()) return true;
+	const auto theater = CLoading::Instance->TheaterIdentifier;
+	return !theater || theater == it->second;
+}
+
 bool CLoadingExt::InitMixFilesFix()
 {
 	HasMdFile = true;
 	CLoadingExt::Ra2dotMixes.clear();
+	TheaterMixes.clear();
 	AssetLookup::Invalidate();
 	CLoadingExt::NotFoundFiles.clear();
 
@@ -135,6 +188,7 @@ bool CLoadingExt::InitMixFilesFix()
 				if (result)
 				{
 					Logger::Raw("[MixLoader] %04d - %s loaded.\n", result, file);
+					TrackMix(result, file, parent);
 					self(self, file, result, addToRa2);
 					if (addToRa2)
 					{
@@ -190,6 +244,7 @@ bool CLoadingExt::InitMixFilesFix()
 				if (result)
 				{
 					Logger::Raw("[MixLoader] %04d - %s loaded.\n", result, Mix);
+					TrackMix(result, Mix, Parent);
 					LoadNestedMix(LoadNestedMix, Mix, result, addToRA2);
 					if (addToRA2)
 					{
@@ -207,6 +262,7 @@ bool CLoadingExt::InitMixFilesFix()
 				if (result)
 				{
 					Logger::Raw("[MixLoader] %04d - %s loaded.\n", result, FullPath);
+					TrackMix(result, Mix, Parent);
 					LoadNestedMix(LoadNestedMix, Mix, result, addToRA2);
 					if (addToRA2)
 					{
@@ -220,6 +276,7 @@ bool CLoadingExt::InitMixFilesFix()
 					if (result)
 					{
 						Logger::Raw("[MixLoader] %04d - %s loaded.\n", result, Mix);
+						TrackMix(result, Mix, Parent);
 						LoadNestedMix(LoadNestedMix, Mix, result, addToRA2);
 						if (addToRA2)
 						{
@@ -263,6 +320,11 @@ bool CLoadingExt::InitMixFilesFix()
 			}
 		}
 
+		auto loadLanguages = [&]() {
+			LoadMixFile("LANGMD.MIX");
+			LoadMixFile("LANGUAGE.MIX");
+		};
+		if (!ExtConfigs::AresMixOrder) loadLanguages();
 		FString format = "EXPAND" + CINI::FAData->GetString("Filenames", "MixExtension", "MD") + "%02d.MIX";
 		for (int i = 99; i >= 0; --i)
 		{
@@ -271,6 +333,7 @@ bool CLoadingExt::InitMixFilesFix()
 			LoadMixFile(filename);
 		}
 
+		if (ExtConfigs::AresMixOrder) LoadMixFile("ARES.MIX");
 		if (!LoadMixFile("RA2MD.MIX", 0, true))		return false;
 		if (!LoadMixFile("RA2.MIX", 0, true))		return false;
 		if (!LoadMixFile("CACHEMD.MIX", 0, true))	return false;
@@ -278,6 +341,8 @@ bool CLoadingExt::InitMixFilesFix()
 		if (!LoadMixFile("LOCALMD.MIX", 0, true))	return false;
 		if (!LoadMixFile("LOCAL.MIX", 0, true))		return false;
 
+		if (ExtConfigs::AresMixOrder) loadLanguages();
+		LoadMixFile("AUDIOMD.MIX");
 		// Init_Expansion_Mixfiles
 		// ECACHE and ELOCAL
 		WIN32_FIND_DATA fd;
@@ -343,11 +408,11 @@ bool CLoadingExt::InitMixFilesFix()
 		}
 
 		// Init_Theaters
-		LoadMixFile("TEMPERATMD.MIX", 0, true);
-		LoadMixFile("ISOTEMMD.MIX", 0, true);
+		if (!ExtConfigs::UseStrictNewTheater) LoadMixFile("TEMPERATMD.MIX", 0, true);
 		LoadMixFile("TEMPERAT.MIX", 0, true);
-		LoadMixFile("ISOTEMP.MIX", 0, true);
 		LoadMixFile("TEM.MIX", 0, true);
+		LoadMixFile("ISOTEMMD.MIX", 0, true);
+		LoadMixFile("ISOTEMP.MIX", 0, true);
 
 		LoadMixFile("SNOWMD.MIX", 0, true);
 		LoadMixFile("ISOSNOMD.MIX", 0, true);
@@ -380,9 +445,6 @@ bool CLoadingExt::InitMixFilesFix()
 		LoadMixFile("ISOLUN.MIX", 0, true);
 		LoadMixFile("LUN.MIX", 0, true);
 
-		LoadMixFile("LANGMD.MIX", 0, false);
-		LoadMixFile("AUDIOMD.MIX", 0, false);
-		LoadMixFile("LANGUAGE.MIX", 0, false);
 		LoadMixFile("AUDIO.MIX", 0, false);
 
 		FString theme;
@@ -406,6 +468,7 @@ bool CLoadingExt::InitMixFilesFix()
 				if (result)
 				{
 					Logger::Raw("[ExtMixLoader] %04d - %s loaded.\n", result, file);
+					TrackMix(result, file, parent);
 					self(self, file, result, addToRa2);
 					if (addToRa2)
 					{
@@ -464,6 +527,7 @@ bool CLoadingExt::InitMixFilesFix()
 					Logger::Raw("[ExtMixLoader] %04d - %s loaded.\n", id, Mix);
 				else
 					Logger::Raw("[ExtMixLoader] %04d - %s loaded.\n", id, FullPath);
+				TrackMix(id, Mix, Parent);
 				LoadNestedMix(LoadNestedMix, Mix, id, addToRA2);
 				if (addToRA2)
 				{
@@ -498,6 +562,11 @@ bool CLoadingExt::InitMixFilesFix()
 			}
 		}
 
+		auto loadLanguages = [&]() {
+			LoadMixFile("LANGMD.MIX");
+			LoadMixFile("LANGUAGE.MIX");
+		};
+		if (!ExtConfigs::AresMixOrder) loadLanguages();
 		FString format = "EXPAND" + CINI::FAData->GetString("Filenames", "MixExtension", "MD") + "%02d.MIX";
 		for (int i = 99; i >= 0; --i)
 		{
@@ -506,6 +575,7 @@ bool CLoadingExt::InitMixFilesFix()
 			LoadMixFile(filename);
 		}
 
+		if (ExtConfigs::AresMixOrder) LoadMixFile("ARES.MIX");
 		if (!LoadMixFile("RA2MD.MIX", 0, true))		return false;
 		if (!LoadMixFile("RA2.MIX", 0, true))		return false;
 		if (!LoadMixFile("CACHEMD.MIX", 0, true))	return false;
@@ -513,6 +583,8 @@ bool CLoadingExt::InitMixFilesFix()
 		if (!LoadMixFile("LOCALMD.MIX", 0, true))	return false;
 		if (!LoadMixFile("LOCAL.MIX", 0, true))		return false;
 
+		if (ExtConfigs::AresMixOrder) loadLanguages();
+		LoadMixFile("AUDIOMD.MIX");
 		// Init_Expansion_Mixfiles
 		// ECACHE and ELOCAL
 		WIN32_FIND_DATA fd;
@@ -578,11 +650,11 @@ bool CLoadingExt::InitMixFilesFix()
 		}
 
 		// Init_Theaters
-		LoadMixFile("TEMPERATMD.MIX", 0, true);
-		LoadMixFile("ISOTEMMD.MIX", 0, true);
+		if (!ExtConfigs::UseStrictNewTheater) LoadMixFile("TEMPERATMD.MIX", 0, true);
 		LoadMixFile("TEMPERAT.MIX", 0, true);
-		LoadMixFile("ISOTEMP.MIX", 0, true);
 		LoadMixFile("TEM.MIX", 0, true);
+		LoadMixFile("ISOTEMMD.MIX", 0, true);
+		LoadMixFile("ISOTEMP.MIX", 0, true);
 
 		LoadMixFile("SNOWMD.MIX", 0, true);
 		LoadMixFile("ISOSNOMD.MIX", 0, true);
@@ -615,9 +687,6 @@ bool CLoadingExt::InitMixFilesFix()
 		LoadMixFile("ISOLUN.MIX", 0, true);
 		LoadMixFile("LUN.MIX", 0, true);
 
-		LoadMixFile("LANGMD.MIX", 0, false);
-		LoadMixFile("AUDIOMD.MIX", 0, false);
-		LoadMixFile("LANGUAGE.MIX", 0, false);
 		LoadMixFile("AUDIO.MIX", 0, false);
 
 		FString theme;

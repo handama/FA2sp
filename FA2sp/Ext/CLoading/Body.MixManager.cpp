@@ -588,8 +588,7 @@ bool MixLoader::LoadTopMix(const std::string& path)
 
     for (uint32_t i = 0; i < mf.entries.size(); ++i) {
         const auto& e = mf.entries[i];
-        if (fileMap.find(e.id) == fileMap.end())
-            fileMap[e.id] = { mixFiles.size(), i };
+        fileMap[e.id].push_back({static_cast<uint32_t>(mixFiles.size()), i});
     }
 
     mixFiles.push_back(std::move(mf));
@@ -612,8 +611,7 @@ bool MixLoader::LoadNestedMix(MixFile& parent, const MixEntry& entry)
 
     for (uint32_t i = 0; i < mf.entries.size(); ++i) {
         const auto& e = mf.entries[i];
-        if (fileMap.find(e.id) == fileMap.end())
-            fileMap[e.id] = { mixFiles.size(), i };
+        fileMap[e.id].push_back({static_cast<uint32_t>(mixFiles.size()), i});
     }
 
     mixFiles.push_back(std::move(mf));
@@ -675,6 +673,16 @@ int MixLoader::LoadMixFile(const std::string& path, int specificParent)
     return 0;
 }
 
+const FindFileHelper* MixLoader::FindVisible(uint32_t id) const
+{
+    auto it = fileMap.find(id);
+    if (it != fileMap.end())
+        for (const auto& candidate : it->second)
+            if (this != &Instance() || CLoadingExt::VisibleMix(candidate.mixIndex + 1))
+                return &candidate;
+    return nullptr;
+}
+
 int MixLoader::QueryFileIndex(const std::string& fileName, int mixIdx) 
 {
     if (mixFiles.empty()) return -1;
@@ -688,9 +696,8 @@ int MixLoader::QueryFileIndex(const std::string& fileName, int mixIdx)
         return -1;
     }
 
-    auto itr = fileMap.find(id);
-    if (itr != fileMap.end())
-        return static_cast<int>(itr->second.mixIndex);
+    if (auto hit = FindVisible(id))
+        return static_cast<int>(hit->mixIndex);
 
     return -1;
 }
@@ -730,11 +737,10 @@ bool MixLoader::LoadFileInto(const std::string& fileName,
     }
     else
     {
-        auto it = fileMap.find(id);
-        if (it == fileMap.end())
-            return false;
-        file = &mixFiles[it->second.mixIndex];
-        entry = &file->entries[it->second.entryIndex];
+        auto hit = FindVisible(id);
+        if (!hit) return false;
+        file = &mixFiles[hit->mixIndex];
+        entry = &file->entries[hit->entryIndex];
     }
 
     if (!file->fp)

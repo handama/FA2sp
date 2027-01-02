@@ -3943,7 +3943,7 @@ int CLoadingExt::SearchFileExt(const FString& filename, bool debugLog)
 			auto& mix = CMixFile::Array[i];
 			if (!mix.is_open())
 				break;
-			if (CMixFile::HasFile(filename, i + 1))
+			if (VisibleMix(i + 1) && CMixFile::HasFile(filename, i + 1))
 			{
 #ifndef NDEBUG
 				if (debugLog)

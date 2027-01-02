@@ -355,20 +355,9 @@ void DirectXCore::RemoveTexturesFor(const void* pData)
     }
 }
 
-void DirectXCore::ReportFirstTerrainPass()
-{
-    if (m_reportTerrainPass && !m_tileTextureMap.empty())
-    {
-        Logger::Debug("[Perf] First terrain pass: %u base textures.\n",
-            static_cast<unsigned>(m_tileTextureMap.size()));
-        m_reportTerrainPass = false;
-    }
-}
-
 void DirectXCore::ClearTileTextures()
 {
     m_tileTextureGeneration = ++s_nextTileGeneration;
-    m_reportTerrainPass = true;
     if (m_bUseOpenGL)
     {
         for (auto &[k, v] : m_tileTextureMap)
@@ -382,7 +371,6 @@ void DirectXCore::ClearTileTextures()
 void DirectXCore::Cleanup()
 {
     m_tileTextureGeneration = ++s_nextTileGeneration;
-    m_reportTerrainPass = true;
     m_drawCommands.clear();
     m_textureMap.clear();
     m_bitmapTextureMap.clear();

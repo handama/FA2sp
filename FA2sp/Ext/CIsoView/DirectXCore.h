@@ -196,7 +196,6 @@ public:
     void ClearTextures();
     void ClearTileTextures();
     unsigned TileTextureGeneration() const { return m_tileTextureGeneration; }
-    void ReportFirstTerrainPass();
     // Drops draw commands that have not been output yet, so they cannot be
     // rendered later by a pass with a different viewport/projection.
     void DiscardPendingDraws();
@@ -388,7 +387,6 @@ private:
     // A new device must not reuse pointers cached on the same map.
     inline static unsigned s_nextTileGeneration = 0;
     unsigned m_tileTextureGeneration = ++s_nextTileGeneration;
-    bool m_reportTerrainPass = true;
     bool m_bInitialized = false;
     bool m_backgroundCacheValid = false;
 

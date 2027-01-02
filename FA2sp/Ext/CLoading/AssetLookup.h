@@ -1,6 +1,5 @@
 #pragma once
 
-#include <chrono>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -130,31 +129,13 @@ namespace AssetLookup
         uint64_t cleanup = 0;
     };
 
-    enum class Work { Probe, Read, ShpDecode, Compose, Voxel, Bitmap, TreeItem, ObjectLoad, Count };
-
-    // Aggregate only inside named batches. No per-file logging.
-    class WorkTimer
-    {
-    public:
-        explicit WorkTimer(Work work);
-        ~WorkTimer();
-        WorkTimer(const WorkTimer&) = delete;
-        WorkTimer& operator=(const WorkTimer&) = delete;
-    private:
-        Work work;
-        WorkTimer* parent = nullptr;
-        std::chrono::steady_clock::time_point start;
-    };
-
-    // Sample between operations to subtract work already reported by WorkTimer.
-    std::chrono::steady_clock::duration CompletedWork();
-
     // Only the outer scope owns a lookup snapshot. Unrelated requests and
     // hot reloads must be able to see new loose files immediately.
     class Batch
     {
     public:
-        explicit Batch(const char* label = nullptr);
+        enum class Mode { Interactive, Bulk };
+        explicit Batch(Mode mode = Mode::Interactive);
         ~Batch();
         Batch(const Batch&) = delete;
         Batch& operator=(const Batch&) = delete;

@@ -1,4 +1,3 @@
-#include "../Ext/CLoading/AssetLookup.h"
 #include "SHPFrame.h"
 #include <CMixFile.h>
 #include <CShpFile.h>
@@ -114,7 +113,6 @@ DEFINE_HOOK(52D280, CSHPFile_Decode3, 5)
 
 DEFINE_HOOK(526020, CMixFile_LoadFrame, 8)
 {
-	AssetLookup::WorkTimer timer(AssetLookup::Work::ShpDecode);
 	GET_STACK(int, iImageIndex, 0x4);
 	GET_STACK(int, iCount, 0x8);
 	GET_STACK(BYTE**, lpPics, 0xC);

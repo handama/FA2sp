@@ -97,7 +97,7 @@ DEFINE_HOOK(492C40, CSFFiles_Stringtables_Support, 7)
 
 void StringtableLoader::LoadCSFFiles()
 {
-    AssetLookup::Batch batch("Stringtables");
+    AssetLookup::Batch batch(AssetLookup::Batch::Mode::Bulk);
     Files.clear();
     ++Revision;
     char nameBuffer[0x400];

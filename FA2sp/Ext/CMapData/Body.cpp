@@ -4821,15 +4821,7 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 
 	CViewObjectsExt::Redraw_Initialize();
 	AssetLookup::Invalidate();
-	AssetLookup::Batch assets("Map initialization");
-	using Clock = std::chrono::steady_clock;
-	auto phaseStart = Clock::now();
-	auto finishPhase = [&] {
-		const auto now = Clock::now();
-		const double ms = std::chrono::duration<double, std::milli>(now - phaseStart).count();
-		phaseStart = now;
-		return ms;
-	};
+	AssetLookup::Batch assets(AssetLookup::Batch::Mode::Bulk);
 
 	CIsoView::CurrentCommand->Type = 0;
 	CIsoView::CurrentCommand->Command = 0;
@@ -4862,7 +4854,6 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 	CFinalSunDlgExt::CurrentLighting = 31000;
 	CheckMenuRadioItem(*CFinalSunDlg::Instance->GetMenu(), 31000, 31003, 31000, MF_UNCHECKED);
 
-	const auto overlayMs = finishPhase();
 	CViewObjectsExt::ConnectedTile_Initialize();
 
 	CMapDataExt::Tile_to_lat.clear();
@@ -4992,8 +4983,6 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 	CIsoViewExt::IsPressingTube = false;
 	CIsoViewExt::TubeNodes.clear();
 
-	const auto terrainMs = finishPhase();
-	double buildingMs = 0;
 	if (reloadImages)
 	{
 		BuildingDataExts.clear();
@@ -5045,7 +5034,6 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 			}
 		}
 
-		buildingMs = finishPhase();
 		const char* InsigniaVeteran = "FA2spInsigniaVeteran";
 		const char* InsigniaElite = "FA2spInsigniaElite";
 		const char* DefaultInsigniaFile = "pips.shp";
@@ -5243,7 +5231,6 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 			GetTechnoAttachments(ID);
 	}
 
-	const auto attachmentMs = finishPhase();
 	if (reloadCellDataExt)
 	{
 		// Re-allocate instead of resize: opening / creating / resizing a map is a rare operation,
@@ -5262,7 +5249,6 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 		UndoRedoDataIndex = -1;
 	}
 
-	const auto cellMs = finishPhase();
 	for (auto& [_, ID] : Variables::RulesMap.GetSection("InfantryTypes"))
 	{
 		auto ImageID = CLoadingExt::GetExtension()->GetInfantryFileID(ID);
@@ -5382,9 +5368,6 @@ void CMapDataExt::InitializeAllHdmEdition(bool updateMinimap, bool reloadCellDat
 			}
 		}
 	} 
-	Logger::Debug("[Perf] Map phases (ms): overlays=%.2f terrain=%.2f buildings=%.2f "
-		"attachments=%.2f cells=%.2f other=%.2f.\n",
-		overlayMs, terrainMs, buildingMs, attachmentMs, cellMs, finishPhase());
 }
 
 VertexHeight VertexHeight::GetCoordVertexHeight(const MapCoord& coord, VertexType type, bool IgnoreMorphable, bool considerRamp)

@@ -1556,7 +1556,7 @@ static void DrawMap()
 			CIsoViewExt::MouseCenterPosition = {-1919810, -1919810};
 			InitAllObjects();
 			CLoadingExt::ObjectsNeedReloaded = false;
-			firstPass.emplace("First visible objects");
+			firstPass.emplace(AssetLookup::Batch::Mode::Bulk);
 			CTileSetBrowserFrameExt::RefreshWindows();
 			if (ExtConfigs::HiDPIAwareness_ScaleIsoView && !CIsoViewExt::RenderingMap && ExtConfigs::DirectXRendering)
 				CIsoViewExt::GetExtension()->Zoom(0.0, true);
@@ -2116,9 +2116,6 @@ static void DrawMap()
 			}
 		}
 	}
-
-	if (CIsoViewExt::DirectXReady())
-		CIsoViewExt::g_pDX->ReportFirstTerrainPass();
 
 	// loop2: smudges
 	for (const auto &info : visibleCells)

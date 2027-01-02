@@ -2,7 +2,6 @@
 #include "AssetLookup.h"
 
 #include "../../FA2sp.h"
-#include "../../Logger.h"
 
 #include <CFinalSunApp.h>
 #include <CMixFile.h>
@@ -14,23 +13,6 @@ namespace AssetLookup
     namespace
     {
         using Clock = std::chrono::steady_clock;
-
-        struct Timing
-        {
-            Clock::duration elapsed{};
-            unsigned calls = 0;
-            double Ms() const { return std::chrono::duration<double, std::milli>(elapsed).count(); }
-        };
-
-        struct Statistics
-        {
-            Timing timings[static_cast<int>(Work::Count)]{};
-            unsigned requests = 0, hits = 0, byteHits = 0, probes = 0, failedProbes = 0;
-            unsigned skipped = 0, listed = 0;
-            unsigned sources[static_cast<int>(Source::Missing) + 1]{};
-            uint64_t readBytes = 0, copiedBytes = 0;
-            Clock::time_point start{};
-        };
 
         // Never rule out subpaths, non-ASCII names or Win32-normalized suffixes
         // from a partial listing. Actual opens still decide every positive hit.
@@ -87,70 +69,41 @@ namespace AssetLookup
         {
             unsigned depth = 0;
             bool terrain = false;
-            const char* label = nullptr;
-            Statistics stats;
+            bool listDirectories = false;
             ByteCache bytes;
             std::unordered_map<std::string, Location> locations;
             std::unordered_map<std::string, Directory> directories;
 
-            void Begin(const char* name)
+            void Begin(Batch::Mode mode)
             {
                 if (depth++ != 0)
                     return;
-                label = name;
-                stats = {};
-                stats.start = Clock::now();
+                listDirectories = mode == Batch::Mode::Bulk;
             }
 
             void End()
             {
                 if (!depth || --depth != 0)
                     return;
-                if (label)
-                {
-                    const auto ms = std::chrono::duration<double, std::milli>(Clock::now() - stats.start);
-                    const auto& s = stats.sources;
-                    Logger::Debug("[Perf] %s %.2f ms: requests=%u paths=%u reuse=%u bytesHit=%u "
-                        "directories=%u opens=%u failed=%u skipped=%u read=%s copied=%s "
-                        "editor/high/extra/game/pack/ext/mix/low/miss=%u/%u/%u/%u/%u/%u/%u/%u/%u\n",
-                        label, ms.count(), stats.requests, static_cast<unsigned>(locations.size()),
-                        stats.hits, stats.byteHits, stats.listed, stats.probes, stats.failedProbes,
-                        stats.skipped, std::to_string(stats.readBytes), std::to_string(stats.copiedBytes),
-                        s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8]);
-                    const auto& [probe, read, shp, compose, voxel, bitmap, tree, object] = stats.timings;
-                    Logger::Debug("[Perf] %s (exclusive ms/calls) probe=%.3f/%u read=%.3f/%u "
-                        "shpDecode=%.3f/%u compose=%.3f/%u voxel=%.3f/%u "
-                        "bitmap=%.3f/%u treeItem=%.3f/%u objectLoad=%.3f/%u\n",
-                        label, probe.Ms(), probe.calls, read.Ms(), read.calls, shp.Ms(), shp.calls,
-                        compose.Ms(), compose.calls, voxel.Ms(), voxel.calls, bitmap.Ms(), bitmap.calls,
-                        tree.Ms(), tree.calls, object.Ms(), object.calls);
-                }
-                label = nullptr;
+                listDirectories = false;
                 locations.clear();
                 directories.clear();
             }
 
             bool MayExist(const std::string& path, std::string name)
             {
-                if (!label || path.empty() || (path.back() != '\\' && path.back() != '/') ||
+                if (!listDirectories || path.empty() || (path.back() != '\\' && path.back() != '/') ||
                     !FoldSimpleName(name))
                     return true;
                 auto& folder = directories[path];
                 // Avoid a full directory listing for small interactive loads.
                 if (++folder.requests == 16)
-                {
-                    ++stats.listed;
                     folder.List(path);
-                }
-                if (!folder.complete || folder.names.contains(name))
-                    return true;
-                ++stats.skipped;
-                return false;
+                return !folder.complete || folder.names.contains(name);
             }
         };
 
         thread_local LookupState state;
-        thread_local WorkTimer* activeTimer = nullptr;
 
         void CheckTheater()
         {
@@ -181,7 +134,6 @@ namespace AssetLookup
                 if (!bytes || !Allocate(length))
                     return false;
                 memcpy(data, bytes, length);
-                state.stats.copiedBytes += length;
                 return true;
             }
             void Reset()
@@ -197,14 +149,10 @@ namespace AssetLookup
         {
             if (cache && !state.MayExist(directory, path))
                 return false;
-            ++state.stats.probes;
             directory += path;
             std::ifstream file(directory, std::ios::binary);
             if (!file)
-            {
-                ++state.stats.failedProbes;
                 return false;
-            }
             if (!read)
                 return true;
             file.seekg(0, std::ios::end);
@@ -308,7 +256,6 @@ namespace AssetLookup
                 auto it = state.locations.find(path);
                 if (it != state.locations.end())
                 {
-                    ++state.stats.hits;
                     const Location previous = it->second;
                     if (!read || previous.source == Source::Missing)
                         return previous;
@@ -328,26 +275,20 @@ namespace AssetLookup
 
         Location Probe(const char* path, int mix, bool fullName)
         {
-            ++state.stats.requests;
-            WorkTimer timer(Work::Probe);
-            auto loc = Find(path, false, mix, fullName, nullptr, true);
-            ++state.stats.sources[static_cast<int>(loc.source)];
-            return loc;
+            return Find(path, false, mix, fullName, nullptr, true);
         }
 
         void* Read(const std::string& path, DWORD* length, bool editor, bool useCache)
         {
-            WorkTimer timer(Work::Read);
             CheckTheater();
-            ++state.stats.requests;
             const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
                 Clock::now().time_since_epoch()).count();
             ReadBuffer buffer;
             if (useCache)
             {
                 const auto cached = state.bytes.Find(path, editor, now);
-                if (!cached.empty() && buffer.Copy(cached.data(), cached.size()))
-                    ++state.stats.byteHits;
+                if (!cached.empty())
+                    buffer.Copy(cached.data(), cached.size());
             }
             else
             {
@@ -358,17 +299,11 @@ namespace AssetLookup
             }
             if (!buffer.data)
             {
-                auto loc = Find(path, editor, -114, false, &buffer, useCache);
-                ++state.stats.sources[static_cast<int>(loc.source)];
+                Find(path, editor, -114, false, &buffer, useCache);
                 if (!buffer.data)
                     return nullptr;
-                state.stats.readBytes += buffer.size;
                 if (useCache)
-                {
                     state.bytes.Store(path, editor, {buffer.data, buffer.size}, now);
-                    if (buffer.size <= ByteCache::MaxBytes)
-                        state.stats.copiedBytes += buffer.size;
-                }
             }
             if (length)
                 *length = static_cast<DWORD>(buffer.size);
@@ -376,48 +311,11 @@ namespace AssetLookup
         }
     }
 
-    Clock::duration CompletedWork()
-    {
-        Clock::duration sum{};
-        for (const auto& timing : state.stats.timings)
-            sum += timing.elapsed;
-        return sum;
-    }
-
-    WorkTimer::WorkTimer(Work kind) : work(state.label ? kind : Work::Count)
-    {
-        if (work == Work::Count)
-            return;
-        // Pause the outer scope so e.g. a thumbnail read is not also charged to tree insertion.
-        start = Clock::now();
-        parent = activeTimer;
-        if (parent)
-            state.stats.timings[static_cast<int>(parent->work)].elapsed += start - parent->start;
-        activeTimer = this;
-    }
-
-    WorkTimer::~WorkTimer()
-    {
-        if (work == Work::Count)
-            return;
-        auto& timing = state.stats.timings[static_cast<int>(work)];
-        const auto end = Clock::now();
-        timing.elapsed += end - start;
-        activeTimer = parent;
-        if (parent)
-            parent->start = end;
-        ++timing.calls;
-    }
-
     bool ReadLocated(const std::string& name, bool editor, std::string& bytes, std::string& path, std::string& archive)
     {
         ReadBuffer buffer;
-        WorkTimer timer(Work::Read);
         // Reuse the directory listing within this batch, never a cached byte buffer.
-        ++state.stats.requests;
         auto loc = Find(name, editor, -114, false, &buffer, true);
-        ++state.stats.sources[static_cast<int>(loc.source)];
-        state.stats.readBytes += buffer.size;
         if (!buffer.data)
             return false;
         bytes.assign(reinterpret_cast<char*>(buffer.data), buffer.size);
@@ -438,14 +336,14 @@ namespace AssetLookup
         return true;
     }
 
-    Batch::Batch(const char* label) { state.Begin(label); }
+    Batch::Batch(Mode mode) { state.Begin(mode); }
     Batch::~Batch() { state.End(); }
 
     void BeginTerrain()
     {
         FinishTerrain();
         state.terrain = true;
-        state.Begin("Terrain");
+        state.Begin(Batch::Mode::Bulk);
     }
 
     void FinishTerrain()

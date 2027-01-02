@@ -170,7 +170,6 @@ static void EnsureThumbnailDirectory()
 HTREEITEM CViewObjectsExt::InsertString(const char* pString, DWORD dwItemData,
     HTREEITEM hParent, HTREEITEM hInsertAfter, const char* pOriString)
 {
-    AssetLookup::WorkTimer timer(AssetLookup::Work::TreeItem);
     AddedItemCount++;
     auto item =  this->GetTreeCtrl().InsertItem(TVIF_TEXT | TVIF_PARAM, pString, 0, 0, 0, 0, dwItemData, hParent, hInsertAfter);
     
@@ -457,19 +456,7 @@ void CViewObjectsExt::Redraw()
     }
 
     const auto start = std::chrono::steady_clock::now();
-    AssetLookup::Batch assets("Object browser");
-    // Record only time outside the existing asset, tree item and object load timers.
-    auto untracked = [] { return std::chrono::steady_clock::now() - AssetLookup::CompletedWork(); };
-    auto previous = untracked();
-    std::string phases;
-    auto finish = [&](const char* name) {
-        const auto now = untracked();
-        const auto ms = std::chrono::duration<double, std::milli>(now - previous);
-        char field[64];
-        sprintf_s(field, " %s=%.2f", name, ms.count());
-        phases += field;
-        previous = now;
-    };
+    AssetLookup::Batch assets(AssetLookup::Batch::Mode::Bulk);
     g_InsideRedraw = true;
     const auto hTree = this->GetTreeCtrl().GetSafeHwnd();
     const bool redraw = (::GetWindowLong(hTree, GWL_STYLE) & WS_VISIBLE) != 0;
@@ -508,35 +495,22 @@ void CViewObjectsExt::Redraw()
         }
     }
 
-    finish("setup");
     AddedItemCount = 0;
     for (auto& root : ExtNodes)
         root = NULL;
     this->GetTreeCtrl().DeleteAllItems();
-    finish("clear");
 
     Redraw_Initialize();
-    finish("Initialize");
     Redraw_MainList();
-    finish("MainList");
     Redraw_Ground();
-    finish("Ground");
     Redraw_Owner();
-    finish("Owner");
     Redraw_Infantry();
-    finish("Infantry");
     Redraw_Vehicle();
-    finish("Vehicle");
     Redraw_Aircraft();
-    finish("Aircraft");
     Redraw_Building();
-    finish("Building");
     Redraw_Terrain();
-    finish("Terrain");
     Redraw_Smudge();
-    finish("Smudge");
     Redraw_Overlay();
-    finish("Overlay");
     Redraw_Waypoint();
     Redraw_Celltag();
     Redraw_Basenode();
@@ -547,44 +521,34 @@ void CViewObjectsExt::Redraw()
     //Redraw_InfantrySubCell(); // we do not need this any more!
     Redraw_ViewObjectInfo();
     Redraw_MultiSelection();
-    finish("tools");
     Redraw_ConnectedTile(this);
-    finish("ConnectedTile");
 
     SnapshotTreeState(true);
-    finish("snapshot");
     g_ThumbnailIndices.clear();
-    finish("releaseIcons");
-    if (redraw)
-        ::SendMessage(hTree, WM_SETREDRAW, TRUE, 0);
-    finish("enableRedraw");
     if (redraw)
     {
+        ::SendMessage(hTree, WM_SETREDRAW, TRUE, 0);
         ::InvalidateRect(hTree, nullptr, TRUE);
     }
     const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
     Logger::Raw("[CViewObjectsExt] Redraw TreeView_ViewObjects done. %d labels loaded. %.2f ms.\n",
         AddedItemCount, elapsed.count());
 
-    finish("restore");
     // must be here to load after tile view refresh
     if (CTerrainGenerator::GetHandle())
     {
         ::SendMessage(CTerrainGenerator::GetHandle(), 114514, 0, 0);
     }
-    finish("generator");
     if (CTileManager::GetHandle())
     {
         ::SendMessage(CTileManager::GetHandle(), 114514, 0, 0);
     }
-    finish("tileManager");
     if (CObjectSearch::GetHandle())
     {
         ::SendMessage(CObjectSearch::GetHandle(), 114515, 0, 0);
         ::SendMessage(CObjectSearch::GetHandle(), 114514, 0, 0);
     }
 
-    finish("objectSearch");
     if (!Initialized)
     {
 		CRect rcFrame;
@@ -651,12 +615,9 @@ void CViewObjectsExt::Redraw()
 		Initialized = true;
 	}
 
-    finish("layout");
     g_InsideRedraw = false;
     if (!SearchText.IsEmpty())
         RebuildTreeFromState();
-    finish("filter");
-    Logger::Debug("[Perf] Browser remaining (ms)%s\n", phases.c_str());
 }
 
 void CViewObjectsExt::SnapshotTreeState(bool propagateIcons)

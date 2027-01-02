@@ -313,7 +313,6 @@ void CLoadingExt::LoadObjects(const FString& ID, GameObjectType eItemType)
 	if (eItemType == CLoadingExt::GameObjectType::Unknown)
 		eItemType = GetItemType(ID);
 	AssetLookup::Batch assets;
-	AssetLookup::WorkTimer timer(AssetLookup::Work::ObjectLoad);
 	if (eItemType != CLoadingExt::GameObjectType::Unknown && AssetLookup::Verbose())
 		Logger::Debug("CLoadingExt::LoadObjects loading: %s\n", ID);
 
@@ -2890,7 +2889,6 @@ void CLoadingExt::UnionSHP_GetAndClear(unsigned char*& pOutBuffer,
 	int* OutWidth, int* OutHeight, bool UseTemp, bool bShadow, bool bSort, unsigned char** pOutAlphaBuffer, Palette* pPal,
 	BuildingAnimation::Loader* animation)
 {
-	AssetLookup::WorkTimer timer(AssetLookup::Work::Compose);
 	auto& data = bShadow ? UnionSHPShadow_Data : UnionSHP_Data;
 	if (data[UseTemp].size() == 0)
 	{
@@ -4637,7 +4635,6 @@ bool CLoadingExt::SaveCBitmapToFile(CBitmap* pBitmap, const FString& filePath, C
 
 bool CLoadingExt::LoadBMPToCBitmap(const FString& filePath, CBitmap& outBitmap)
 {
-	AssetLookup::WorkTimer timer(AssetLookup::Work::Bitmap);
 	HBITMAP hBmp = (HBITMAP)::LoadImage(nullptr, filePath,
 		IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE | LR_CREATEDIBSECTION);
 	if (!hBmp)

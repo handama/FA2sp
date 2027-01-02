@@ -45,7 +45,7 @@ OverlayPack 的数字直接索引 OverlayTypes。MultimapHelper 对游戏规则�
 
 场景顺序依据 scenario.cpp 的 Read_All 调用顺序。TeamTypes 先读全局和局部，再读 ScriptTypes 和 TaskForces。Triggers、Tags、AITriggerTypes 按键注册。单人地图 Houses 使用地图值，缺失时回退到国家表。多人玩家依赖开局房间数据，未预测动态 Houses。Colors 每个名字按两种强度建立两个位置。AITargetTypes 和 AIScriptsList 允许多个内容相同的列表占据不同下标。
 
-新增 24 个节没有对应的实机快照。扩展隐式分配仍有待验证，RevengeNow 的 TeamTargetTechnoTypes 暂按显式列表首次出现顺序处理。Diff.py 会扫描随仓库发布的参数配置，核对所有游戏来源的 StrictOrder 节名均已登记。这项检查只验证参数覆盖，独立于实机下标差分。
+新增节的实机覆盖范围见文末。扩展隐式分配仍有待验证，RevengeNow 的 TeamTargetTechnoTypes 暂按显式列表首次出现顺序处理。Diff.py 会扫描随仓库发布的参数配置，核对所有游戏来源的 StrictOrder 节名均已登记。这项检查只验证参数覆盖，独立于实机下标差分。
 
 ## 独立运行
 
@@ -97,7 +97,7 @@ physical() 保留重复项及顺序，enumerate() 按物理键逐次查值，get
 
 可追加 --only ini 或 --only tables。完整运行写入 build/GameRules/all-summary.tsv 和 all-diff.tsv。后者按样本、阶段、字段给出差异数和第一个不同位置。差异导致非零退出。请保持 Python 断言开启。
 
-- 55 项独立检查不需要本机游戏数据。完整差分需保留 ra2_decomp/build 中的 vanilla、maptest2、ini-matrix、ini-paired、yr-registry-results，以及 INI_TEST/INI-Cross 索引指向的记录和同级 Bluehaze_dev 目录。
+- 315 项独立检查不需要本机游戏数据。完整差分需保留 ra2_decomp/build 中的 vanilla、maptest2、ini-matrix、ini-paired、yr-registry-results，以及 INI_TEST/INI-Cross 索引指向的记录和同级 Bluehaze_dev 目录。
 - 将原版实际读取的 rulesmd.ini、artmd.ini、mpbattlemd.ini、aimd.ini 放在 build/GameRules/stock。本机已准备，未随源码提交。原版场景采用 MPBattleMD。Bluehaze 地图变体在临时目录重建并校验哈希。
 - 本次 576 份加载记录含三种模式各 141 份地图批读及 153 份 Ares 路径样本。核对了 715696 条物理键值、101695 次字符串查询，以及文件、节、枚举等，差异为零。地图 load 返回 2 归一为成功。
 - 原版 RulesOnly、45 个场景（三种模式各 15 个）及 Bluehaze 原图和变体核对了 18 张表。对照初始化、地图加载、场景结束及已有的第 150 帧快照，另在动画列表与对象加载后单独核对动画和武器。跨阶段累计 295669 个动画位置和 88436 个武器位置，差异均为零。原版纯规则为 621 个动画和 204 个武器，Bluehaze 原图为 927 和 333，变体为 930 和 333。
@@ -108,4 +108,15 @@ physical() 保留重复项及顺序，enumerate() 按物理键逐次查值，get
 
 P48 启用 Phobos B48 默认投射物，P 保留 B44。使用 Replay.exe animations results.tsv 验证动画文件名，测试输入为 artverify0 下的实机记录。该测试按已知文件集合选图，不验证宿主进程实际挂载或逐帧绘制。
 
-补充样本包括 39 局，每局 24 张表，合计 100550 个条目，另有 1128 次字符串查询和 1929 条动画文件名对照。已知的 B48 额外投射物和 Ares 中文裁剪差异已修复。其余未导出的表仍需专门实测。
+补充样本包括 39 局，每局 24 张表，合计 100550 个条目，另有 1128 次字符串查询和 1929 条动画文件名对照。已知的 B48 额外投射物和 Ares 中文裁剪差异已修复。
+
+### 宿主和新增注册表验证
+
+原版、Ares 3.0、Phobos B44 分开运行。六个战区各跑到第 150 帧。FA2SP 测试副本依次打开温带、雪地、城市、新城市、沙漠和月球，调用正式的参数加载、整图渲染、地形历史和地图保存路径。测试代码只存在于独立副本中。复测见相邻 ra2_decomp 仓库的 tools/yr_registry/complete_check.py。
+
+- 18 次地图加载各验证 515、527、539 和临时的覆盖物、纯 rules 动画参数，共 32412 个列表位置。四个 rules+map 列表用实机数组对照，另在编辑器中追加一个动画并核对其新下标。纯 rules 用离线基准核对，不得出现该动画。
+- 三种配置均保存并重开了编号 256 的覆盖物。历史记录撤销恢复为空，重做恢复为 256。Ares 和 Phobos 各自的包含与继承测试保留展开后的值，输出不残留指令。
+- 18 张整图使用编辑器导出。每次对照五个动画的文件名和 SHP 宽度，含 GAPOWR_A。雪地使用 GAPOWR_A.SHP，其他五个战区在此样本中使用 GGPOWR_A.SHP。文件来源和渲染画面分开验证，没有进行游戏逐帧像素比对。
+- 21 局媒体及颜色样本对照 SoundList、DialogList、Themes、Movies、Colors 和 ColorAdd。ColorAdd 只有 16 个物理位置，未命名尾部按零值校验，列表仅展示已命名项。多人 Houses 的真人和电脑位置由开局参数产生。
+- 另外 3 局使用本地 Phobos 3b8dcc1eb 测试构建对照十个扩展列表。RadiationTypes 在显式规则条目之后补 Radiation，地图条目继续追加。AITargetTypes 和 AIScriptsList 仅按逗号拆分。无效目标被跳过，空列表仍占一个位置。以上两组总计 156 张表、25964 个位置。
+- RevengeNow 配置 568 指向 [TeamTargetTechnoTypes]。本机样本的 37 项与该小节一致。[General] 的同名键只列了前 34 项。尚无该版本运行时数组的独立证据，不能据此确定最后三项在该模组内是否可用。
